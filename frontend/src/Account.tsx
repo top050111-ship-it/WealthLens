@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from 'react'
+import { Check, LockKeyhole, LogOut, ShieldCheck, X } from 'lucide-react'
+import { decryptPlan, encryptPlan, requestProfile, type Profile } from './vault'
+import type { Plan } from './model'
+
+type Page = 'loading' | 'signup' | 'signin' | 'account' | 'save' | 'open' | 'delete' | 'done' | 'retry'
+
+export function Account({ plan, intent, onClose, onLoad }: {
+  plan: Plan, intent: 'account' | 'save', onClose: () => void, onLoad: (plan: Plan) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [page, setPage] = useState<Page>('loading')
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  function change(next: Page) {
+    setError('')
+    setPage(next)
+  }
+
+  function handleError(reason: unknown) {
+    if (reason instanceof Error && reason.message === 'signin') return change('signin')
+    if (reason instanceof Error && reason.message === 'changed') {
+      change('retry')
+      setError('다른 창에서 계정이나 저장한 계획이 바뀌었습니다. 다시 확인해 주세요.')
+      return
+    }
+    change('retry')
+    setError('계정 서비스에 연결할 수 없습니다. 웹사이트에 로그인한 상태인지 확인해 주세요.')
+  }
+
+  async function refresh() {
+    change('loading')
+    try {
+      const current = await requestProfile()
+      setProfile(current)
+      change(current ? intent : 'signup')
+    } catch (reason) { handleError(reason) }
+  }
+
+  useEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    void refresh()
+    return () => element.close()
+  }, [])
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    setError('')
+    setBusy(true)
+    const form = new FormData(event.currentTarget)
+    try {
+      if (page === 'signup') {
+        setProfile(await requestProfile('POST', { consentVersion: 1 }))
+        setNotice('가입이 완료됐습니다.')
+        change(intent)
+      } else if (page === 'delete' && profile) {
+        await requestProfile('DELETE', { revision: profile.revision })
+        setProfile(null)
+        onLoadReset()
+      } else if ((page === 'save' || page === 'open') && profile) {
+        const phrase = String(form.get('phrase'))
+        if (phrase.trim().length < 12) return setError('공백을 제외하고 12자 이상의 암호 문구를 입력하세요.')
+        if (profile.ciphertext) {
+          let saved
+          try {
+            saved = await decryptPlan(profile.ciphertext, phrase)
+          } catch {
+            return setError('잠금을 해제할 수 없습니다. 암호 문구와 계획 버전을 확인하세요.')
+          }
+          if (page === 'open') {
+            const latest = await requestProfile()
+            if (latest?.revision !== profile.revision) return handleError(new Error('changed'))
+            onLoad(saved)
+            return
+          }
+        } else if (phrase !== form.get('confirm')) {
+          return setError('암호 문구가 일치하지 않습니다.')
+        }
+        const ciphertext = await encryptPlan(plan, phrase)
+        setProfile(await requestProfile('PUT', { ciphertext, revision: profile.revision }))
+        setNotice('은퇴 계획을 암호화해 저장했습니다.')
+        change('done')
+      }
+    } catch (reason) { handleError(reason) }
+    finally { setBusy(false) }
+  }
+
+  function onLoadReset() {
+    window.location.reload()
+  }
+
+  const hasPlan = Boolean(profile?.ciphertext)
+  const title: Record<Page, string> = {
+    loading: '계정 확인 중', signup: 'WealthLens 회원가입', signin: '로그인', account: '내 계정',
+    save: hasPlan ? '저장한 계획 업데이트' : '계획 저장', open: '계획 불러오기',
+    delete: '계정 삭제', retry: '계정 확인', done: '저장 완료',
+  }
+  return <dialog className="modal" ref={dialog} aria-labelledby="modalTitle"
+    onCancel={e => { e.preventDefault(); if (!busy) onClose() }}>
+    <div className="section-title">
+      <h2 id="modalTitle">{title[page]}</h2>
+      <button className="close" aria-label="닫기" disabled={busy} onClick={onClose}><X /></button>
+    </div>
+    <form key={page} onSubmit={submit}>
+      {notice && <p className="notice"><Check size={18} />{notice}</p>}
+      {page === 'signin' && <>
+        <p>ChatGPT로 본인을 확인한 후 개인 은퇴 계획을 저장하고 불러올 수 있습니다.</p>
+        <a href="/signin-with-chatgpt?return_to=%2F" target="_top" className="primary">ChatGPT로 로그인</a>
+      </>}
+      {page === 'signup' && <>
+        <p>현재 로그인한 ChatGPT 계정에 전용 WealthLens 프로필을 만듭니다.</p>
+        <div className="privacy"><ShieldCheck />가입 시 사이트 전용 사용자 ID와 동의 버전, 변경 시각을 보관합니다. 저장한 계획은 이 기기에서 암호화되어 전송됩니다. 회원 탈퇴 시 프로필과 계획을 서비스 DB에서 삭제합니다.</div>
+        <label className="consent"><input type="checkbox" required />계정 생성과 개인 계획 저장을 위한 정보 처리에 동의합니다.</label>
+        <button className="primary" disabled={busy}>동의하고 가입하기</button>
+      </>}
+      {page === 'account' && <>
+        <p>{hasPlan ? `마지막 저장 · ${new Date(profile!.updatedAt).toLocaleString('ko-KR')}` : '아직 저장한 은퇴 계획이 없습니다.'}</p>
+        {hasPlan && <button type="button" className="primary" onClick={() => change('open')}>저장한 계획 불러오기</button>}
+        <button type="button" className="outlined" onClick={() => change('save')}>현재 계획 저장하기</button>
+        <a className="subtle" target="_top" href="/signout-with-chatgpt?return_to=%2F"><LogOut size={16} />로그아웃</a>
+        <button className="danger-link" type="button" onClick={() => change('delete')}>계정 삭제</button>
+      </>}
+      {(page === 'save' || page === 'open') && <>
+        <p><LockKeyhole size={17} /> {page === 'open' ? '저장한 계획으로 화면의 조건을 교체합니다.' :
+          hasPlan ? '현재 조건으로 기존 계획 하나를 덮어씁니다. 저장할 때 사용한 암호 문구를 입력하세요.' :
+          '12자 이상의 고유한 암호 문구를 만드세요. 다른 기기에서 불러올 때도 이 문구가 필요합니다.'}</p>
+        <label>계획 암호 문구<input name="phrase" type="password" required minLength={12} maxLength={256}
+          autoComplete={hasPlan ? 'current-password' : 'new-password'} /></label>
+        {!hasPlan && <label>암호 문구 확인<input name="confirm" type="password" required maxLength={256}
+          autoComplete="new-password" /></label>}
+        <small>암호 문구는 서버에 전송되지 않습니다. 잊어버리면 저장한 계획을 복구할 수 없습니다.</small>
+        <button className="primary" disabled={busy}>{busy ? '처리 중…' : page === 'open' ? '잠금 해제하고 불러오기' : hasPlan ? '덮어쓰기' : '암호화해 저장하기'}</button>
+      </>}
+      {page === 'delete' && <>
+        <p>WealthLens 프로필과 저장한 계획을 삭제하고 화면을 초기화합니다. 삭제 후에는 복구할 수 없습니다.</p>
+        <label className="consent"><input required type="checkbox" />계정과 저장한 계획 삭제를 확인합니다.</label>
+        <button disabled={busy} className="primary delete">영구 삭제하기</button>
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {page === 'retry' && <button className="outlined" type="button" onClick={refresh}>다시 확인하기</button>}
+      {page === 'done' && <button type="button" className="primary" onClick={onClose}>확인</button>}
+    </form>
+  </dialog>
+}

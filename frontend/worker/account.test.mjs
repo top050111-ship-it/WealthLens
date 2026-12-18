@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { readFileSync } from 'node:fs'
+import { test } from 'vitest'
+import { account } from './account.mjs'
+
+const origin = 'https://wealthlens.test'
+const ciphertext = 'v1.' + 'a'.repeat(22) + '==.' + 'b'.repeat(16) + '.' + 'c'.repeat(64)
+
+function fixture() {
+  const database = new DatabaseSync(':memory:')
+  database.exec(readFileSync(new URL('../drizzle/0000_profiles.sql', import.meta.url), 'utf8'))
+  const db = {
+    prepare(sql) {
+      const stmt = database.prepare(sql)
+      return { bind: (...values) => ({ first: () => stmt.get(...values) ?? null }) }
+    },
+  }
+  return async (owner, method = 'GET', data, override) => {
+    const headers = { 'content-type': 'application/json', 'x-wealthlens': 'profile', origin, ...override }
+    if (owner) headers['oai-authenticated-user-id'] = owner
+    return account(new Request(origin + '/api/profile', { method, headers, body: JSON.stringify(data) }), db)
+  }
+}
+
+test('all operations require a dispatch identity and mutations require same origin', async () => {
+  const call = fixture()
+  for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
+    assert.equal((await call(null, method)).status, 401)
+    if (method === 'GET') continue
+    assert.equal((await call('a', method, {}, { origin: 'https://other.test' })).status, 403)
+    assert.equal((await call('a', method, {}, { 'x-wealthlens': '' })).status, 403)
+  }
+  assert.equal((await call('a', 'POST', { consentVersion: 1, owner: 'b' })).status, 400)
+  assert.equal((await call('a', 'POST', { consentVersion: 0 })).status, 400)
+  assert.equal((await call('a', 'POST', { data: 'a'.repeat(5100) })).status, 400)
+})
+
+test('two owners cannot read, replace or delete one another’s plans, even with a known revision', async () => {
+  const call = fixture()
+  const created = await call('a', 'POST', { consentVersion: 1 })
+  assert.equal(created.status, 201)
+  assert.equal((await call('a', 'POST', { consentVersion: 1 })).status, 409)
+  const { profile: a } = await created.json()
+  assert.equal(a.ciphertext, null)
+  assert.equal((await call('a', 'PUT', { revision: a.revision, ciphertext: 'plain' })).status, 400)
+  const update = { revision: a.revision, ciphertext }
+  const saved = await call('a', 'PUT', update)
+  assert.equal(saved.status, 200)
+  const { profile: latest } = await saved.json()
+  assert.notEqual(a.revision, latest.revision)
+  assert.equal((await call('a', 'PUT', update)).status, 409)
+  assert.equal((await call('a', 'DELETE', { revision: a.revision })).status, 409)
+  assert.equal((await (await call('b')).json()).profile, null)
+  await call('b', 'POST', { consentVersion: 1 })
+  assert.equal((await call('b', 'PUT', { revision: latest.revision, ciphertext })).status, 409)
+  assert.equal((await call('b', 'DELETE', { revision: latest.revision })).status, 409)
+  assert.equal((await (await call('b')).json()).profile.ciphertext, null)
+  const own = await call('a')
+  assert.equal(own.headers.get('cache-control'), 'private, no-store')
+  assert.equal((await own.json()).profile.ciphertext, ciphertext)
+  assert.equal((await call('a', 'DELETE', { revision: latest.revision })).status, 200)
+  assert.equal((await (await call('a')).json()).profile, null)
+  assert.ok((await (await call('b')).json()).profile)
+})

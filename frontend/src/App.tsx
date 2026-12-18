@@ -1,20 +1,198 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  ArrowLeftRight, BookOpen, Bookmark, ChartNoAxesCombined, ChartSpline, Check,
+  ChevronDown, CircleHelp, Coins, Info, LockKeyhole, ShieldCheck, SlidersHorizontal,
+  UserRound, Wallet,
+} from 'lucide-react'
+import { Account } from './Account'
+import Chart from './Chart'
+import Controls, { Amount } from './Controls'
+import { adjust, example, money, pathCount, percent, seed, type Basis, type Forecast, type Plan } from './model'
+import { useForecast } from './useForecast'
+
+const tabs = [
+  { label: '은퇴 설계', icon: ChartSpline },
+  { label: '시나리오 비교', icon: ArrowLeftRight },
+  { label: '계산 기준', icon: BookOpen },
+]
+
+function Summary({ result, plan, basis }: { result: Forecast, plan: Plan, basis: Basis }) {
+  const conversion = adjust(plan, basis, plan.retirement)
+  const median = result.points[plan.retirement - plan.age].median * conversion
+  return <div className="summary">
+    <article className="panel metric">
+      <h3><span className="symbol"><Wallet /></span>은퇴 시 예상 자산</h3>
+      <strong>{money(median)}<small> 원</small></strong>
+      <p>{plan.retirement}세 시점 중앙값</p>
+    </article>
+    <article className="panel metric success">
+      <h3><span className="symbol"><ShieldCheck /></span>생활비 충당 확률</h3>
+      <strong>{percent(result.successes)}</strong>
+      <p>{plan.end}세까지 생활비를 충당한 비율</p>
+    </article>
+    <article className="panel metric budget">
+      <h3><span className="symbol"><Coins /></span>월 지출 가능액</h3>
+      <strong>{money(result.budget * conversion)}<small> 원</small></strong>
+      <p>충당 확률 90% 기준{basis === 'nominal' ? ' · 은퇴 시점' : ''}</p>
+    </article>
+  </div>
+}
+
+function Reading({ result, plan }: { result: Forecast, plan: Plan }) {
+  const { successes, depletionAge } = result
+  return <section className="panel reading">
+    <h2><ChartNoAxesCombined />은퇴 생활비 점검</h2>
+    <p>매월 현재 가치로 <b>{plan.spending.toLocaleString('ko-KR')}만 원</b>을 쓰면
+      {' '}{pathCount.toLocaleString()}개 경로 중 <b>{successes.toLocaleString()}개</b>에서 {plan.end}세까지 생활비를 충당합니다.
+      {depletionAge !== null && <> 부족한 경로에서 처음 생활비가 모자란 나이의 중앙값은 <b>{depletionAge.toFixed(1)}세</b>입니다.</>}
+    </p>
+    <div className="meter" aria-hidden="true"><div style={{ width: percent(successes) }} /></div>
+    <div className="split"><span>충당 {percent(successes)}</span><span>부족 {percent(pathCount - successes)}</span></div>
+  </section>
+}
+
+function Compare({ plan, basis, apply }: { plan: Plan, basis: Basis, apply: (p: Plan) => void }) {
+  const [first, setFirst] = useState({ ...plan, retirement: Math.max(plan.age + 1, plan.retirement - 5) })
+  const [second, setSecond] = useState({ ...plan, retirement: Math.min(plan.end - 1, 85, plan.retirement + 5) })
+  const plans = useMemo(() => [plan, first, second], [plan, first, second])
+  const { data, pending } = useForecast(plans)
+
+  return <section className="comparison">
+    <p>같은 시장 경로에서 은퇴 나이와 월 생활비를 바꿔 보세요. 비교 중인 조건은 ‘설계에 적용’을 눌러야 내 계획에 반영됩니다.</p>
+    <div className="comparison-cards">
+      {plans.map((p, i) => {
+        const r = data?.[i]
+        const factor = adjust(p, basis, p.retirement)
+        const update = i === 1 ? setFirst : setSecond
+        return <article className="panel compare-card" key={i}>
+          <h2>{['현재 계획', '시나리오 A', '시나리오 B'][i]}</h2>
+          {i === 0 ? <>
+            <div className="field-line">은퇴 나이 <b>{plan.retirement}세</b></div>
+            <div className="field-line">은퇴 후 월 생활비 <b>{plan.spending.toLocaleString()}만 원</b></div>
+          </> : <>
+            <Amount compact field="retirement" plan={p} update={update} />
+            <Amount compact field="spending" plan={p} update={update} />
+          </>}
+          <hr />
+          {r && !pending ? <>
+            <p>예상 은퇴 자산 · 중앙값</p><strong>{money(r.points[p.retirement - p.age].median * factor)} 원</strong>
+            <p>생활비 충당 확률</p><strong>{percent(r.successes)}</strong>
+            <p>월 지출 가능액 · 90% 기준</p><strong>{money(r.budget * factor)} 원</strong>
+          </> : <p role="status">{pending ? '계산 중…' : '계산을 완료할 수 없습니다.'}</p>}
+          {i > 0 && <button className="outlined" onClick={() => apply(p)} disabled={!r || pending}>설계에 적용</button>}
+        </article>
+      })}
+    </div>
+  </section>
+}
+
+function Method() {
+  return <section className="panel method">
+    <h2>결과 읽는 법</h2>
+    <p><b>은퇴 시 예상 자산</b>은 은퇴 직전 마지막 저축을 마친 시점의 중앙값입니다. 그래프의 진한 영역은 각 나이의 25~75백분위, 연한 영역까지 합치면 10~90백분위입니다. 같은 선 위의 값도 시점마다 서로 다른 경로에서 나올 수 있습니다.</p>
+    <p><b>생활비 충당 확률</b>은 은퇴 직후부터 계획 종료 나이까지 매월 전액을 지출할 수 있었던 경로의 비율입니다. 한 번이라도 부족하면 해당 경로의 이후 자산은 0으로 표시합니다. 마지막 잔액이 정확히 0이어도 전액 지급했으면 성공입니다.</p>
+    <p><b>월 지출 가능액</b>은 각 경로에서 모든 월말 잔액을 0 이상으로 유지하는 최대 생활비를 구한 뒤, 최소 90%의 경로가 충당하는 금액을 만 원 단위로 내림한 값입니다. 90%는 비교용 기준입니다.</p>
+    <h2>계산 가정</h2>
+    <p>단일 포트폴리오에서 연 명목 기대수익률, 연 로그수익률 변동성, 물가상승률을 월 단위로 환산합니다. 매월 독립적인 정규 난수로 로그정규 수익을 발생시킵니다. 은퇴 전후의 기대수익률은 별도로 설정합니다.</p>
+    <p>월초 잔액에 실질 수익을 반영하고 월말에 저축하거나, 은퇴 후에는 연금을 더하고 생활비를 뺍니다. 연금은 은퇴와 개시 나이를 모두 지난 뒤부터 반영됩니다. 저축·생활비·연금의 현재 구매력은 일정하다고 봅니다.</p>
+    <p>현재 가치는 오늘의 구매력입니다. 미래 가치는 해당 나이까지 물가가 오른 금액으로, 월 지출 가능액은 은퇴 첫 시점 기준입니다. 모든 입력은 현재 가치입니다.</p>
+    <p>초기값은 가상의 예시입니다. 세금, 수수료, 의료비 급증, 부채 상환, 주택 매각과 시장 충격의 연속성은 반영하지 않습니다. 계산 결과는 시뮬레이션 추정치이며 실제 은퇴 생활을 보장하지 않습니다.</p>
+    <small>모델 v1 · {pathCount.toLocaleString()}개 경로 · 고정 시드 {seed}</small>
+  </section>
+}
+
+function Dashboard({ plan, update, basis, showMethod }: {
+  plan: Plan, update: (p: Plan) => void, basis: Basis, showMethod: () => void
+}) {
+  const plans = useMemo(() => [plan], [plan])
+  const { data, computed, pending } = useForecast(plans)
+  const [editing, setEditing] = useState(false)
+  return <div className="layout">
+    <div className={`sidebar ${editing ? 'expanded' : ''}`}>
+      <button className="mobile-controls" aria-expanded={editing} aria-controls="conditions" onClick={() => setEditing(!editing)}>
+        <SlidersHorizontal size={18} />설계 조건 <span>{plan.retirement}세 은퇴 · 월 {plan.spending.toLocaleString()}만 원</span>
+        <ChevronDown size={17} />
+      </button>
+      <Controls plan={plan} update={update} />
+      {editing && <button className="mobile-apply primary" onClick={() => { setEditing(false); window.scrollTo(0, 0) }}>결과 보기</button>}
+    </div>
+    <div className="results" aria-busy={pending}>
+      {data && computed ? <>
+        {pending && <div className="recalculating" role="status">다시 계산 중…</div>}
+        <Summary result={data[0]} plan={computed[0]} basis={basis} />
+        <Chart result={data[0]} plan={computed[0]} basis={basis} />
+        <Reading result={data[0]} plan={computed[0]} />
+      </> : <div className="panel status" role="status">
+        {pending ? '자산 전망을 계산하고 있습니다…' : <>
+          계산을 완료하지 못했습니다.
+          <button className="outlined" onClick={() => update({ ...plan })}>다시 계산</button>
+        </>}
+      </div>}
+      <div className="footnote"><Info size={16} /> 시뮬레이션 추정치로, 실제 결과와 다를 수 있습니다.
+        <button onClick={showMethod}>계산 기준 보기</button>
+      </div>
+    </div>
+  </div>
+}
+
 export default function App() {
-  return (
-    <>
-      <header className="masthead">
-        <div className="frame">
-          <span className="wordmark">WealthLens</span>
-          <span className="environment">Phase 0 · 로컬 개발</span>
+  const [tab, setTab] = useState(0)
+  const [plan, setPlan] = useState(example)
+  const [basis, setBasis] = useState<Basis>('real')
+  const [modal, setModal] = useState<'save' | 'account' | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const isExample = JSON.stringify(plan) === JSON.stringify(example)
+  function navigate(index: number) {
+    setTab(index)
+    window.scrollTo(0, 0)
+  }
+  useEffect(() => {
+    const reset = (event: PageTransitionEvent) => { if (event.persisted) location.reload() }
+    window.addEventListener('pageshow', reset)
+    return () => window.removeEventListener('pageshow', reset)
+  }, [])
+  function update(p: Plan) { setLoaded(false); setPlan(p) }
+  return <>
+    <header>
+      <div className="shell header-inner">
+        <button className="brand" onClick={() => navigate(0)} aria-label="WealthLens 홈">
+          <span className="logo"><ChartNoAxesCombined size={24} strokeWidth={2.5} /></span>WealthLens
+        </button>
+        <nav aria-label="주 메뉴">
+          {tabs.map(({ label, icon: Icon }, i) =>
+            <button key={label} aria-current={tab === i ? 'page' : undefined} onClick={() => navigate(i)}>
+              <Icon size={18} />{label}
+            </button>)}
+        </nav>
+        <div className="actions">
+          <button onClick={() => setModal('account')} className="account" aria-label="내 계정"><UserRound size={19} /><span>내 계정</span></button>
+          {tab === 0 && <button className="primary" onClick={() => setModal('save')}><Bookmark size={17} />계획 저장</button>}
         </div>
-      </header>
-      <main className="frame dashboard" aria-labelledby="dashboard-title">
-        <h1 id="dashboard-title">자산 대시보드</h1>
-        <p className="intro">자산을 목적별로 정리하고, 현재의 계획이 미래에 어떤 차이를 만드는지 살펴봅니다.</p>
-        <section className="empty-state" aria-labelledby="empty-state-title">
-          <h2 id="empty-state-title">아직 표시할 자산이 없습니다</h2>
-          <p>계좌 등록, 파일 가져오기와 자산 전망은 이후 단계에서 제공됩니다.</p>
-        </section>
-      </main>
-    </>
-  )
+      </div>
+    </header>
+    <main className="shell">
+      <div className="page-top">
+        <div>
+          <div className="title-row"><h1>{tabs[tab].label}</h1>
+            {tab !== 2 && isExample && !loaded && <span className="demo">예시 데이터</span>}
+            {loaded && tab === 0 && <span className="demo"><Check size={14} />불러옴</span>}
+          </div>
+          {tab === 0 && <p>은퇴 시점의 자산과 매월 감당할 수 있는 생활비를 살펴보세요.</p>}
+        </div>
+        {tab !== 2 && <div className="basis">
+          <button className="help" aria-label="가치 기준 설명" onClick={() => navigate(2)}><CircleHelp size={17} /></button>
+          <div className="segmented">
+            <button aria-pressed={basis === 'real'} onClick={() => setBasis('real')}>현재 가치</button>
+            <button aria-pressed={basis === 'nominal'} onClick={() => setBasis('nominal')}>미래 가치</button>
+          </div>
+        </div>}
+      </div>
+      {tab === 0 && <Dashboard plan={plan} update={update} basis={basis} showMethod={() => navigate(2)} />}
+      {tab === 1 && <Compare plan={plan} basis={basis} apply={p => { update(p); navigate(0) }} />}
+      {tab === 2 && <Method />}
+    </main>
+    <footer className="shell"><LockKeyhole size={15} />직접 저장할 때만 암호화된 계획을 전송합니다.</footer>
+    {modal && <Account intent={modal} plan={plan} onClose={() => setModal(null)}
+      onLoad={p => { setPlan(p); setLoaded(true); setModal(null); navigate(0) }} />}
+  </>
 }
