@@ -1,0 +1,77 @@
+:root {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  color: #142c28;
+  background: #f6f7f3;
+  font-synthesis: none;
+  line-height: 1.6;
+}
+
+body {
+  margin: 0;
+}
+
+.frame {
+  width: min(62rem, calc(100% - 2.5rem));
+  margin-inline: auto;
+}
+
+.masthead {
+  background: #163831;
+  color: #f1faf4;
+}
+
+.masthead .frame {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding-block: 1rem;
+}
+
+.wordmark {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.environment {
+  color: #d6e9de;
+  font-size: 0.875rem;
+}
+
+.dashboard {
+  padding-block: clamp(2.5rem, 7vw, 5rem);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: clamp(2.1rem, 6vw, 3.2rem);
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+}
+
+.intro,
+.empty-state p {
+  margin-top: 0.6rem;
+  color: #475d54;
+}
+
+.empty-state {
+  margin-top: 2rem;
+  padding: clamp(1.25rem, 5vw, 2.5rem);
+  border: 1px solid #cfdcd3;
+  border-radius: 1rem;
+  background: #fff;
+}
+
+.empty-state h2 {
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
