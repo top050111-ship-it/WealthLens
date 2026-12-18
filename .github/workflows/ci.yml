@@ -26,6 +26,11 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
+      - name: Check desktop projections and mobile encrypted save and restore
+        working-directory: tests/browser
+        run: |
+          npm ci --ignore-scripts
+          node --test retirement.test.mjs
 
   backend:
     runs-on: ubuntu-24.04

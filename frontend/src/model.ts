@@ -1,0 +1,140 @@
+// Cash flows are expressed in today's 만원. A year runs from one birthday to the next.
+export const example = {
+  age: 35, retirement: 60, end: 95, assets: 15000, saving: 200, spending: 300,
+  pension: 100, pensionAge: 65, growth: 6, retiredGrowth: 4, volatility: 10, inflation: 2,
+}
+export type Plan = typeof example
+export type Field = keyof Plan
+export type Basis = 'real' | 'nominal'
+
+export function limits(p: Plan): Record<Field, [number, number]> {
+  return {
+    age: [18, 79], retirement: [p.age + 1, 85], end: [p.retirement + 1, 110],
+    assets: [0, 10000000], saving: [0, 100000], spending: [1, 100000],
+    pension: [0, 100000], pensionAge: [45, 90],
+    growth: [-10, 20], retiredGrowth: [-10, 20], volatility: [0, 35], inflation: [0, 10],
+  }
+}
+
+export function validPlan(value: unknown): value is Plan {
+  if (!value || typeof value !== 'object') return false
+  const plan = value as Plan
+  const bounds = limits(plan)
+  return Object.keys(value).length === Object.keys(bounds).length &&
+    (Object.keys(bounds) as Field[]).every(key => {
+      const [min, max] = bounds[key]
+      const n = plan[key]
+      return Number.isFinite(n) && n >= min && n <= max &&
+        (rateFields.includes(key) ? Number.isInteger(n * 10) : Number.isInteger(n))
+    })
+}
+
+export const rateFields: Field[] = ['growth', 'retiredGrowth', 'volatility', 'inflation']
+export const pathCount = 2000
+export const seed = 714091
+export const modelVersion = 1
+
+export type Point = {
+  age: number, p10: number, p25: number, median: number, p75: number, p90: number
+}
+export type Forecast = {
+  points: Point[], successes: number, budget: number, depletionAge: number | null,
+}
+
+function normalGenerator() {
+  let state = seed
+  function uniform() {
+    state ^= state << 13
+    state ^= state >>> 17
+    state ^= state << 5
+    return ((state >>> 0) + 0.5) / 4294967296
+  }
+  return () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform())
+}
+
+function drift(mean: number, volatility: number, inflation: number) {
+  return (Math.log1p(mean / 100) - volatility ** 2 / 2 - Math.log1p(inflation / 100)) / 12
+}
+
+// Stop the path at the first missed payment. Separately, discounted cash flows
+// give the maximum level spending that leaves every monthly balance non-negative.
+export function forecast(p: Plan): Forecast {
+  if (!validPlan(p)) throw new Error('계산 조건의 범위를 확인해 주세요.')
+  const normal = normalGenerator()
+  const sigma = p.volatility / 100
+  const noise = sigma / Math.sqrt(12)
+  const before = drift(p.growth, sigma, p.inflation)
+  const after = drift(p.retiredGrowth, sigma, p.inflation)
+  const years = p.end - p.age
+  const balances = Array.from({ length: years + 1 }, () => new Float64Array(pathCount))
+  const budgets = new Float64Array(pathCount)
+  const failures: number[] = []
+  balances[0].fill(p.assets)
+  for (let i = 0; i < pathCount; i++) {
+    let assets = p.assets
+    let funded = true
+    let discount = 1
+    let annuity = 0
+    let resources = 0
+    let budget = Infinity
+    for (let year = 0; year < years; year++) {
+      const age = p.age + year
+      const retired = age >= p.retirement
+      const pension = age >= p.pensionAge ? p.pension : 0
+      const mu = retired ? after : before
+      if (age === p.retirement) resources = assets
+      for (let month = 0; month < 12; month++) {
+        const factor = Math.exp(mu + noise * normal())
+        if (!retired) {
+          assets = assets * factor + p.saving
+          continue
+        }
+        discount /= factor
+        annuity += discount
+        resources += pension * discount
+        budget = Math.min(budget, resources / annuity)
+        if (funded) {
+          assets = assets * factor + pension - p.spending
+          if (assets < -1e-8) {
+            funded = false
+            failures.push(age + (month + 1) / 12)
+          }
+          assets = Math.max(0, assets)
+        }
+      }
+      balances[year + 1][i] = assets
+    }
+    budgets[i] = budget
+  }
+  const points = balances.map((row, year) => {
+    row.sort()
+    return {
+      age: p.age + year, p10: row[pathCount / 10 - 1], p25: row[pathCount / 4 - 1],
+      median: (row[pathCount / 2 - 1] + row[pathCount / 2]) / 2,
+      p75: row[pathCount * 3 / 4 - 1], p90: row[pathCount * 9 / 10 - 1],
+    }
+  })
+  failures.sort((a, b) => a - b)
+  budgets.sort()
+  return {
+    points, successes: pathCount - failures.length,
+    budget: Math.floor(budgets[pathCount / 10] + 1e-8),
+    depletionAge: failures.length
+      ? (failures[Math.floor((failures.length - 1) / 2)] + failures[Math.floor(failures.length / 2)]) / 2
+      : null,
+  }
+}
+
+export function adjust(p: Plan, basis: Basis, age: number) {
+  return basis === 'real' ? 1 : (1 + p.inflation / 100) ** (age - p.age)
+}
+
+export function money(value: number) {
+  if (value >= 100000000) return `${(value / 100000000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}조`
+  if (value >= 10000) return `${(value / 10000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}억`
+  return `${Math.round(value).toLocaleString('ko-KR')}만`
+}
+
+export function percent(successes: number) {
+  return `${Number((100 * successes / pathCount).toFixed(2))}%`
+}

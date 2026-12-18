@@ -1,0 +1,103 @@
+import { useEffect, useId, useState } from 'react'
+import { ChevronDown, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { example, limits, rateFields, type Field, type Plan } from './model'
+
+const labels: Record<Field, string> = {
+  age: '현재 나이', retirement: '은퇴 나이', end: '계획 종료 나이', assets: '현재 금융자산',
+  saving: '월 저축액', spending: '은퇴 후 월 생활비', pension: '월 연금 수령액',
+  pensionAge: '연금 개시 나이', growth: '은퇴 전 수익률', retiredGrowth: '은퇴 후 수익률',
+  volatility: '연 변동성', inflation: '물가상승률',
+}
+
+function changeField(plan: Plan, key: Field, value: number) {
+  const next = { ...plan, [key]: value }
+  next.retirement = Math.max(next.age + 1, next.retirement)
+  next.end = Math.max(next.retirement + 1, next.end)
+  return next
+}
+
+type Settings = { plan: Plan, update: (p: Plan) => void }
+
+export function Amount({ plan, update, field, compact = false }: Settings & {
+  field: Field, compact?: boolean
+}) {
+  const id = useId()
+  const value = plan[field]
+  const [min, upper] = limits(plan)[field]
+  const max = compact && field === 'retirement' ? Math.min(upper, plan.end - 1) : upper
+  const isRate = rateFields.includes(field)
+  const isAge = ['age', 'retirement', 'end', 'pensionAge'].includes(field)
+  const unit = isAge ? '세' : isRate ? '%' : '만 원'
+  const [draft, setDraft] = useState<string | null>(null)
+  const raw = Number(draft)
+  const invalid = draft !== null && (!draft.length || !Number.isFinite(raw) ||
+    raw < min || raw > max || !(isRate ? /^-?\d+(\.\d?)?$/ : /^\d+$/).test(draft))
+  const sliderMax = field === 'assets' ? Math.max(100000, value) :
+    !isAge && !isRate ? Math.max(1000, value) : max
+  const sliderStep = isAge ? 1 : isRate ? 0.1 : field === 'assets' ? 500 : 10
+  const sliderMin = field === 'spending' ? 0 : min
+  const percent = (value - sliderMin) / (sliderMax - sliderMin) * 100
+  useEffect(() => { setDraft(null) }, [value])
+  function commit() {
+    setDraft(null)
+    if (draft !== null && !invalid && raw !== value) update(changeField(plan, field, raw))
+  }
+  return (
+    <div className={`field ${compact ? 'compact' : ''}`}>
+      <div className="field-line">
+        <label htmlFor={id}>{labels[field]}</label>
+        <div className={`amount ${invalid ? 'invalid' : ''}`}>
+          <input id={id} type="text" inputMode={isRate ? 'decimal' : 'numeric'}
+            autoComplete="off" aria-invalid={invalid} aria-describedby={id + '-unit'}
+            value={draft ?? value.toLocaleString('ko-KR')}
+            onFocus={event => { setDraft(String(value)); event.currentTarget.select() }}
+            onChange={event => setDraft(event.target.value.replace(/,/g, ''))}
+            onKeyDown={event => {
+              if (event.key === 'Enter') event.currentTarget.blur()
+              if (event.key === 'Escape') setDraft(null)
+            }}
+            onBlur={commit} />
+          <span id={id + '-unit'}>{unit}</span>
+        </div>
+      </div>
+      {invalid && <small role="alert">{min}~{max.toLocaleString('ko-KR')}{unit} 범위를 벗어나면 이전 값으로 돌아갑니다.</small>}
+      {!compact && <input aria-label={labels[field] + ' 조정'} aria-valuetext={value + unit}
+        className="slider" type="range" min={sliderMin} max={sliderMax}
+        step={sliderStep} value={value}
+        style={{ background: `linear-gradient(90deg, var(--blue) ${percent}%, #e5eaf1 ${percent}%)` }}
+        onChange={e => update(changeField(plan, field, Math.max(min, Number(e.target.value))))} />}
+    </div>
+  )
+}
+
+export default function Controls({ plan, update }: Settings) {
+  const input = (field: Field) => <Amount key={field} field={field} plan={plan} update={update} />
+  return <div className="panel controls" id="conditions">
+    <div className="section-title">
+      <h2><SlidersHorizontal size={19} />설계 조건</h2>
+      <button className="subtle" onClick={() => update({ ...example })}><RotateCcw size={15} />초기화</button>
+    </div>
+    {input('age')}
+    {input('retirement')}
+    {input('end')}
+    <hr />
+    {input('assets')}
+    {input('saving')}
+    {input('spending')}
+    <details>
+      <summary>연금 <span>월 {plan.pension.toLocaleString('ko-KR')}만 원</span><ChevronDown size={17} /></summary>
+      {input('pension')}
+      {input('pensionAge')}
+      <p>은퇴와 연금 개시 중 늦은 시점부터 받는 금액입니다. 연금이 없으면 0으로 설정하세요.</p>
+    </details>
+    <details>
+      <summary>수익률과 물가 <ChevronDown size={17} /></summary>
+      {input('growth')}
+      {input('retiredGrowth')}
+      {input('volatility')}
+      {input('inflation')}
+      <p>연간 명목 수익률과 로그수익률 변동성 가정입니다.</p>
+    </details>
+    <p>모든 금액은 현재 구매력 기준으로 입력하세요. 매월 저축액과 생활비, 연금은 물가에 따라 바뀝니다.</p>
+  </div>
+}
