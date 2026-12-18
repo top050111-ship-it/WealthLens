@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: wealthlens_dev
+      POSTGRES_USER: wealthlens_dev
+      POSTGRES_PASSWORD: ${WEALTHLENS_DB_PASSWORD:?Set a local password in .env}
+    ports:
+      - "127.0.0.1:${WEALTHLENS_DB_PORT:-54320}:5432"
+    volumes:
+      - postgres-dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "wealthlens_dev", "-d", "wealthlens_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  postgres-dev:
