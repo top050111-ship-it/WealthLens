@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { ChevronDown, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { example, limits, rateFields, type Field, type Plan } from './model'
+import type { Investment } from './portfolio'
 
 const labels: Record<Field, string> = {
   age: '현재 나이', retirement: '은퇴 나이', end: '계획 종료 나이', assets: '현재 금융자산',
@@ -70,18 +71,28 @@ export function Amount({ plan, update, field, compact = false }: Settings & {
   )
 }
 
-export default function Controls({ plan, update }: Settings) {
+export default function Controls({ plan, update, investment, openPortfolio, detach }: Settings & {
+  investment?: Investment, openPortfolio: () => void, detach: () => void
+}) {
   const input = (field: Field) => <Amount key={field} field={field} plan={plan} update={update} />
   return <div className="panel controls" id="conditions">
     <div className="section-title">
       <h2><SlidersHorizontal size={19} />설계 조건</h2>
-      <button className="subtle" onClick={() => update({ ...example })}><RotateCcw size={15} />초기화</button>
+      <button className="subtle" onClick={() => { detach(); update({ ...example }) }}><RotateCcw size={15} />초기화</button>
     </div>
     {input('age')}
     {input('retirement')}
     {input('end')}
     <hr />
-    {input('assets')}
+    {investment ? <div className="linked">
+      <b>내 포트폴리오</b>
+      <strong>{investment.initialKrw.toLocaleString('ko-KR')}원</strong>
+      <p>은퇴 전 연 {investment.growth.toFixed(2)}% · 변동성 {investment.volatility.toFixed(2)}%</p>
+      <div className="split"><button onClick={openPortfolio}>내역 수정</button><button onClick={detach}>직접 입력으로 전환</button></div>
+    </div> : <>
+      {input('assets')}
+      <button className="link-assets" onClick={openPortfolio}>보유 종목으로 계산하기</button>
+    </>}
     {input('saving')}
     {input('spending')}
     <details>
@@ -92,9 +103,9 @@ export default function Controls({ plan, update }: Settings) {
     </details>
     <details>
       <summary>수익률과 물가 <ChevronDown size={17} /></summary>
-      {input('growth')}
+      {!investment && input('growth')}
       {input('retiredGrowth')}
-      {input('volatility')}
+      {!investment && input('volatility')}
       {input('inflation')}
       <p>연간 명목 수익률과 로그수익률 변동성 가정입니다.</p>
     </details>

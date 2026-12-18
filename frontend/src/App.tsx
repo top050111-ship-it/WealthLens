@@ -8,13 +8,17 @@ import { Account } from './Account'
 import Chart from './Chart'
 import Controls, { Amount } from './Controls'
 import { adjust, example, money, pathCount, percent, seed, type Basis, type Forecast, type Plan } from './model'
+import { investmentFor, emptyPortfolio, type Investment, type SavedPortfolio } from './portfolio'
+import PortfolioView from './PortfolioView'
 import { useForecast } from './useForecast'
 
-const tabs = [
-  { label: '은퇴 설계', icon: ChartSpline },
-  { label: '시나리오 비교', icon: ArrowLeftRight },
-  { label: '계산 기준', icon: BookOpen },
-]
+const tabs = {
+  design: { label: '은퇴 설계', icon: ChartSpline },
+  portfolio: { label: '내 포트폴리오', icon: Wallet },
+  compare: { label: '시나리오 비교', icon: ArrowLeftRight },
+  method: { label: '계산 기준', icon: BookOpen },
+}
+type Tab = keyof typeof tabs
 
 function Summary({ result, plan, basis }: { result: Forecast, plan: Plan, basis: Basis }) {
   const conversion = adjust(plan, basis, plan.retirement)
@@ -51,14 +55,16 @@ function Reading({ result, plan }: { result: Forecast, plan: Plan }) {
   </section>
 }
 
-function Compare({ plan, basis, apply }: { plan: Plan, basis: Basis, apply: (p: Plan) => void }) {
+function Compare({ plan, basis, investment, apply }: {
+  plan: Plan, basis: Basis, investment?: Investment, apply: (p: Plan) => void
+}) {
   const [first, setFirst] = useState({ ...plan, retirement: Math.max(plan.age + 1, plan.retirement - 5) })
   const [second, setSecond] = useState({ ...plan, retirement: Math.min(plan.end - 1, 85, plan.retirement + 5) })
   const plans = useMemo(() => [plan, first, second], [plan, first, second])
-  const { data, pending } = useForecast(plans)
+  const { data, pending } = useForecast(plans, investment)
 
   return <section className="comparison">
-    <p>같은 시장 경로에서 은퇴 나이와 월 생활비를 바꿔 보세요. 비교 중인 조건은 ‘설계에 적용’을 눌러야 내 계획에 반영됩니다.</p>
+    <p>{investment && '내 포트폴리오를 세 계획에 모두 반영했습니다. '}같은 시장 경로에서 은퇴 나이와 월 생활비를 바꿔 보세요. 비교 중인 조건은 ‘설계에 적용’을 눌러야 내 계획에 반영됩니다.</p>
     <div className="comparison-cards">
       {plans.map((p, i) => {
         const r = data?.[i]
@@ -94,6 +100,8 @@ function Method() {
     <p><b>월 지출 가능액</b>은 각 경로에서 모든 월말 잔액을 0 이상으로 유지하는 최대 생활비를 구한 뒤, 최소 90%의 경로가 충당하는 금액을 만 원 단위로 내림한 값입니다. 90%는 비교용 기준입니다.</p>
     <h2>계산 가정</h2>
     <p>단일 포트폴리오에서 연 명목 기대수익률, 연 로그수익률 변동성, 물가상승률을 월 단위로 환산합니다. 매월 독립적인 정규 난수로 로그정규 수익을 발생시킵니다. 은퇴 전후의 기대수익률은 별도로 설정합니다.</p>
+    <p><b>내 포트폴리오</b>를 연결하면 종목과 현금 합계를 초기 자산으로 사용합니다. 은퇴 전 수익률은 비중 가중평균입니다. 종목 간 상관과 각 종목의 변동성으로 전체 변동성을 근사해 은퇴 전후에 적용합니다. 현금 변동성은 0으로 봅니다. 은퇴 후 수익률은 설계 조건을 따릅니다.</p>
+    <p>현재 비중을 유지한다고 가정해 전체 자산을 한 번에 시뮬레이션합니다. 산술 기대값은 매월 기대 성장률을 적용한 이론상 평균이며, 큰 상승이 드물게 발생하면 중앙값보다 높을 수 있습니다. 종목별 수익률과 변동성은 사용자가 설정하는 원화 기준 가정입니다. 시세와 환율은 자동 갱신되지 않습니다.</p>
     <p>월초 잔액에 실질 수익을 반영하고 월말에 저축하거나, 은퇴 후에는 연금을 더하고 생활비를 뺍니다. 연금은 은퇴와 개시 나이를 모두 지난 뒤부터 반영됩니다. 저축·생활비·연금의 현재 구매력은 일정하다고 봅니다.</p>
     <p>현재 가치는 오늘의 구매력입니다. 미래 가치는 해당 나이까지 물가가 오른 금액으로, 월 지출 가능액은 은퇴 첫 시점 기준입니다. 모든 입력은 현재 가치입니다.</p>
     <p>초기값은 가상의 예시입니다. 세금, 수수료, 의료비 급증, 부채 상환, 주택 매각과 시장 충격의 연속성은 반영하지 않습니다. 계산 결과는 시뮬레이션 추정치이며 실제 은퇴 생활을 보장하지 않습니다.</p>
@@ -101,11 +109,12 @@ function Method() {
   </section>
 }
 
-function Dashboard({ plan, update, basis, showMethod }: {
+function Dashboard({ plan, update, basis, showMethod, investment, openPortfolio, detach }: {
   plan: Plan, update: (p: Plan) => void, basis: Basis, showMethod: () => void
+  investment?: Investment, openPortfolio: () => void, detach: () => void
 }) {
   const plans = useMemo(() => [plan], [plan])
-  const { data, computed, pending } = useForecast(plans)
+  const { data, computed, pending } = useForecast(plans, investment)
   const [editing, setEditing] = useState(false)
   return <div className="layout">
     <div className={`sidebar ${editing ? 'expanded' : ''}`}>
@@ -113,7 +122,7 @@ function Dashboard({ plan, update, basis, showMethod }: {
         <SlidersHorizontal size={18} />설계 조건 <span>{plan.retirement}세 은퇴 · 월 {plan.spending.toLocaleString()}만 원</span>
         <ChevronDown size={17} />
       </button>
-      <Controls plan={plan} update={update} />
+      <Controls plan={plan} update={update} investment={investment} openPortfolio={openPortfolio} detach={detach} />
       {editing && <button className="mobile-apply primary" onClick={() => { setEditing(false); window.scrollTo(0, 0) }}>결과 보기</button>}
     </div>
     <div className="results" aria-busy={pending}>
@@ -136,13 +145,20 @@ function Dashboard({ plan, update, basis, showMethod }: {
 }
 
 export default function App() {
-  const [tab, setTab] = useState(0)
+  const [tab, setTab] = useState<Tab>('design')
+  const [saved, setSaved] = useState<SavedPortfolio>({ portfolio: emptyPortfolio, linked: false })
+  const portfolioInvestment = useMemo(() => investmentFor(saved.portfolio), [saved.portfolio])
+  const investment = saved.linked ? portfolioInvestment : undefined
+  function changePortfolio(value: SavedPortfolio) {
+    setLoaded(false)
+    setSaved(value)
+  }
   const [plan, setPlan] = useState(example)
   const [basis, setBasis] = useState<Basis>('real')
   const [modal, setModal] = useState<'save' | 'account' | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const isExample = JSON.stringify(plan) === JSON.stringify(example)
-  function navigate(index: number) {
+  const isExample = !investment && JSON.stringify(plan) === JSON.stringify(example)
+  function navigate(index: Tab) {
     setTab(index)
     window.scrollTo(0, 0)
   }
@@ -155,18 +171,20 @@ export default function App() {
   return <>
     <header>
       <div className="shell header-inner">
-        <button className="brand" onClick={() => navigate(0)} aria-label="WealthLens 홈">
+        <button className="brand" onClick={() => navigate('design')} aria-label="WealthLens 홈">
           <span className="logo"><ChartNoAxesCombined size={24} strokeWidth={2.5} /></span>WealthLens
         </button>
         <nav aria-label="주 메뉴">
-          {tabs.map(({ label, icon: Icon }, i) =>
-            <button key={label} aria-current={tab === i ? 'page' : undefined} onClick={() => navigate(i)}>
+          {(Object.keys(tabs) as Tab[]).map(key => {
+            const { label, icon: Icon } = tabs[key]
+            return <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => navigate(key)}>
               <Icon size={18} />{label}
-            </button>)}
+            </button>
+          })}
         </nav>
         <div className="actions">
           <button onClick={() => setModal('account')} className="account" aria-label="내 계정"><UserRound size={19} /><span>내 계정</span></button>
-          {tab === 0 && <button className="primary" onClick={() => setModal('save')}><Bookmark size={17} />계획 저장</button>}
+          {(tab === 'design' || tab === 'portfolio') && <button className="primary" onClick={() => setModal('save')}><Bookmark size={17} />계획 저장</button>}
         </div>
       </div>
     </header>
@@ -174,25 +192,32 @@ export default function App() {
       <div className="page-top">
         <div>
           <div className="title-row"><h1>{tabs[tab].label}</h1>
-            {tab !== 2 && isExample && !loaded && <span className="demo">예시 데이터</span>}
-            {loaded && tab === 0 && <span className="demo"><Check size={14} />불러옴</span>}
+            {(tab === 'design' || tab === 'compare') && isExample && !loaded && <span className="demo">예시 데이터</span>}
+            {investment && tab === 'design' && <button className="demo" onClick={() => navigate('portfolio')}>포트폴리오 연결됨</button>}
+            {loaded && tab === 'design' && <span className="demo"><Check size={14} />불러옴</span>}
           </div>
-          {tab === 0 && <p>은퇴 시점의 자산과 매월 감당할 수 있는 생활비를 살펴보세요.</p>}
+          {tab === 'design' && <p>은퇴 시점의 자산과 매월 감당할 수 있는 생활비를 살펴보세요.</p>}
         </div>
-        {tab !== 2 && <div className="basis">
-          <button className="help" aria-label="가치 기준 설명" onClick={() => navigate(2)}><CircleHelp size={17} /></button>
+        {tab !== 'method' && <div className="basis">
+          <button className="help" aria-label="가치 기준 설명" onClick={() => navigate('method')}><CircleHelp size={17} /></button>
           <div className="segmented">
             <button aria-pressed={basis === 'real'} onClick={() => setBasis('real')}>현재 가치</button>
             <button aria-pressed={basis === 'nominal'} onClick={() => setBasis('nominal')}>미래 가치</button>
           </div>
         </div>}
       </div>
-      {tab === 0 && <Dashboard plan={plan} update={update} basis={basis} showMethod={() => navigate(2)} />}
-      {tab === 1 && <Compare plan={plan} basis={basis} apply={p => { update(p); navigate(0) }} />}
-      {tab === 2 && <Method />}
+      {tab === 'design' && <Dashboard plan={plan} update={update} basis={basis} showMethod={() => navigate('method')}
+        investment={investment} openPortfolio={() => navigate('portfolio')}
+        detach={() => changePortfolio({ ...saved, linked: false })} />}
+      {tab === 'portfolio' && <PortfolioView plan={plan} basis={basis} saved={saved}
+        investment={portfolioInvestment} change={changePortfolio}
+        apply={() => { changePortfolio({ ...saved, linked: true }); navigate('design') }} />}
+      {tab === 'compare' && <Compare plan={plan} basis={basis} investment={investment}
+        apply={p => { update(p); navigate('design') }} />}
+      {tab === 'method' && <Method />}
     </main>
     <footer className="shell"><LockKeyhole size={15} />직접 저장할 때만 암호화된 계획을 전송합니다.</footer>
-    {modal && <Account intent={modal} plan={plan} onClose={() => setModal(null)}
-      onLoad={p => { setPlan(p); setLoaded(true); setModal(null); navigate(0) }} />}
+    {modal && <Account intent={modal} plan={plan} savedPortfolio={saved} onClose={() => setModal(null)}
+      onLoad={(p, holdings) => { setPlan(p); setSaved(holdings); setLoaded(true); setModal(null); navigate('design') }} />}
   </>
 }

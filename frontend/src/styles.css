@@ -132,7 +132,7 @@ details + p { padding-top: 14px; border-top: 1px solid var(--border); }
 .gridline, .age-tick { position: absolute; color: #63738a; font-size: .81rem; }
 .gridline { width: 100%; border-top: 1px dashed #e0e6ef; }
 .gridline:first-child { border-top-style: solid; }
-.gridline span { position: absolute; right: calc(100% + 12px); transform: translateY(-50%); }
+.gridline span { white-space: nowrap; position: absolute; right: calc(100% + 12px); transform: translateY(-50%); }
 .age-tick { bottom: -31px; transform: translateX(-50%); white-space: nowrap; }
 .retire-line, .cursor-line { position: absolute; inset-block: 0; border-left: 1.5px dashed #2961ef; pointer-events: none; }
 .retire-line i, .cursor-line i { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: #245bec; border: 2.5px solid white; box-shadow: 0 0 0 3px #245bec28; transform: translate(-55%, -50%); }
@@ -185,7 +185,46 @@ footer { padding: 32px 0 45px; justify-content: center; }
 .notice { font-size: .94rem; color: #027969; gap: 8px; }
 .danger-link { font-size: .875rem; }
 .delete { background: #bd3546; }
+.link-assets, .linked button, .holding button { color: var(--blue); font-size: .87rem; }
+.link-assets { margin-top: 15px; }
+.linked, .preview { background: #f1f6ff; border-radius: 12px; padding: 16px; }
+.linked strong, .allocation > strong { display: block; font-size: 1.4rem; letter-spacing: -.04em; }
+.linked .split, .portfolio-panel .consent, .portfolio-panel > .primary { margin-top: 16px; }
+.portfolio { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); gap: 20px; align-items: start; }
+.portfolio-panel { min-width: 0; padding: 26px; }
+.portfolio-panel h2 svg, .empty svg, .risk b { color: var(--blue); }
+.portfolio-panel p, .portfolio-panel label { font-size: .9rem; line-height: 1.65; }
+.portfolio-panel p, .allocation > strong { margin-top: 10px; }
+.portfolio-panel .consent { font-weight: 600; }
+.portfolio-panel hr { margin: 20px 0; }
+.portfolio-panel > .primary, .importer .outlined { width: 100%; }
+.importer { margin: 20px 0; }
+.preview, .snapshot { margin-top: 15px; }
+.preview .row-actions { margin-top: 16px; }
+.snapshot { font-size: .89rem; border-left: 3px solid #a8c4fc; padding-left: 13px; }
+.snapshot p { font-size: .84rem; margin-top: 4px; }
+.snapshot .caution { color: #914716; }
+.preview-list, .holdings-list { max-height: 375px; overflow-y: auto; }
+.preview-list { max-height: 160px; margin-block: 14px; }
+.preview-list b, .holding strong, .holding button { white-space: nowrap; }
+.row-actions { display: flex; align-items: center; gap: 14px; }
+.holding { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 16px; }
+.holding .split:first-child { color: var(--text); font-size: .97rem; margin-bottom: 6px; }
+.holding .row-actions button:last-child { color: #a0354e; }
+.holding button { min-height: 32px; }
+.holdings-editor input { display: block; margin-top: 4px; border: 1px solid #b4bfd2; border-radius: 8px; padding: 8px; width: 100%; font-size: 1rem; }
+.allocation > strong { font-size: clamp(1.6rem, 3vw, 2.15rem); }
+.allocation .meter { background-color: #bdd8ff; margin-top: 15px; }
+.allocation .meter div { background-color: var(--blue); }
+.risk { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; font-size: .9rem; color: var(--muted); }
+.risk b { display: block; font-size: 1.5rem; }
+.empty { display: grid; place-items: center; padding: 58px 26px; text-align: center; }
+.empty h2 { margin-top: 15px; }
+.empty p { max-width: 390px; }
+.title-row { flex-wrap: wrap; }
 @media (max-width: 1080px) {
+  .portfolio-panel { padding: 20px; }
+  nav button svg { display: none; }
   .shell { width: 94%; }
   .layout { gap: 16px; grid-template-columns: 276px minmax(0, 1fr); }
   .controls, .chart-panel, .reading { padding: 20px; }
@@ -199,6 +238,8 @@ footer { padding: 32px 0 45px; justify-content: center; }
   .compare-card { padding: 18px; }
 }
 @media (max-width: 900px) {
+  .portfolio { grid-template-columns: minmax(0, 1fr); }
+  .portfolio-panel { padding: 17px 15px; }
   .layout { display: block; }
   .sidebar { margin-bottom: 15px; }
   .sidebar:not(.expanded) .controls { display: none; }
@@ -227,7 +268,13 @@ footer { padding: 32px 0 45px; justify-content: center; }
   .actions { gap: 8px; }
   .primary { min-height: 39px; font-size: .89rem; padding: 8px 13px; }
   nav { gap: 0; justify-content: space-between; }
-  nav button { font-size: .89rem; gap: 5px; padding-inline: 3px; }
+  nav button { font-size: clamp(.75rem, 3.65vw, .89rem); gap: 5px; padding-inline: 0; }
+  .portfolio-panel table { font-size: .86rem; }
+  .portfolio-panel th, .portfolio-panel td { padding: 9px 7px; }
+  .portfolio-panel table tr > th:first-child { position: sticky; left: 0; background: #f5f7fb; z-index: 1; }
+  .holding .split { flex-wrap: wrap; gap: 5px; }
+  .holding .split > :last-child { margin-left: auto; }
+  .title-row { gap: 8px; }
   nav svg { width: 16px; }
   .basis { flex-direction: row-reverse; margin-top: 14px; gap: 6px; }
   .segmented button { padding: 5px 12px; }
@@ -252,6 +299,16 @@ footer { padding: 32px 0 45px; justify-content: center; }
   .reading p { font-size: .93rem; }
   .comparison-cards { margin-top: 16px; }
   .footnote, footer { font-size: .81rem; }
+}
+@media (max-width: 600px) {
+  .portfolio-panel .table-wrap { max-height: none; overflow: visible; }
+  .portfolio-panel table, .portfolio-panel tbody { display: block; white-space: normal; }
+  .portfolio-panel thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .portfolio-panel tr { display: grid; grid-template-columns: 1fr 1fr; border-radius: 10px; padding: 10px; gap: 8px; text-align: left; }
+  .portfolio-panel tr:not(:first-child) { border-top: 1px solid var(--border); }
+  .portfolio-panel table tr > th:first-child { grid-column: span 2; position: static; background: none; }
+  .portfolio-panel th, .portfolio-panel td { border: none; padding: 0; font-size: .95rem; font-weight: 650; }
+  .portfolio-panel td::before { content: attr(data-label); color: var(--muted); font-weight: 500; display: block; font-size: .8rem; }
 }
 @media (max-width: 390px) {
   .shell { width: calc(100% - 22px); }

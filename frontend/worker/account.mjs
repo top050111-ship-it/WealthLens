@@ -18,7 +18,7 @@ async function body(request) {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > 5000) {
+    if (size > (request.method === 'PUT' ? 64000 : 5000)) {
       await reader.cancel()
       return null
     }
@@ -32,9 +32,14 @@ async function body(request) {
   }
 }
 
-const columns = 'revision, encrypted_plan AS ciphertext, updated_at AS updatedAt'
+const columns = 'revision, encrypted_plan AS ciphertext, encrypted_portfolio AS portfolioCiphertext, updated_at AS updatedAt'
 const conflict = () => json({ error: 'refresh' }, 409)
 const invalid = () => json({ error: 'invalid' }, 400)
+
+function envelope(value, max) {
+  return typeof value === 'string' && value.length <= max &&
+    /^v1\.[A-Za-z0-9+/]{22}==\.[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]{64,}={0,2}$/.test(value)
+}
 
 export async function account(request, db) {
   const owner = request.headers.get('oai-authenticated-user-id')
@@ -67,12 +72,14 @@ export async function account(request, db) {
       .bind(owner, data.revision).first()
     return deleted ? json({ profile: null }) : conflict()
   }
-  if (fields !== 2 || typeof data.ciphertext !== 'string' || data.ciphertext.length > 4096 ||
-      !/^v1\.[A-Za-z0-9+/]{22}==\.[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]{64,}={0,2}$/.test(data.ciphertext)) {
-    return invalid()
-  }
-  const row = await db.prepare(`UPDATE profiles SET encrypted_plan = ?, revision = ?, updated_at = ?
+  // Legacy clients omit the portfolio, while an explicit null clears it.
+  const replace = Object.hasOwn(data, 'portfolioCiphertext')
+  if (fields !== (replace ? 3 : 2) || !envelope(data.ciphertext, 4096) ||
+      (replace && data.portfolioCiphertext !== null && !envelope(data.portfolioCiphertext, 55000))) return invalid()
+  const row = await db.prepare(`UPDATE profiles SET encrypted_plan = ?,
+    encrypted_portfolio = CASE WHEN ? THEN ? ELSE encrypted_portfolio END, revision = ?, updated_at = ?
     WHERE owner_id = ? AND revision = ? RETURNING ${columns}`)
-    .bind(data.ciphertext, crypto.randomUUID(), Date.now(), owner, data.revision).first()
+    .bind(data.ciphertext, Number(replace), data.portfolioCiphertext ?? null,
+      crypto.randomUUID(), Date.now(), owner, data.revision).first()
   return row ? json({ profile: row }) : conflict()
 }

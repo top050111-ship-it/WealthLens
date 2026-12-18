@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, LockKeyhole, LogOut, ShieldCheck, X } from 'lucide-react'
-import { decryptPlan, encryptPlan, requestProfile, type Profile } from './vault'
+import { decryptPlan, decryptPortfolio, encryptPlan, encryptPortfolio, requestProfile, type Profile } from './vault'
+import { emptyPortfolio, totalKrw, type SavedPortfolio } from './portfolio'
 import type { Plan } from './model'
 
 type Page = 'loading' | 'signup' | 'signin' | 'account' | 'save' | 'open' | 'delete' | 'done' | 'retry'
 
-export function Account({ plan, intent, onClose, onLoad }: {
-  plan: Plan, intent: 'account' | 'save', onClose: () => void, onLoad: (plan: Plan) => void
+export function Account({ plan, savedPortfolio, intent, onClose, onLoad }: {
+  plan: Plan, savedPortfolio: SavedPortfolio, intent: 'account' | 'save', onClose: () => void, onLoad: (plan: Plan, savedPortfolio: SavedPortfolio) => void
 }) {
+  const hasHoldings = totalKrw(savedPortfolio.portfolio) > 0
   const dialog = useRef<HTMLDialogElement>(null)
   const [page, setPage] = useState<Page>('loading')
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -67,22 +69,26 @@ export function Account({ plan, intent, onClose, onLoad }: {
         if (phrase.trim().length < 12) return setError('공백을 제외하고 12자 이상의 암호 문구를 입력하세요.')
         if (profile.ciphertext) {
           let saved
+          let holdings: SavedPortfolio = { portfolio: emptyPortfolio, linked: false }
           try {
             saved = await decryptPlan(profile.ciphertext, phrase)
+            if (profile.portfolioCiphertext) holdings = await decryptPortfolio(profile.portfolioCiphertext, phrase)
           } catch {
             return setError('잠금을 해제할 수 없습니다. 암호 문구와 계획 버전을 확인하세요.')
           }
           if (page === 'open') {
             const latest = await requestProfile()
             if (latest?.revision !== profile.revision) return handleError(new Error('changed'))
-            onLoad(saved)
+            onLoad(saved, holdings)
             return
           }
         } else if (phrase !== form.get('confirm')) {
           return setError('암호 문구가 일치하지 않습니다.')
         }
-        const ciphertext = await encryptPlan(plan, phrase)
-        setProfile(await requestProfile('PUT', { ciphertext, revision: profile.revision }))
+        const [ciphertext, portfolioCiphertext] = await Promise.all([
+          encryptPlan(plan, phrase), hasHoldings ? encryptPortfolio(savedPortfolio, phrase) : null,
+        ])
+        setProfile(await requestProfile('PUT', { ciphertext, portfolioCiphertext, revision: profile.revision }))
         setNotice('은퇴 계획을 암호화해 저장했습니다.')
         change('done')
       }
@@ -126,9 +132,12 @@ export function Account({ plan, intent, onClose, onLoad }: {
         <button className="danger-link" type="button" onClick={() => change('delete')}>계정 삭제</button>
       </>}
       {(page === 'save' || page === 'open') && <>
-        <p><LockKeyhole size={17} /> {page === 'open' ? '저장한 계획으로 화면의 조건을 교체합니다.' :
+        <p><LockKeyhole size={17} /> {page === 'open' ? '저장한 계획으로 화면의 조건과 보유 내역을 교체합니다.' :
           hasPlan ? '현재 조건으로 기존 계획 하나를 덮어씁니다. 저장할 때 사용한 암호 문구를 입력하세요.' :
           '12자 이상의 고유한 암호 문구를 만드세요. 다른 기기에서 불러올 때도 이 문구가 필요합니다.'}</p>
+        {page === 'save' && hasHoldings && <p className="privacy">계획과 함께 종목 코드·이름·원화 평가액, 현금, 기준 시각, 계산 가정과 연결 상태를 암호화해 저장합니다. 원본 파일은 전송하지 않습니다.</p>}
+        {page === 'save' && profile?.portfolioCiphertext && !hasHoldings &&
+          <label className="consent"><input type="checkbox" required />현재 보유 내역이 비어 있어 기존에 저장한 포트폴리오도 지워집니다. 확인했습니다.</label>}
         <label>계획 암호 문구<input name="phrase" type="password" required minLength={12} maxLength={256}
           autoComplete={hasPlan ? 'current-password' : 'new-password'} /></label>
         {!hasPlan && <label>암호 문구 확인<input name="confirm" type="password" required maxLength={256}
