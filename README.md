@@ -1,6 +1,16 @@
 # WealthLens
 
-WealthLens는 자산과 부채를 목적별로 정리하고, 적립·지출·배분 계획에 따른 미래 자산의 분포를 살펴보는 개인 재무 관리 도구다.
+WealthLens는 현재 가진 자산으로 언제 은퇴하고 매달 얼마를 쓸 수 있을지 계산하는 웹 앱이다. EquityLens의 보유 내역을 가져오거나 직접 입력한 뒤 월 저축, 연금과 생활비를 바꿔 볼 수 있다.
+
+## EquityLens에서 은퇴 생활비까지
+
+EquityLens가 평가한 종목과 현금 비중을 바탕으로 산술 기대값과 몬테카를로 2,000개 경로의 분포를 계산한다. 은퇴 나이를 바꿀 때마다 생활비를 끝까지 충당한 경로의 비율과 월 지출 한도를 비교할 수 있다.
+
+![합성 포트폴리오를 연결한 은퇴 설계](docs/images/retirement.png)
+
+[연동 설계와 재현 방법](docs/portfolio.md) · [데스크톱](docs/images/portfolio-1280.png) · [모바일](docs/images/portfolio-360.png) · [합성 수기 파일](frontend/fixtures/synthetic-manual.json)
+
+**내 포트폴리오**에서 **예시 포트폴리오 불러오기**를 누르면 파일 없이 체험할 수 있다. EquityLens 파일을 쓸 때는 **EquityLens JSON 선택**에서 기준 시각과 종목을 확인하고 **보유 내역 교체**를 누른다. 현금과 종목별 연 수익률·변동성 가정을 검토한 뒤 **은퇴 설계에 반영**한다. 개인 파일을 저장소에 올리지 않는다.
 
 ## 은퇴 설계 비공개 시험판
 
@@ -10,7 +20,7 @@ WealthLens는 자산과 부채를 목적별로 정리하고, 적립·지출·배
 
 웹 시험판의 접근 범위는 소유자 전용이다. 인증은 Sites가 담당하며, 저장 시점에 암호화된 계획을 Worker가 사용자별로 D1에 기록한다. 화면을 새로 열면 예시로 시작한다. 시나리오 비교의 임시 조건은 현재 계획에 적용한 뒤 저장할 수 있다.
 
-기존 v1 삭제 후 Phase 0에서 새 저장소로 시작했다. 은퇴 설계는 이번 단계에서 새로 구현했다. 장부·가져오기·세후 계산과 일반 가입 개방은 후속 과제다. 금융계좌 자동 연동·스크래핑, 주문·매매, 상품 추천은 제품 범위 밖이다.
+기존 v1 삭제 후 Phase 0에서 새 저장소로 시작했다. 은퇴 설계는 이번 단계에서 새로 구현했다. 장부·세후 계산과 일반 가입 개방은 후속 과제다. 금융계좌 자동 연동·스크래핑, 주문·매매, 상품 추천은 제품 범위 밖이다.
 
 ## 로컬 실행
 
@@ -73,7 +83,7 @@ gitleaks git --redact=100 --no-banner --log-opts='--all' .
 
 CI는 프런트엔드, 백엔드, 비밀값 스캔을 검증한다. 웹 테스트에는 합성 두 계정의 조회·쓰기·삭제 격리, 동시 저장 충돌, 암호화, 지출 한도와 월말 정산 검증이 포함된다.
 
-브라우저 회귀 검증은 위 빌드 후 `tests/browser/`에서 `npm ci --ignore-scripts`, `node --test retirement.test.mjs` 순으로 실행한다. Chrome 경로는 기본값 `/usr/bin/google-chrome`이며 `CHROME_BIN`으로 지정할 수 있다. 빌드한 Worker를 루프백에서 실행하고 합성 사용자와 메모리 SQLite로 데스크톱 전망표, 모바일 가입·저장·복원을 확인한다.
+브라우저 회귀 검증은 위 빌드 후 `tests/browser/`에서 `npm ci --ignore-scripts`, `node --test retirement.test.mjs` 순으로 실행한다. Chrome 경로는 기본값 `/usr/bin/google-chrome`이며 `CHROME_BIN`으로 지정할 수 있다. 빌드한 Worker를 루프백에서 실행하고 합성 사용자와 메모리 SQLite로 데스크톱 전망표, 모바일 가입·저장·복원, 파일 교체와 연결 후 세 화면의 금액 일치를 확인한다.
 
 웹 빌드는 `frontend/dist/server/index.js`에 브라우저 자산을 포함한 Worker를 만든다. Sites 전용 소스에는 해당 프로젝트의 `.openai/hosting.json`이 있고 D1 바인딩 이름은 `DB`다. 스키마는 `frontend/drizzle/`의 SQL로 배포한다. Worker는 사용자 ID를 보장하는 Sites 인증 계층 뒤에서만 실행한다.
 
@@ -81,6 +91,7 @@ CI는 프런트엔드, 백엔드, 비밀값 스캔을 검증한다. 웹 테스�
 
 - [ADR 0001 · 계정 기반 호스팅과 데이터 격리](docs/adr/ADR-0001-hosted-accounts-security.md)
 - [ADR 0002 · 웹 시험판과 암호화 저장](docs/adr/ADR-0002-private-retirement-planner.md)
+- [EquityLens 파일 연동과 비중 기반 전망](docs/portfolio.md)
 - [은퇴 전망 계산 기준과 한계](docs/calculations.md)
 - [구현 명세와 기획 원본 대조표](docs/reference/README.md)
 - [합성 데모의 데이터 경계와 시드 초안](demo/README.md)

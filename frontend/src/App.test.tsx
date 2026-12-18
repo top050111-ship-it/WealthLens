@@ -5,7 +5,8 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
-import { forecast, type Plan } from './model'
+import { forecast } from './model'
+import type { ProjectionRequest } from './projection.worker'
 import type { Profile } from './vault'
 
 beforeEach(() => {
@@ -13,7 +14,9 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('Worker', class {
     onmessage = (_: unknown) => {}
-    postMessage(plans: Plan[]) { this.onmessage({ data: plans.map(forecast) }) }
+    postMessage({ plans, investment }: ProjectionRequest) {
+      this.onmessage({ data: plans.map(plan => forecast(plan, investment)) })
+    }
     terminate() {}
   })
   HTMLDialogElement.prototype.showModal = function () { this.open = true }

@@ -7,9 +7,11 @@ import { account } from './account.mjs'
 const origin = 'https://wealthlens.test'
 const ciphertext = 'v1.' + 'a'.repeat(22) + '==.' + 'b'.repeat(16) + '.' + 'c'.repeat(64)
 
-function fixture() {
+function fixture(beforeMigration = () => {}) {
   const database = new DatabaseSync(':memory:')
   database.exec(readFileSync(new URL('../drizzle/0000_profiles.sql', import.meta.url), 'utf8'))
+  beforeMigration(database)
+  database.exec(readFileSync(new URL('../drizzle/0001_portfolio.sql', import.meta.url), 'utf8'))
   const db = {
     prepare(sql) {
       const stmt = database.prepare(sql)
@@ -62,4 +64,33 @@ test('two owners cannot read, replace or delete one another’s plans, even with
   assert.equal((await call('a', 'DELETE', { revision: latest.revision })).status, 200)
   assert.equal((await (await call('a')).json()).profile, null)
   assert.ok((await (await call('b')).json()).profile)
+})
+
+test('additive migration, atomic owner updates and compatibility with plans from the previous client', async () => {
+  const revision = crypto.randomUUID()
+  const call = fixture(database => {
+    database.prepare('INSERT INTO profiles VALUES (?, ?, ?, 1, 1)').run('a', revision, ciphertext)
+  })
+  const read = async owner => (await (await call(owner)).json()).profile
+  assert.deepEqual(await read('a'), { revision, ciphertext, updatedAt: 1, portfolioCiphertext: null })
+  for (const portfolioCiphertext of [{ symbol: 'SYNTH' }, 'plain', ciphertext + 'b'.repeat(55000)]) {
+    assert.equal((await call('a', 'PUT', { revision, ciphertext, portfolioCiphertext })).status, 400)
+  }
+  const portfolioCiphertext = ciphertext + 'd'.repeat(54500)
+  const update = { revision, ciphertext, portfolioCiphertext }
+  assert.equal((await call('a', 'PUT', update)).status, 200)
+  assert.equal((await call('a', 'PUT', update)).status, 409)
+  const stored = await read('a')
+  assert.equal(stored.portfolioCiphertext, portfolioCiphertext)
+  await call('b', 'POST', { consentVersion: 1 })
+  assert.equal((await read('b')).portfolioCiphertext, null)
+  const legacy = { revision: stored.revision, ciphertext }
+  assert.equal((await call('b', 'PUT', { ...legacy, portfolioCiphertext: null })).status, 409)
+  assert.equal((await call('a', 'PUT', legacy)).status, 200)
+  const afterLegacy = await read('a')
+  assert.equal(afterLegacy.portfolioCiphertext, portfolioCiphertext)
+  assert.equal((await call('a', 'PUT', {
+    revision: afterLegacy.revision, ciphertext, portfolioCiphertext: null,
+  })).status, 200)
+  assert.equal((await read('a')).portfolioCiphertext, null)
 })

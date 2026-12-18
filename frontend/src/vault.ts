@@ -1,6 +1,9 @@
 import { modelVersion, validPlan, type Plan } from './model'
+import { validSavedPortfolio, type SavedPortfolio } from './portfolio'
 
-export type Profile = { revision: string, updatedAt: number, ciphertext: string | null }
+export type Profile = {
+  revision: string, updatedAt: number, ciphertext: string | null, portfolioCiphertext?: string | null
+}
 
 export async function requestProfile(method = 'GET', body?: object): Promise<Profile | null> {
   const response = await fetch('/api/profile', {
@@ -17,7 +20,8 @@ export async function requestProfile(method = 'GET', body?: object): Promise<Pro
 const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 const decode = (text: string) => Uint8Array.from(atob(text), c => c.charCodeAt(0))
 const encoder = new TextEncoder()
-const domain = encoder.encode('WealthLens/retirement/v1')
+const planDomain = 'WealthLens/retirement/v1'
+const portfolioDomain = 'WealthLens/portfolio/v1'
 
 async function deriveKey(passphrase: string, salt: Uint8Array<ArrayBuffer>) {
   const material = await crypto.subtle.importKey(
@@ -29,26 +33,48 @@ async function deriveKey(passphrase: string, salt: Uint8Array<ArrayBuffer>) {
   )
 }
 
-export async function encryptPlan(plan: Plan, passphrase: string) {
-  if (!validPlan(plan) || passphrase.trim().length < 12) throw new Error('invalid')
+async function encrypt(value: object, passphrase: string, domain: string, blockBytes: number) {
+  if (passphrase.trim().length < 12) throw new Error('invalid')
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const key = await deriveKey(passphrase, salt)
-  const data = JSON.stringify({ modelVersion, plan }).padEnd(512)
+  const bytes = encoder.encode(JSON.stringify(value))
+  const data = new Uint8Array(Math.ceil(bytes.length / blockBytes) * blockBytes).fill(32)
+  data.set(bytes)
   const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: domain }, key, encoder.encode(data),
+    { name: 'AES-GCM', iv, additionalData: encoder.encode(domain) }, key, data,
   )
   return ['v1', encode(salt), encode(iv), encode(new Uint8Array(ciphertext))].join('.')
 }
 
-export async function decryptPlan(envelope: string, passphrase: string): Promise<Plan> {
+async function decrypt(envelope: string, passphrase: string, domain: string) {
   const [version, salt, iv, ciphertext] = envelope.split('.')
   if (version !== 'v1') throw new Error('unsupported')
   const key = await deriveKey(passphrase, decode(salt))
   const bytes = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: decode(iv), additionalData: domain }, key, decode(ciphertext),
+    { name: 'AES-GCM', iv: decode(iv), additionalData: encoder.encode(domain) }, key, decode(ciphertext),
   )
-  const data = JSON.parse(new TextDecoder().decode(bytes))
+  return JSON.parse(new TextDecoder().decode(bytes))
+}
+
+export async function encryptPlan(plan: Plan, passphrase: string) {
+  if (!validPlan(plan)) throw new Error('invalid')
+  return encrypt({ modelVersion, plan }, passphrase, planDomain, 512)
+}
+
+export async function encryptPortfolio(saved: SavedPortfolio, passphrase: string) {
+  if (!validSavedPortfolio(saved)) throw new Error('invalid')
+  return encrypt(saved, passphrase, portfolioDomain, 4096)
+}
+
+export async function decryptPortfolio(envelope: string, passphrase: string): Promise<SavedPortfolio> {
+  const value = await decrypt(envelope, passphrase, portfolioDomain)
+  if (!validSavedPortfolio(value)) throw new Error('unsupported')
+  return value
+}
+
+export async function decryptPlan(envelope: string, passphrase: string): Promise<Plan> {
+  const data = await decrypt(envelope, passphrase, planDomain)
   if (data.modelVersion !== modelVersion || !validPlan(data.plan)) throw new Error('unsupported')
   return data.plan
 }
