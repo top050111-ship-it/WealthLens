@@ -8,3 +8,7 @@ __pycache__/
 node_modules/
 dist/
 coverage/
+# Private EquityLens snapshots stay outside source control.
+latest_portfolio.json
+portfolio.json
+last_nonempty_portfolio.json

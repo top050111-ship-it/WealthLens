@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "snapshot": {
+    "as_of": "2026-01-15T13:00:00.123456+09:00",
+    "holdings_source": "manual",
+    "positions": [
+      {
+        "symbol": "SYNTH-A",
+        "name": "가상 해외 주식",
+        "market": "NASDAQ",
+        "asset_type": "company",
+        "currency": "USD",
+        "quantity": "12.5",
+        "price": "80",
+        "price_at": "2026-01-15T13:00:00.123456+09:00",
+        "price_source": "사용자 입력"
+      },
+      {
+        "symbol": "000000",
+        "name": "가상 국내 펀드",
+        "market": "KOSPI",
+        "asset_type": "fund",
+        "currency": "KRW",
+        "quantity": "30",
+        "price": "20000",
+        "price_at": "2026-01-15T13:00:00.123456+09:00",
+        "price_source": "사용자 입력"
+      }
+    ],
+    "fx": {
+      "midRate": "1400",
+      "validFrom": "2026-01-15T13:00:00.123456+09:00",
+      "source": "사용자 입력"
+    },
+    "scope": "직접 입력한 보유 주식·ETF, 현금 제외"
+  },
+  "checksum": "b6c8586d9a94ac74c3dc14229449d3bf6ab6f881f25d5f9a592afdc64f65ff91"
+}

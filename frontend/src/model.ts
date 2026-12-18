@@ -1,3 +1,5 @@
+import type { Investment } from './portfolio'
+
 // Cash flows are expressed in today's 만원. A year runs from one birthday to the next.
 export const example = {
   age: 35, retirement: 60, end: 95, assets: 15000, saving: 200, spending: 300,
@@ -56,22 +58,32 @@ function drift(mean: number, volatility: number, inflation: number) {
   return (Math.log1p(mean / 100) - volatility ** 2 / 2 - Math.log1p(inflation / 100)) / 12
 }
 
+// E[exp(mu + sigma Z)] cancels the variance correction. Savings arrive at month end.
+export function expectedAccumulation(p: Plan, investment: Investment, years: number) {
+  if (!Number.isInteger(years) || years < 0 || years > p.retirement - p.age) throw new RangeError('years')
+  const factor = Math.exp(drift(investment.growth, 0, p.inflation))
+  let balance = investment.initialKrw / 10000
+  for (let month = 0; month < years * 12; month++) balance = balance * factor + p.saving
+  return balance
+}
+
 // Stop the path at the first missed payment. Separately, discounted cash flows
 // give the maximum level spending that leaves every monthly balance non-negative.
-export function forecast(p: Plan): Forecast {
+export function forecast(p: Plan, investment?: Investment): Forecast {
   if (!validPlan(p)) throw new Error('계산 조건의 범위를 확인해 주세요.')
   const normal = normalGenerator()
-  const sigma = p.volatility / 100
+  const initial = investment ? investment.initialKrw / 10000 : p.assets
+  const sigma = (investment?.volatility ?? p.volatility) / 100
   const noise = sigma / Math.sqrt(12)
-  const before = drift(p.growth, sigma, p.inflation)
+  const before = drift(investment?.growth ?? p.growth, sigma, p.inflation)
   const after = drift(p.retiredGrowth, sigma, p.inflation)
   const years = p.end - p.age
   const balances = Array.from({ length: years + 1 }, () => new Float64Array(pathCount))
   const budgets = new Float64Array(pathCount)
   const failures: number[] = []
-  balances[0].fill(p.assets)
+  balances[0].fill(initial)
   for (let i = 0; i < pathCount; i++) {
-    let assets = p.assets
+    let assets = initial
     let funded = true
     let discount = 1
     let annuity = 0
@@ -130,6 +142,7 @@ export function adjust(p: Plan, basis: Basis, age: number) {
 }
 
 export function money(value: number) {
+  if (value > 0 && value < 1) return Math.round(value * 10000).toLocaleString('ko-KR')
   if (value >= 100000000) return `${(value / 100000000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}조`
   if (value >= 10000) return `${(value / 10000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}억`
   return `${Math.round(value).toLocaleString('ko-KR')}만`
