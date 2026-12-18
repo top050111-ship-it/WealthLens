@@ -73,6 +73,8 @@ gitleaks git --redact=100 --no-banner --log-opts='--all' .
 
 CI는 프런트엔드, 백엔드, 비밀값 스캔을 검증한다. 웹 테스트에는 합성 두 계정의 조회·쓰기·삭제 격리, 동시 저장 충돌, 암호화, 지출 한도와 월말 정산 검증이 포함된다.
 
+브라우저 회귀 검증은 위 빌드 후 `tests/browser/`에서 `npm ci --ignore-scripts`, `node --test retirement.test.mjs` 순으로 실행한다. Chrome 경로는 기본값 `/usr/bin/google-chrome`이며 `CHROME_BIN`으로 지정할 수 있다. 빌드한 Worker를 루프백에서 실행하고 합성 사용자와 메모리 SQLite로 데스크톱 전망표, 모바일 가입·저장·복원을 확인한다.
+
 웹 빌드는 `frontend/dist/server/index.js`에 브라우저 자산을 포함한 Worker를 만든다. Sites 전용 소스에는 해당 프로젝트의 `.openai/hosting.json`이 있고 D1 바인딩 이름은 `DB`다. 스키마는 `frontend/drizzle/`의 SQL로 배포한다. Worker는 사용자 ID를 보장하는 Sites 인증 계층 뒤에서만 실행한다.
 
 ## 설계와 참고 문서
