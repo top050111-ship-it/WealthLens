@@ -1,0 +1,142 @@
+"""Durable, owner-scoped forecast API and worker."""
+
+import argparse
+import json
+from time import sleep
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from psycopg import Error
+from psycopg.types.json import Jsonb
+
+from .forecast import ENGINE_VERSION, Forecast, ForecastInterrupted, run_forecast
+from .hosted_auth import Config, Owner, digest
+from .hosted_db import HostedConfig, hosted_config
+
+router = APIRouter(prefix="/api/v1/forecasts")
+columns = "id, state, submitted_at, result"
+
+
+@router.post("", status_code=202)
+def submit(data: Forecast, owner: Owner, cfg: Config):
+    document = data.model_dump(mode="json")
+    key = digest(json.dumps([ENGINE_VERSION, document], sort_keys=True, separators=(",", ":")))
+    with cfg.connect() as db:
+        db.execute("SELECT id FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,))
+        existing = db.execute(f"SELECT {columns} FROM wealthlens.forecasts WHERE owner_id = %s AND input_key = %s",
+                              (owner, key)).fetchone()
+        if existing and existing["state"] not in ("failed", "cancelled"):
+            return existing
+        counts = db.execute(
+            """SELECT count(*) AS total, count(*) FILTER (WHERE state IN ('queued','running')) AS pending
+               FROM wealthlens.forecasts WHERE owner_id = %s""", (owner,)
+        ).fetchone()
+        if counts["pending"] >= 2 or (not existing and counts["total"] >= 40):
+            raise HTTPException(429, "대기 중인 전망이나 저장된 전망을 정리한 뒤 다시 시도하세요.")
+        row = db.execute(
+            f"""INSERT INTO wealthlens.forecasts (owner_id, input_key, input) VALUES (%s, %s, %s)
+               ON CONFLICT (owner_id, input_key) DO UPDATE SET state = 'queued', submitted_at = now(),
+                 attempt = NULL, lease_until = NULL, result = NULL RETURNING {columns}""",
+            (owner, key, Jsonb(document)),
+        ).fetchone()
+    return row
+
+
+@router.get("")
+def list_jobs(owner: Owner, cfg: Config):
+    with cfg.connect() as db:
+        return db.execute(
+            """SELECT id, state, submitted_at FROM wealthlens.forecasts
+               WHERE owner_id = %s ORDER BY submitted_at DESC LIMIT 40""", (owner,)
+        ).fetchall()
+
+
+@router.get("/{job_id}")
+def get_job(job_id: UUID, owner: Owner, cfg: Config):
+    with cfg.connect() as db:
+        row = db.execute(f"SELECT {columns} FROM wealthlens.forecasts WHERE id = %s AND owner_id = %s",
+                         (job_id, owner)).fetchone()
+    if not row:
+        raise HTTPException(404, "전망 작업을 찾을 수 없습니다.")
+    return row
+
+
+@router.post("/{job_id}/cancel")
+def cancel(job_id: UUID, owner: Owner, cfg: Config):
+    with cfg.connect() as db:
+        row = db.execute(
+            f"""UPDATE wealthlens.forecasts SET state = 'cancelled', attempt = NULL, lease_until = NULL
+                WHERE id = %s AND owner_id = %s AND state IN ('queued','running') RETURNING {columns}""",
+            (job_id, owner),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "취소할 전망 작업을 찾을 수 없습니다.")
+    return row
+
+
+@router.delete("/{job_id}", status_code=204)
+def delete(job_id: UUID, owner: Owner, cfg: Config):
+    with cfg.connect() as db:
+        row = db.execute(
+            "DELETE FROM wealthlens.forecasts WHERE id = %s AND owner_id = %s RETURNING id", (job_id, owner)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "전망 작업을 찾을 수 없습니다.")
+
+
+def run_next(cfg: HostedConfig):
+    with cfg.connect() as db:
+        pending = db.execute(
+            """UPDATE wealthlens.forecasts SET state = 'running', attempt = gen_random_uuid(),
+               lease_until = now() + interval '2 minutes' WHERE id = (
+                 SELECT id FROM wealthlens.forecasts WHERE state = 'queued'
+                   OR (state = 'running' AND lease_until <= now())
+                 ORDER BY submitted_at LIMIT 1 FOR UPDATE SKIP LOCKED
+               ) RETURNING id, input, attempt"""
+        ).fetchone()
+    if not pending:
+        return False
+
+    def active():
+        with cfg.connect() as db:
+            return db.execute(
+                """SELECT id FROM wealthlens.forecasts
+                   WHERE id = %s AND attempt = %s AND state = 'running' AND lease_until > now()""",
+                (pending["id"], pending["attempt"]),
+            ).fetchone() is not None
+
+    try:
+        result = run_forecast(Forecast.model_validate(pending["input"]), active)
+    except (ForecastInterrupted, ArithmeticError, ValueError):
+        result = None
+    with cfg.connect() as db:
+        db.execute(
+            """UPDATE wealthlens.forecasts SET state = %s, result = %s, attempt = NULL, lease_until = NULL
+               WHERE id = %s AND attempt = %s AND state = 'running'""",
+            ("completed" if result else "failed", Jsonb(result) if result else None, pending["id"], pending["attempt"]),
+        )
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Process the WealthLens forecast queue.")
+    parser.add_argument("--once", action="store_true", help="Check the queue once.")
+    args = parser.parse_args()
+    cfg = hosted_config()
+    if cfg is None:
+        parser.error("Set WEALTHLENS_HOSTED_DATABASE_URL and WEALTHLENS_HOSTED_ORIGIN.")
+    while True:
+        try:
+            worked = run_next(cfg)
+        except Error:
+            if args.once:
+                parser.exit(1, "Could not process the forecast queue.\n")
+            worked = False
+        if args.once:
+            return
+        if not worked:
+            sleep(1)
+
+
+if __name__ == "__main__":
+    main()

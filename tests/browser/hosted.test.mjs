@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { chromium } from 'playwright-core'
+
+const origin = process.env.WEALTHLENS_HOSTED_E2E_ORIGIN
+const code = process.env.WEALTHLENS_HOSTED_E2E_CODE
+
+test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origin || !code, timeout: 60000 }, async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome' })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 380, height: 820 } })
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.setDefaultTimeout(10_000)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(origin)
+  await button('초대 코드 사용').click()
+  await page.getByLabel('일회용 코드').fill(code)
+  await page.getByLabel('계정 암호').fill('synthetic browser login phrase')
+  await page.getByRole('button', { name: '초대 코드 사용', exact: true }).last().click()
+  await page.getByRole('heading', { name: '내 장부' }).waitFor()
+  await page.getByLabel('이름', { exact: true }).fill('합성 브라우저 계좌')
+  await page.getByLabel('금융기관').fill('합성 금융 기관')
+  await page.getByLabel('계좌 유형').selectOption('general')
+  await button('초안에 추가').click()
+  await page.getByLabel('항목 종류').selectOption('assets')
+  await page.getByLabel('이름', { exact: true }).fill('합성 현금')
+  await page.getByLabel('계좌', { exact: true }).selectOption({ label: '합성 브라우저 계좌' })
+  await page.getByLabel('자산 유형').selectOption('cash')
+  await page.getByLabel('평가 통화').selectOption('KRW')
+  await page.getByLabel('평가액 (KRW는 원, USD는 센트)').fill('10500000')
+  await button('초안에 추가').click()
+  await button('장부 저장').click()
+  await page.getByRole('status').filter({ hasText: '장부를 저장했습니다.' }).waitFor()
+  assert.equal(await page.getByText('10,500,000원', { exact: true }).count(), 2)
+  await page.reload()
+  await page.getByRole('heading', { name: '저장한 장부 요약' }).waitFor()
+  assert.equal(await page.getByText('10,500,000원', { exact: true }).count(), 2)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  await page.getByLabel('가져올 CSV의 계좌').selectOption({ label: '합성 브라우저 계좌' })
+  const date = await page.getByLabel('기준일', { exact: true }).inputValue()
+  const csv = Buffer.from('asset_code,name,type,currency,minor_value,valuation_date\n' + `CSV-1,합성 추가분,cash,KRW,500,${date}\n`)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByLabel('자산 CSV').setInputFiles({ name: 'synthetic.csv', mimeType: 'text/csv', buffer: csv })
+    await button('CSV를 초안에 적용').click()
+  }
+  await button('장부 저장').click()
+  await page.getByText('10,500,500원', { exact: true }).first().waitFor()
+
+  await button('은퇴 계산기').click()
+  await page.getByRole('heading', { name: '나이별 자산 전망' }).waitFor()
+  await button('계획 저장').click()
+  await page.getByRole('checkbox').check()
+  await button('동의하고 가입하기').click()
+  const passphrase = crypto.randomUUID()
+  await page.getByLabel('계획 암호 문구', { exact: true }).fill(passphrase)
+  await page.getByLabel('암호 문구 확인').fill(passphrase)
+  await button('암호화해 저장하기').click()
+  await button('확인').click()
+  await button('내 계정').click()
+  const download = page.waitForEvent('download')
+  await button('암호화한 백업 내려받기').click()
+  const backup = await download
+  assert.equal(backup.suggestedFilename(), 'wealthlens-encrypted-backup.json')
+  await button('암호화한 백업 열기').click()
+  await page.getByLabel('백업 파일').setInputFiles(await backup.path())
+  await page.getByLabel('계획 암호 문구', { exact: true }).fill(passphrase)
+  await button('백업 잠금 해제').click()
+  await page.getByText('불러옴', { exact: true }).waitFor()
+  await button('다자산 전망').click()
+  await page.getByLabel('자산군·상관·현금흐름 JSON').fill(JSON.stringify({
+    version: 1, years: 1, paths: 1000, seed: 37, inflation_bps: 0,
+    assets: [{ label: '합성', initial_krw: 100, monthly_saving_krw: 10, annual_return_bps: 0, annual_volatility_bps: 0 }],
+    correlations_bps: [[10000]], goal: { month: 12, target_krw: 220 },
+  }))
+  await button('전망 실행').click()
+  await page.getByRole('table', { name: '다자산 전망 분포' }).waitFor()
+  await page.getByText(/12개월 목표 달성 100.0%/).waitFor()
+  assert.deepEqual(errors, [])
+})
