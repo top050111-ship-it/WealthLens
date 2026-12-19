@@ -78,3 +78,26 @@ export async function decryptPlan(envelope: string, passphrase: string): Promise
   if (data.modelVersion !== modelVersion || !validPlan(data.plan)) throw new Error('unsupported')
   return data.plan
 }
+
+export function secureBackup(profile: Profile) {
+  if (!profile.ciphertext) throw new Error('empty')
+  return JSON.stringify({
+    version: 1, ciphertext: profile.ciphertext, portfolioCiphertext: profile.portfolioCiphertext ?? null,
+  })
+}
+
+export async function openBackup(file: File, passphrase: string) {
+  if (file.size > 64_000) throw new Error('size')
+  const data = JSON.parse(await file.text())
+  if (!data || Object.keys(data).length !== 3 || data.version !== 1 ||
+      typeof data.ciphertext !== 'string' || data.ciphertext.length > 4096 ||
+      !(data.portfolioCiphertext === null ||
+        (typeof data.portfolioCiphertext === 'string' && data.portfolioCiphertext.length <= 55000))) {
+    throw new Error('format')
+  }
+  const [plan, saved] = await Promise.all([
+    decryptPlan(data.ciphertext, passphrase),
+    data.portfolioCiphertext ? decryptPortfolio(data.portfolioCiphertext, passphrase) : null,
+  ])
+  return { plan, saved }
+}

@@ -214,3 +214,38 @@ export function pairRisk(left?: Series, right?: Series) {
   const coefficient = a.reduce((sum, value, index) => sum + (value / normA) * (b[index] / normB), 0)
   return { period, correlation: Math.max(-1, Math.min(1, coefficient)), reason: null }
 }
+
+export function replayWindow(history: HistoryFile, portfolio: Portfolio) {
+  const series = portfolio.holdings.map(holding => history.series.get(holding.symbol))
+  const complete = series.filter(entry => entry !== undefined && 'logs' in entry)
+  if (!complete.length || complete.length !== portfolio.holdings.length) return null
+  const start = Math.max(...complete.map(entry => entry.start))
+  const end = Math.min(...complete.map(entry => entry.end))
+  return start <= end ? { start, end, series: complete } : null
+}
+
+export function replayHistory(history: HistoryFile, portfolio: Portfolio, from: string, to: string) {
+  const window = replayWindow(history, portfolio)
+  const start = monthIndex(from)
+  const end = monthIndex(to)
+  if (!window || start === null || end === null || start > end || start < window.start || end > window.end) return null
+  // Replay today's recorded investments as the start of a buy-and-hold period.
+  // Cash stays outside the replay unless it has its own observed investment.
+  const values = portfolio.holdings.map(holding => holding.valueKrw)
+  const initialKrw = values.reduce((total, value) => total + value, 0)
+  let peak = initialKrw
+  let maxDrawdown = 0
+  const points = []
+  for (let month = start; month <= end; month++) {
+    let valueKrw = 0
+    for (const [i, entry] of window.series.entries()) {
+      values[i] *= Math.exp(entry.logs[month - entry.start])
+      valueKrw += values[i]
+    }
+    if (!Number.isFinite(valueKrw)) return null
+    peak = Math.max(peak, valueKrw)
+    maxDrawdown = Math.max(maxDrawdown, 1 - valueKrw / peak)
+    points.push({ month: monthLabel(month), valueKrw })
+  }
+  return { initialKrw, points, maxDrawdown, totalReturn: points[points.length - 1].valueKrw / initialKrw - 1 }
+}

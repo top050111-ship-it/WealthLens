@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { FileInput, History } from 'lucide-react'
 import { historicalRisk, maxHistoryBytes, minRiskMonths, monthLabel, pairRisk, readHistory } from './historicalRisk'
+import HistoricalReplay from './HistoricalReplay'
 import type { Portfolio } from './portfolio'
 
 const months = (start: number, end: number) => `${monthLabel(start)} ~ ${monthLabel(end)}`
@@ -77,6 +78,7 @@ function RiskResults({ history, portfolio }: { history: ReturnType<typeof readHi
         })}</tbody>
       </table></div>
     </> : <p>상관관계를 확인하려면 보유 종목 두 개의 월별 이력이 필요합니다.</p>}
+    <HistoricalReplay history={history} portfolio={portfolio} />
   </>
 }
 

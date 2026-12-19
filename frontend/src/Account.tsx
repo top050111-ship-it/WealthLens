@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, LockKeyhole, LogOut, ShieldCheck, X } from 'lucide-react'
-import { decryptPlan, decryptPortfolio, encryptPlan, encryptPortfolio, requestProfile, type Profile } from './vault'
+import { decryptPlan, decryptPortfolio, encryptPlan, encryptPortfolio, openBackup, requestProfile, secureBackup, type Profile } from './vault'
+import { downloadJson } from './download'
 import { emptyPortfolio, totalKrw, type SavedPortfolio } from './portfolio'
 import type { Plan } from './model'
 
-type Page = 'loading' | 'signup' | 'signin' | 'account' | 'save' | 'open' | 'delete' | 'done' | 'retry'
+type Page = 'loading' | 'signup' | 'signin' | 'account' | 'save' | 'open' | 'delete' | 'done' | 'retry' | 'backup'
 
-export function Account({ plan, savedPortfolio, intent, onClose, onLoad }: {
+export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted = false }: {
   plan: Plan, savedPortfolio: SavedPortfolio, intent: 'account' | 'save', onClose: () => void, onLoad: (plan: Plan, savedPortfolio: SavedPortfolio) => void
+  hosted?: boolean
 }) {
   const hasHoldings = totalKrw(savedPortfolio.portfolio) > 0
   const dialog = useRef<HTMLDialogElement>(null)
@@ -60,6 +62,15 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad }: {
         setProfile(await requestProfile('POST', { consentVersion: 1 }))
         setNotice('가입이 완료됐습니다.')
         change(intent)
+      } else if (page === 'backup') {
+        const file = form.get('backup')
+        if (!(file instanceof File) || !file.size) return setError('암호화된 WealthLens 백업 파일을 선택하세요.')
+        try {
+          const restored = await openBackup(file, String(form.get('phrase')))
+          onLoad(restored.plan, restored.saved ?? { portfolio: emptyPortfolio, linked: false })
+        } catch {
+          setError('백업 파일과 암호 문구를 확인하세요.')
+        }
       } else if (page === 'delete' && profile) {
         await requestProfile('DELETE', { revision: profile.revision })
         setProfile(null)
@@ -104,7 +115,7 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad }: {
   const title: Record<Page, string> = {
     loading: '계정 확인 중', signup: 'WealthLens 회원가입', signin: '로그인', account: '내 계정',
     save: hasPlan ? '저장한 계획 업데이트' : '계획 저장', open: '계획 불러오기',
-    delete: '계정 삭제', retry: '계정 확인', done: '저장 완료',
+    delete: hosted ? '보관함 삭제' : '계정 삭제', retry: '계정 확인', done: '저장 완료', backup: '암호화한 백업 열기',
   }
   return <dialog className="modal" ref={dialog} aria-labelledby="modalTitle"
     onCancel={e => { e.preventDefault(); if (!busy) onClose() }}>
@@ -115,11 +126,13 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad }: {
     <form key={page} onSubmit={submit}>
       {notice && <p className="notice"><Check size={18} />{notice}</p>}
       {page === 'signin' && <>
-        <p>ChatGPT로 본인을 확인한 후 개인 은퇴 계획을 저장하고 불러올 수 있습니다.</p>
-        <a href="/signin-with-chatgpt?return_to=%2F" target="_top" className="primary">ChatGPT로 로그인</a>
+        {hosted ? <p>장부 계정에 다시 로그인한 뒤 보관함을 열어 주세요.</p> : <>
+          <p>ChatGPT로 본인을 확인한 후 개인 은퇴 계획을 저장하고 불러올 수 있습니다.</p>
+          <a href="/signin-with-chatgpt?return_to=%2F" target="_top" className="primary">ChatGPT로 로그인</a>
+        </>}
       </>}
       {page === 'signup' && <>
-        <p>현재 로그인한 ChatGPT 계정에 전용 WealthLens 프로필을 만듭니다.</p>
+        <p>현재 로그인한 {hosted ? '장부' : 'ChatGPT'} 계정에 전용 WealthLens 프로필을 만듭니다.</p>
         <div className="privacy"><ShieldCheck />가입 시 사이트 전용 사용자 ID와 동의 버전, 변경 시각을 보관합니다. 저장한 계획은 이 기기에서 암호화되어 전송됩니다. 회원 탈퇴 시 프로필과 계획을 서비스 DB에서 삭제합니다.</div>
         <label className="consent"><input type="checkbox" required />계정 생성과 개인 계획 저장을 위한 정보 처리에 동의합니다.</label>
         <button className="primary" disabled={busy}>동의하고 가입하기</button>
@@ -127,9 +140,12 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad }: {
       {page === 'account' && <>
         <p>{hasPlan ? `마지막 저장 · ${new Date(profile!.updatedAt).toLocaleString('ko-KR')}` : '아직 저장한 은퇴 계획이 없습니다.'}</p>
         {hasPlan && <button type="button" className="primary" onClick={() => change('open')}>저장한 계획 불러오기</button>}
+        {profile?.ciphertext && <button type="button" className="outlined"
+          onClick={() => downloadJson('wealthlens-encrypted-backup.json', secureBackup(profile))}>암호화한 백업 내려받기</button>}
         <button type="button" className="outlined" onClick={() => change('save')}>현재 계획 저장하기</button>
-        <a className="subtle" target="_top" href="/signout-with-chatgpt?return_to=%2F"><LogOut size={16} />로그아웃</a>
-        <button className="danger-link" type="button" onClick={() => change('delete')}>계정 삭제</button>
+        {hosted && <button type="button" className="outlined" onClick={() => change('backup')}>암호화한 백업 열기</button>}
+        {!hosted && <a className="subtle" target="_top" href="/signout-with-chatgpt?return_to=%2F"><LogOut size={16} />로그아웃</a>}
+        <button className="danger-link" type="button" onClick={() => change('delete')}>{title.delete}</button>
       </>}
       {(page === 'save' || page === 'open') && <>
         <p><LockKeyhole size={17} /> {page === 'open' ? '저장한 계획으로 화면의 조건과 보유 내역을 교체합니다.' :
@@ -146,9 +162,15 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad }: {
         <button className="primary" disabled={busy}>{busy ? '처리 중…' : page === 'open' ? '잠금 해제하고 불러오기' : hasPlan ? '덮어쓰기' : '암호화해 저장하기'}</button>
       </>}
       {page === 'delete' && <>
-        <p>WealthLens 프로필과 저장한 계획을 삭제하고 화면을 초기화합니다. 삭제 후에는 복구할 수 없습니다.</p>
-        <label className="consent"><input required type="checkbox" />계정과 저장한 계획 삭제를 확인합니다.</label>
+        <p>{hosted ? '은퇴 계획 보관함의 저장본을 삭제합니다.' : 'WealthLens 프로필과 저장한 계획을 삭제하고 화면을 초기화합니다.'} 삭제 후에는 복구할 수 없습니다.</p>
+        <label className="consent"><input required type="checkbox" />{title.delete}를 확인합니다.</label>
         <button disabled={busy} className="primary delete">영구 삭제하기</button>
+      </>}
+      {page === 'backup' && <>
+        <p>다른 환경에서 내려받은 계획을 암호 문구로 열어 현재 화면에 불러옵니다. 이후 계획 저장을 눌러 이 계정에 복사할 수 있습니다.</p>
+        <label>백업 파일<input name="backup" type="file" required accept=".json,application/json" /></label>
+        <label>계획 암호 문구<input name="phrase" type="password" required minLength={12} maxLength={256} /></label>
+        <button className="primary" disabled={busy}>백업 잠금 해제</button>
       </>}
       {error && <p className="error" role="alert">{error}</p>}
       {page === 'retry' && <button className="outlined" type="button" onClick={refresh}>다시 확인하기</button>}

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import fixture from '../fixtures/synthetic-monthly-returns-v1.json'
-import { historicalRisk, monthLabel, pairRisk, readHistory } from './historicalRisk'
+import { historicalRisk, monthLabel, pairRisk, readHistory, replayHistory } from './historicalRisk'
 import { samplePortfolio } from './portfolio'
 
 const now = new Date('2024-06-15T06:00:00Z')
@@ -138,4 +138,15 @@ test('coverage uses the complete current value including cash, with no fill or r
   expect(current.holdings[1]).toMatchObject({ volatility: null, reason: expect.stringContaining('이력 부족') })
   expect(current.coveredKrw).toBe(60_000_000)
   expect(samplePortfolio).toEqual(before)
+})
+
+test('historical buy and hold uses the current won values, excludes cash and requires all aligned positions', () => {
+  const result = replayHistory(parse(), samplePortfolio, '2021-01', '2021-02')!
+  expect(result.initialKrw).toBe(85_000_000)
+  expect(result.points[0].valueKrw).toBeCloseTo(60_000_000 * Math.exp(-.02) + 25_000_000 * Math.exp(.01), 3)
+  const expectedEnd = 85_000_000 * Math.exp(-.04)
+  expect(result.points[1].valueKrw).toBeCloseTo(expectedEnd, 3)
+  expect(result.maxDrawdown).toBeCloseTo(1 - Math.exp(-.04))
+  expect(replayHistory(parse({ ...fixture, series: [a] }), samplePortfolio, '2021-01', '2021-02')).toBeNull()
+  expect(replayHistory(parse(), samplePortfolio, '2020-12', '2021-02')).toBeNull()
 })

@@ -238,6 +238,28 @@ footer { padding: 32px 0 45px; justify-content: center; }
 .empty h2 { margin-top: 15px; }
 .empty p { max-width: 390px; }
 .title-row { flex-wrap: wrap; }
+.hosted-shell { display: grid; gap: 16px; margin-block: 32px; }
+.hosted-login, .hosted-panel { padding: clamp(16px, 4vw, 28px); }
+.hosted-login { width: min(100%, 520px); margin: 0 auto; }
+.hosted-login h1, .hosted-panel h2 { margin-bottom: 14px; }
+.hosted-form, .hosted-settings, .hosted-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px;
+}
+.hosted-form { align-items: end; margin-top: 16px; }
+.hosted-login .hosted-form { grid-template-columns: 1fr; }
+.hosted-form label, .hosted-settings label, .hosted-select { display: grid; gap: 4px; font-size: .9rem; }
+.hosted-form :is(input, select, textarea), .hosted-settings input, .hosted-select select {
+  max-width: 100%; min-width: 0; padding: 8px; border: 1px solid #b4bfd2; border-radius: 8px;
+  background: white; font: inherit; color: var(--text);
+}
+.hosted-book { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.hosted-nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; padding: 10px 20px; background: #e9f0ff; }
+.hosted-nav [aria-pressed="true"] { color: var(--blue); }
+.hosted-records { list-style: none; padding: 0; margin: 12px 0; }
+.hosted-records li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); padding: 8px 0; }
+.hosted-actions { flex-wrap: wrap; }
+.hosted-metrics strong { display: block; color: var(--blue); }
+.hosted-panel h3 { margin-top: 12px; }
 @media (max-width: 1080px) {
   .portfolio-panel { padding: 20px; }
   nav button svg { display: none; }

@@ -1,0 +1,38 @@
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse
+
+from .hosted_db import hosted_config
+
+router = APIRouter(include_in_schema=False)
+dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+headers = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; img-src 'self' data:; worker-src 'self'; base-uri 'none'; "
+        "object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cache-Control": "private, no-store",
+}
+
+
+@router.get("/")
+def hosted_index():
+    index = dist / "index.html"
+    if hosted_config() is None:
+        raise HTTPException(404)
+    if not index.is_file():
+        raise HTTPException(503, "프런트엔드 빌드를 먼저 실행하세요.")
+    html = index.read_text(encoding="utf-8").replace("</head>", '<meta name="wealthlens-mode" content="hosted" /></head>', 1)
+    return HTMLResponse(html, headers=headers)
+
+
+@router.get("/assets/{name}")
+def assets(name: str):
+    path = dist / "assets" / name
+    if hosted_config() is None or path.parent != dist / "assets" or path.suffix not in {".js", ".css", ".woff2"} or not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, headers=headers)

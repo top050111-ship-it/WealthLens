@@ -97,4 +97,5 @@ CI는 프런트엔드, 백엔드, 비밀값 스캔을 검증한다. 웹 테스�
 - [은퇴 전망 계산 기준과 한계](docs/calculations.md)
 - [구현 명세와 기획 원본 대조표](docs/reference/README.md)
 - [첨부 기획 패키지 v2와 최신 구현 대조](docs/reference/planning-v2-review.md)
+- [FastAPI·PostgreSQL 이전용 실행과 계획 복사](docs/hosted.md)
 - [합성 데모의 데이터 경계와 시드 초안](demo/README.md)

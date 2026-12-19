@@ -1,0 +1,60 @@
+# FastAPI·PostgreSQL 이전용 실행 경로
+
+새 환경은 초대 계정, 장부, 기존 은퇴 계산기와 암호화 보관함을 같은 출처에서 제공한다. Sites 프로젝트의 Worker 경로와 기존 계획 형식은 별도로 유지한다. [이전 결정](adr/ADR-0003-postgresql-migration-preparation.md)
+
+## 합성 로컬 실행
+
+저장소 루트에서 기존 [Compose 안내](../README.md#로컬-postgresql과-함께-실행)로 PostgreSQL을 준비하고 프런트엔드를 빌드한다. 기존 Phase 0 변수를 적용한 뒤 새 API 설정을 같은 셸 세션에서 내보낸다. 아래 DB 접속 문자열의 암호는 로컬 테스트용 값으로 대체한다.
+
+```sh
+(cd frontend && npm ci && npm run build)
+export WEALTHLENS_HOSTED_ORIGIN=http://127.0.0.1:8010
+export WEALTHLENS_HOSTED_DATABASE_URL='postgresql://wealthlens_dev:LOCAL_TEST_PASSWORD@127.0.0.1:54320/wealthlens_dev'
+cd backend
+uv run --locked python -m app.hosted_cli migrate
+uv run --locked python -m app.hosted_cli invite example@example.org
+uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8010
+```
+
+브라우저에서 `http://127.0.0.1:8010/`을 열어 **초대 코드 사용**을 누른다. 운영 초대나 복구 코드의 발급 출력은 비밀번호처럼 보호한다. `hosted_cli reset`은 기존 계정의 복구 코드를 만들고, 코드 적용 시 기존 세션을 지운다. `hosted_cli purge-expired`는 만료한 세션·코드·오래된 제한 레코드를 정리한다.
+
+새 배포의 준비 확인 경로는 `GET /api/v1/ready`다. PostgreSQL에 연결되어 현재 빌드의 스키마 버전이 모두 있는 경우 200을 반환한다. 실제 DB 접속과 별개인 프로세스 상태는 `GET /api/health`로 확인한다.
+
+장부에서는 먼저 계좌를 추가하면 원화·달러 자산을 연결할 수 있다. 버킷은 선택이며 예적금 계약은 별도의 원화 예금성 자산에 연결한다. 수정을 초안에 반영한 뒤 **장부 저장**을 누르면 PostgreSQL에 한 번에 저장한다. 장부 파일을 내보낼 때 평문에 평가액과 기록이 포함된다.
+
+자산 CSV는 `asset_code,name,type,currency,minor_value,valuation_date` 머리글을 사용한다. 예를 들어 `CASH-01,합성 현금,cash,KRW,100000,2026-12-18`을 한 행으로 추가한다. 통화별 최소 단위는 원 또는 센트다. 선택한 계좌에서 같은 코드를 다시 읽으면 기존 행을 교체한다. 달러 자산 환율은 장부에서 확인해 입력한다. 장부 JSON 백업은 로컬에서 범위를 확인한 뒤 현재 초안으로 가져올 수 있다. 기존 저널 버전은 서버의 저장본과 일치해야 한다.
+
+## 계획 복사
+
+1. Sites에서 **내 계정 → 암호화한 백업 내려받기**를 누른다.
+2. 새 계정의 **은퇴 계산기**에서 프로필을 만든 뒤 **내 계정 → 암호화한 백업 열기**를 누른다.
+3. 백업과 기존 암호 문구를 선택해 계획을 열고, 화면의 보유 내역과 전망을 확인한다.
+4. 복사를 원할 때만 **계획 저장**을 누르고 사용할 암호 문구를 입력한다.
+
+백업은 기존 두 암호문과 버전만 담는다. 계획을 열 때 브라우저에서 복호화 및 입력 검증을 수행한다. 새 계정의 로그인 암호와 계획 암호 문구는 별개다.
+
+## 현재 계산 및 검증 범위
+
+- 장부 순자산은 확인한 원화 평가액 합계에서 부채 잔액을 뺀다. 달러 환율이 누락되면 확인된 자산 합계와 전체 순자산의 계산 불가를 구분한다. 버킷 달성률은 평가액 ÷ 목표액, 집중도는 종목 평가액 ÷ 양수인 순자산이다. 환율과 목표액이 충분한 경우에만 표시한다.
+- 예적금 이자는 고정 입력 금리와 실제 일수 / 365의 단리 예시로 계산한다. 적금은 월별 예정 납입일별로 이자를 계산한다. 만기 시뮬레이션의 이자는 현재 자산 합계에 더하지 않는다. 이자 과세율은 직접 확인한 입력을 쓰고, 비어 있으면 세후 금액을 비워 둔다.
+- PostgreSQL 통합 테스트는 `WEALTHLENS_TEST_DATABASE_URL`을 합성 전용 PostgreSQL 접속 문자열로 설정하면 임시 DB를 만들어 실행한다. 테스트에는 DB 생성 권한이 필요하다. 환경 변수를 생략하면 해당 테스트를 건너뛴다. CI에는 전용 PostgreSQL 17 서비스가 있다.
+- 기존 Chromium 테스트는 Sites Worker와 메모리 SQLite에서 돈다. 새 경로는 빌드한 프런트엔드, 별도 FastAPI와 합성 PostgreSQL을 띄우고 `WEALTHLENS_HOSTED_E2E_ORIGIN`, `WEALTHLENS_HOSTED_E2E_CODE`, `CHROME_BIN`을 지정해 `node --test tests/browser/hosted.test.mjs`로 확인할 수 있다.
+
+## 다자산 전망 작업
+
+FastAPI와 같은 설정을 사용해 별도 프로세스에서 `uv run --locked python -m app.forecast_jobs`를 실행한다. **다자산 전망** 탭에서 가상 프리셋으로 시작하거나 장기 가정·상관 행렬·일회/반복 현금흐름을 지정한다. 작업은 PostgreSQL 대기열에서 하나씩 가져오며, 재실행·취소·결과 조회 범위는 현재 소유자로 제한한다. 같은 소유자의 동일 요청은 완료된 결과를 재사용한다.
+
+연 산술 수익률·로그 변동성을 원화 월 실질 로그정규 성장으로 환산한다. 월초 성장 후 자산군별 월말 적립을 먼저 하고, 해당 월의 생애 이벤트를 순액으로 더하거나 차감한다. 양의 이벤트 금액은 첫 번째 자산군으로, 필요 지출은 현 잔액 비중에 따라 배분한다. 연말 리밸런싱을 고르면 월말 정산 뒤 처음의 보유 비중을 맞춘다. 각 연차의 P10·P25·P50·P75·P90과 목표 시점의 달성 비율, 전 기간 지출을 충당한 비율을 따로 표시한다. 민감도는 변동성이 양수인 자산의 수익률을 ±1%p 바꾸며 시드와 경로 수를 유지한다. 계산은 기존 은퇴 계산기와 독립이고 세전·수수료 차감 전이다.
+
+## 세제 규칙 파일
+
+`WEALTHLENS_TAX_CATALOG`에 검토를 마친 JSON 파일 경로를 지정하면 **세제 검토** 탭에서 해당 연도의 ISA 납입 한도·의무기간·예상 세액, 연금저축·IRP·DC의 납입 한도와 예상 공제액을 별도로 계산한다. 규칙이 없거나 기준일에 적용되는 버전이 없으면 확인 필요로 표시한다. 실제 운영용 세율을 기본값으로 제공하지 않는다.
+
+파일은 규칙 배열이다. 각 규칙에 `id`, `version`, `kind`, `year`, `effective_from`, `effective_to`, `official_source`, `legal_basis`, `verified_at`를 기록한다. 시행 기간은 같은 과세연도에 있고 해당 유형의 다른 버전과 겹치지 않아야 한다. 공식 HTTPS 정부 원문을 확인한 뒤 금액은 원 단위, 세율은 bp(100bp는 1%)로 기록한다.
+
+| 유형 | 숫자 데이터 필드 |
+| --- | --- |
+| `isa` | `annual_limit_krw`, `lifetime_limit_krw`, `term_years`, `standard_exempt_krw`, `reduced_exempt_krw`, `excess_tax_bps` |
+| `pension` | `contribution_limit_krw`, `pension_credit_ceiling_krw`, `combined_credit_ceiling_krw`, `lower_income_threshold_krw`, `lower_income_credit_bps`, `regular_credit_bps` |
+
+이월 한도와 ISA 가입 유형은 확인한 입력을 사용한다. 손익통산 범위, 소득 요건, 퇴직연금 수령·해지 및 ISA 연금 전환, 기타 계좌별 공제·세금은 현재 평가 적용 범위 밖이다.

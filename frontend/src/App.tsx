@@ -144,7 +144,7 @@ function Dashboard({ plan, update, basis, showMethod, investment, openPortfolio,
   </div>
 }
 
-export default function App() {
+export default function App({ hosted = false }: { hosted?: boolean }) {
   const [tab, setTab] = useState<Tab>('design')
   const [saved, setSaved] = useState<SavedPortfolio>({ portfolio: emptyPortfolio, linked: false })
   const portfolioInvestment = useMemo(() => investmentFor(saved.portfolio), [saved.portfolio])
@@ -217,7 +217,7 @@ export default function App() {
       {tab === 'method' && <Method />}
     </main>
     <footer className="shell"><LockKeyhole size={15} />직접 저장할 때만 암호화된 계획을 전송합니다.</footer>
-    {modal && <Account intent={modal} plan={plan} savedPortfolio={saved} onClose={() => setModal(null)}
+    {modal && <Account hosted={hosted} intent={modal} plan={plan} savedPortfolio={saved} onClose={() => setModal(null)}
       onLoad={(p, holdings) => { setPlan(p); setSaved(holdings); setLoaded(true); setModal(null); navigate('design') }} />}
   </>
 }
