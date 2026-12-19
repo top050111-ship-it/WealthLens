@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, ChartNoAxesCombined, FileInput, Plus, Wallet, X } from 'lucide-react'
 import { importEquityLens, maxSnapshotBytes } from './equityLens'
+import HistoricalRiskPreview from './HistoricalRiskPreview'
 import { adjust, expectedAccumulation, money, pathCount, type Basis, type Plan } from './model'
 import {
   equityExample, growthRange, maxHoldings, maxNameLength, maxSymbolLength, maxValueKrw, normalizedSymbol,
@@ -266,6 +267,7 @@ export default function PortfolioView({ saved, change, investment, plan, basis, 
         <p>종목별 평가액을 입력하거나 EquityLens에서 가져오세요. 보유 비중을 바탕으로 은퇴 시점까지의 기대값과 예상 범위를 계산합니다.</p>
       </section>}
     </div>
+    {holdings.length > 0 && <HistoricalRiskPreview portfolio={portfolio} />}
     {edit && <Editor edit={edit} portfolio={portfolio} close={() => setEdit(undefined)} commit={commit} />}
   </div>
 }

@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:http'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
@@ -204,5 +205,138 @@ test('EquityLens preview, holdings projections, encrypted restore and detach', {
   await button('은퇴 설계 보기').click()
   await button('직접 입력으로 전환').click()
   assert.equal(await page.getByRole('textbox', { name: '현재 금융자산' }).inputValue(), '15,000')
+  assert.deepEqual(errors, [])
+})
+
+test('historical risk preview preserves holdings, retirement results and the saved plan', { timeout: 60000 }, async t => {
+  const url = await fixture(t)
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome' })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  page.setDefaultTimeout(10000)
+  const errors = []
+  const requests = []
+  const previewRequests = []
+  const marker = 'wealthlens-risk-a'
+  let watchingPreview = false
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => { if (message.text().includes(marker)) errors.push('historical data logged') })
+  page.on('request', request => {
+    requests.push(request)
+    if (watchingPreview) previewRequests.push(request)
+  })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const panel = page.getByRole('region', { name: '과거 위험 미리보기' })
+  const upload = content => panel.getByLabel('월별 총수익률 파일', { exact: true }).setInputFiles({
+    name: 'monthly-returns.json', mimeType: 'application/json', buffer: Buffer.from(content),
+  })
+  const history = JSON.parse(readFileSync(new URL('../../frontend/fixtures/synthetic-monthly-returns-v1.json', import.meta.url), 'utf8'))
+  const savedProfile = () => page.evaluate(async () => (await fetch('/api/profile')).json())
+  const retirementValues = async () => {
+    await page.getByRole('heading', { name: '나이별 자산 전망' }).waitFor()
+    const summaries = page.locator('.summary strong')
+    await summaries.last().waitFor()
+    return summaries.allTextContents()
+  }
+  const portfolioValues = async () => {
+    const outlook = page.getByRole('table', { name: '포트폴리오 예상 가치' })
+    await outlook.waitFor()
+    return [await page.locator('.inventory').textContent(), await page.locator('.allocation').textContent(), await outlook.textContent()]
+  }
+
+  await page.goto(url)
+  await button('내 포트폴리오').click()
+  await button('예시 포트폴리오 불러오기').click()
+  await button('은퇴 설계에 반영').click()
+  const retirementBefore = await retirementValues()
+  await button('계획 저장').click()
+  await page.getByRole('checkbox').check()
+  await button('동의하고 가입하기').click()
+  const phrase = crypto.randomUUID()
+  await page.getByLabel('계획 암호 문구', { exact: true }).fill(phrase)
+  await page.getByLabel('암호 문구 확인').fill(phrase)
+  await button('암호화해 저장하기').click()
+  await page.getByText('저장 완료', { exact: true }).waitFor()
+  await button('확인').click()
+  const savedBefore = await savedProfile()
+  assert.match(savedBefore.profile.portfolioCiphertext, /^v1\./)
+
+  await button('내 포트폴리오').click()
+  const portfolioBefore = await portfolioValues()
+  await page.evaluate(() => document.fonts.ready)
+  watchingPreview = true
+  await button('미리보기 열기').click()
+  const chooser = page.waitForEvent('filechooser')
+  await button('월별 총수익률 JSON 선택').click()
+  await chooser
+  await panel.getByLabel('월별 총수익률 파일', { exact: true }).dispatchEvent('cancel')
+  assert.equal(await panel.getByRole('table').count(), 0)
+  assert.deepEqual(await portfolioValues(), portfolioBefore)
+
+  await upload('{not json')
+  await panel.getByRole('alert').getByText('JSON 파일을 열 수 없습니다.').waitFor()
+  assert.deepEqual(await portfolioValues(), portfolioBefore)
+  await upload(JSON.stringify(history))
+  const vol = panel.getByRole('table', { name: '종목별 과거 변동성' })
+  await vol.getByText('7.03%', { exact: true }).waitFor()
+  await vol.getByText('12.67%', { exact: true }).waitFor()
+  await panel.getByText('변동성 커버리지 85.00%', { exact: true }).waitFor()
+  const corr = panel.getByRole('table', { name: '종목 쌍별 과거 상관관계' })
+  await corr.getByText('0.555', { exact: true }).waitFor()
+  assert.match(await corr.textContent(), /2021-01 ~ 2023-12 · 36개월/)
+  await panel.getByLabel('비교 기준 종목').selectOption('SYNTH-B')
+  await corr.getByRole('rowheader', { name: 'SYNTH-A' }).waitFor()
+  await corr.getByText('0.555', { exact: true }).waitFor()
+
+  // Optional screenshots contain the synthetic fixture and the built app only.
+  if (process.env.WEALTHLENS_RISK_PROOF) {
+    for (const width of [1280, 360]) {
+      await page.setViewportSize({ width, height: 900 })
+      await panel.screenshot({ path: join(process.env.WEALTHLENS_RISK_PROOF, `historical-risk-${width}.png`),
+        animations: 'disabled' })
+    }
+  }
+  await page.setViewportSize({ width: 360, height: 850 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.deepEqual(await portfolioValues(), portfolioBefore)
+
+  await upload(JSON.stringify({ ...history, series: [history.series[0]] }))
+  await panel.getByText('변동성 커버리지 60.00%', { exact: true }).waitFor()
+  await vol.getByText('종목 이력 없음', { exact: true }).waitFor()
+  assert.equal(await corr.getByText('0.555', { exact: true }).count(), 0)
+  await upload('{"version":2}')
+  await panel.getByRole('alert').getByText('월별 총수익률 파일 버전 1을 선택하세요.').waitFor()
+  assert.equal(await vol.count(), 0)
+  await upload(JSON.stringify(history))
+  await vol.waitFor()
+  await button('미리보기 닫기').click()
+  assert.equal(await vol.count(), 0)
+  assert.deepEqual(await portfolioValues(), portfolioBefore)
+  assert.deepEqual(previewRequests.map(request => request.url()), [])
+  watchingPreview = false
+
+  await button('은퇴 설계 보기').click()
+  assert.deepEqual(await retirementValues(), retirementBefore)
+  assert.deepEqual(await savedProfile(), savedBefore)
+  await button('내 포트폴리오').click()
+  await button('미리보기 열기').click()
+  await upload(JSON.stringify(history))
+  await vol.waitFor()
+  assert.ok(await page.evaluate(value => !JSON.stringify({ ...localStorage, ...sessionStorage }).includes(value), marker))
+  await page.reload()
+  assert.deepEqual(await savedProfile(), savedBefore)
+  await button('내 계정').click()
+  await button('저장한 계획 불러오기').click()
+  await page.getByLabel('계획 암호 문구', { exact: true }).fill(phrase)
+  await button('잠금 해제하고 불러오기').click()
+  await button('포트폴리오 연결됨').waitFor()
+  assert.deepEqual(await retirementValues(), retirementBefore)
+  await button('내 포트폴리오').click()
+  await button('미리보기 열기').waitFor()
+  assert.equal(await vol.count(), 0)
+  assert.deepEqual(await portfolioValues(), portfolioBefore)
+  assert.equal(requests.filter(request => request.method() === 'PUT').length, 1)
+  assert.ok(requests.every(request => request.url().startsWith(url + '/') &&
+    !request.url().includes(marker) && !request.postData()?.includes(marker)))
   assert.deepEqual(errors, [])
 })
