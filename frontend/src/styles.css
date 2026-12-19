@@ -218,6 +218,22 @@ footer { padding: 32px 0 45px; justify-content: center; }
 .allocation .meter div { background-color: var(--blue); }
 .risk { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; font-size: .9rem; color: var(--muted); }
 .risk b { display: block; font-size: 1.5rem; }
+.history-panel { grid-column: 1 / -1; }
+.history-panel .section-title { flex-wrap: wrap; }
+.history-file, .history-coverage { margin-top: 15px; }
+.history-coverage { padding: 12px 16px; background: #f1f6ff; border-radius: 12px; }
+.history-coverage p { margin-top: 4px; }
+.history-panel h3 { margin-top: 18px; }
+.history-panel table { white-space: normal; text-align: left; }
+.history-panel :is(td, tbody th) { vertical-align: top; }
+.history-source small { display: block; }
+.history-caution { color: #914716; }
+.history-issues { margin: 4px 0; color: #914716; font-size: .86rem; }
+.history-reference { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.history-reference select {
+  font: inherit; color: inherit; max-width: 100%; padding: 6px 10px;
+  border: 1px solid #b4bfd2; border-radius: 8px; background: white;
+}
 .empty { display: grid; place-items: center; padding: 58px 26px; text-align: center; }
 .empty h2 { margin-top: 15px; }
 .empty p { max-width: 390px; }
@@ -309,6 +325,7 @@ footer { padding: 32px 0 45px; justify-content: center; }
   .portfolio-panel table tr > th:first-child { grid-column: span 2; position: static; background: none; }
   .portfolio-panel th, .portfolio-panel td { border: none; padding: 0; font-size: .95rem; font-weight: 650; }
   .portfolio-panel td::before { content: attr(data-label); color: var(--muted); font-weight: 500; display: block; font-size: .8rem; }
+  .history-panel td:last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 390px) {
   .shell { width: calc(100% - 22px); }

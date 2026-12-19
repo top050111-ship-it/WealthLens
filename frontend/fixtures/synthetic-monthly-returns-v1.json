@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "kind": "synthetic",
+  "baseCurrency": "KRW",
+  "asOf": "2024-01-08",
+  "series": [
+    {
+      "symbol": "SYNTH-A",
+      "instrumentCurrency": "KRW",
+      "dividendsIncluded": true,
+      "splitsAdjusted": true,
+      "source": {
+        "name": "합성 국내 종목 총수익률",
+        "reference": "synthetic:wealthlens-risk-a"
+      },
+      "fx": {
+        "mode": "none"
+      },
+      "startMonth": "2021-01",
+      "endMonth": "2023-12",
+      "returns": [
+        {"month": "2021-01", "totalReturn": -0.019801326693},
+        {"month": "2021-02", "totalReturn": -0.019801326693},
+        {"month": "2021-03", "totalReturn": 0.020201340027},
+        {"month": "2021-04", "totalReturn": 0.020201340027},
+        {"month": "2021-05", "totalReturn": -0.019801326693},
+        {"month": "2021-06", "totalReturn": -0.019801326693},
+        {"month": "2021-07", "totalReturn": 0.020201340027},
+        {"month": "2021-08", "totalReturn": 0.020201340027},
+        {"month": "2021-09", "totalReturn": -0.019801326693},
+        {"month": "2021-10", "totalReturn": -0.019801326693},
+        {"month": "2021-11", "totalReturn": 0.020201340027},
+        {"month": "2021-12", "totalReturn": 0.020201340027},
+        {"month": "2022-01", "totalReturn": -0.019801326693},
+        {"month": "2022-02", "totalReturn": -0.019801326693},
+        {"month": "2022-03", "totalReturn": 0.020201340027},
+        {"month": "2022-04", "totalReturn": 0.020201340027},
+        {"month": "2022-05", "totalReturn": -0.019801326693},
+        {"month": "2022-06", "totalReturn": -0.019801326693},
+        {"month": "2022-07", "totalReturn": 0.020201340027},
+        {"month": "2022-08", "totalReturn": 0.020201340027},
+        {"month": "2022-09", "totalReturn": -0.019801326693},
+        {"month": "2022-10", "totalReturn": -0.019801326693},
+        {"month": "2022-11", "totalReturn": 0.020201340027},
+        {"month": "2022-12", "totalReturn": 0.020201340027},
+        {"month": "2023-01", "totalReturn": -0.019801326693},
+        {"month": "2023-02", "totalReturn": -0.019801326693},
+        {"month": "2023-03", "totalReturn": 0.020201340027},
+        {"month": "2023-04", "totalReturn": 0.020201340027},
+        {"month": "2023-05", "totalReturn": -0.019801326693},
+        {"month": "2023-06", "totalReturn": -0.019801326693},
+        {"month": "2023-07", "totalReturn": 0.020201340027},
+        {"month": "2023-08", "totalReturn": 0.020201340027},
+        {"month": "2023-09", "totalReturn": -0.019801326693},
+        {"month": "2023-10", "totalReturn": -0.019801326693},
+        {"month": "2023-11", "totalReturn": 0.020201340027},
+        {"month": "2023-12", "totalReturn": 0.020201340027}
+      ]
+    },
+    {
+      "symbol": "SYNTH-B",
+      "instrumentCurrency": "USD",
+      "dividendsIncluded": true,
+      "splitsAdjusted": true,
+      "source": {
+        "name": "합성 미국 종목 총수익률",
+        "reference": "synthetic:wealthlens-risk-b"
+      },
+      "fx": {
+        "mode": "convert",
+        "quote": "KRW_PER_USD",
+        "source": {
+          "name": "합성 월말 환율",
+          "reference": "synthetic:wealthlens-risk-fx"
+        }
+      },
+      "startMonth": "2021-01",
+      "endMonth": "2023-12",
+      "returns": [
+        {"month": "2021-01", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2021-02", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2021-03", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2021-04", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2021-05", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2021-06", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2021-07", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2021-08", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2021-09", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2021-10", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2021-11", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2021-12", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2022-01", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2022-02", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2022-03", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2022-04", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2022-05", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2022-06", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2022-07", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2022-08", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2022-09", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2022-10", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2022-11", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2022-12", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2023-01", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2023-02", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2023-03", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2023-04", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2023-05", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2023-06", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2023-07", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2023-08", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2023-09", "totalReturn": -0.028797916265, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2023-10", "totalReturn": -0.010721398519, "fxStart": 1300, "fxEnd": 1250},
+        {"month": "2023-11", "totalReturn": 0.010837592669, "fxStart": 1250, "fxEnd": 1300},
+        {"month": "2023-12", "totalReturn": 0.029651827099, "fxStart": 1300, "fxEnd": 1250}
+      ]
+    }
+  ]
+}

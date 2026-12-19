@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WealthLens monthly total returns v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "kind", "baseCurrency", "asOf", "series"],
+  "properties": {
+    "version": { "const": 1 },
+    "kind": { "enum": ["historical", "synthetic"] },
+    "baseCurrency": { "const": "KRW" },
+    "asOf": { "type": "string", "format": "date", "pattern": "^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "series": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/series" }
+    }
+  },
+  "$defs": {
+    "month": { "type": "string", "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "reference"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reference": { "type": "string", "maxLength": 240, "pattern": "^(https://[^\\s]+|synthetic:[A-Za-z0-9._-]+)$" }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["month", "totalReturn"],
+      "properties": {
+        "month": { "$ref": "#/$defs/month" },
+        "totalReturn": { "type": "number", "exclusiveMinimum": -1 },
+        "fxStart": { "type": "number", "exclusiveMinimum": 0 },
+        "fxEnd": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "dependentRequired": { "fxStart": ["fxEnd"], "fxEnd": ["fxStart"] }
+    },
+    "series": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "instrumentCurrency", "dividendsIncluded", "splitsAdjusted", "source", "fx", "startMonth", "endMonth", "returns"],
+      "properties": {
+        "symbol": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]{0,39}$" },
+        "instrumentCurrency": { "enum": ["KRW", "USD"] },
+        "dividendsIncluded": { "const": true },
+        "splitsAdjusted": { "const": true },
+        "source": { "$ref": "#/$defs/source" },
+        "fx": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": { "enum": ["none", "converted", "convert"] },
+            "quote": { "const": "KRW_PER_USD" },
+            "source": { "$ref": "#/$defs/source" }
+          }
+        },
+        "startMonth": { "$ref": "#/$defs/month" },
+        "endMonth": { "$ref": "#/$defs/month" },
+        "returns": { "type": "array", "minItems": 1, "maxItems": 360, "items": { "$ref": "#/$defs/observation" } }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "instrumentCurrency": { "const": "KRW" },
+            "fx": { "properties": { "mode": { "const": "none" } }, "maxProperties": 1 },
+            "returns": { "items": { "maxProperties": 2 } }
+          }
+        },
+        {
+          "properties": {
+            "instrumentCurrency": { "const": "USD" },
+            "fx": { "properties": { "mode": { "const": "converted" } }, "required": ["source"], "maxProperties": 2 },
+            "returns": { "items": { "maxProperties": 2 } }
+          }
+        },
+        {
+          "properties": {
+            "instrumentCurrency": { "const": "USD" },
+            "fx": { "properties": { "mode": { "const": "convert" } }, "required": ["quote", "source"] },
+            "returns": { "items": { "required": ["fxStart", "fxEnd"] } }
+          }
+        }
+      ]
+    }
+  }
+}
