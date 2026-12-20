@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import SecretStr, StringConstraints
 from psycopg.types.json import Jsonb
 
-from .hosted_auth import Config, Input, Owner, checked_password, limit, passwords
+from .hosted_auth import Config, Input, Owner, limit, passwords, normalize_password, owner_limit, verify_account_password
 from .ledger import Workspace, ledger_summary
 
 router = APIRouter(prefix="/api/v1")
@@ -37,6 +37,7 @@ def read_workspace(owner: Owner, cfg: Config):
 
 @router.put("/workspace")
 def put_workspace(data: Update, owner: Owner, cfg: Config):
+    owner_limit(cfg, owner, "workspace-write")
     document = Jsonb(data.workspace.model_dump(mode="json"))
     with cfg.connect() as db:
         if data.revision is None:
@@ -67,6 +68,7 @@ def put_workspace(data: Update, owner: Owner, cfg: Config):
 
 @router.post("/workspace/validate")
 def validate_workspace(data: Update, owner: Owner, cfg: Config):
+    owner_limit(cfg, owner, "workspace-validate", 60)
     """Validate a backup without writing; journal compatibility uses the owner's latest saved document."""
     with cfg.connect() as db:
         current = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
@@ -79,7 +81,9 @@ def validate_workspace(data: Update, owner: Owner, cfg: Config):
 @router.delete("/account", status_code=204)
 def delete_account(data: DeleteAccount, request: Request, owner: Owner, cfg: Config):
     limit(cfg, request, "delete", str(owner))
-    password = checked_password(data.password)
+    password = normalize_password(data.password.get_secret_value())
+    if len(password) > 128:
+        raise HTTPException(403, "계정 암호를 확인하세요.")
     with cfg.connect() as db:
         account = db.execute("SELECT email, password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
         if not account or not passwords.verify(password, account["password_hash"]):
@@ -111,6 +115,7 @@ def merge_journal(published: list, incoming: list):
 
 @router.post("/workspace/merge-journal")
 def merge_workspace_journal(data: Update, owner: Owner, cfg: Config):
+    owner_limit(cfg, owner, "workspace-merge", 30)
     # This is a preview, not a write. PUT still checks the exact revision and prefix.
     with cfg.connect() as db:
         row = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
@@ -125,3 +130,15 @@ def merge_workspace_journal(data: Update, owner: Owner, cfg: Config):
     except ValidationError:
         raise HTTPException(422, "병합한 저널은 500개 이하여야 하며 모든 참조·날짜가 유효해야 합니다.") from None
     return {"workspace": merged, "current": current, "forks": forks}
+
+
+class ExportWorkspace(Input):
+    password: SecretStr
+    workspace: Workspace
+
+
+@router.post("/workspace/export")
+def export_workspace(data: ExportWorkspace, owner: Owner, cfg: Config):
+    owner_limit(cfg, owner, "workspace-export", 10)
+    verify_account_password(cfg, owner, data.password)
+    return {"workspace": data.workspace}

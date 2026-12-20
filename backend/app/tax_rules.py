@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+from functools import lru_cache
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, HttpUrl, TypeAdapter, ValidationError, model_validator
 
-from .hosted_auth import Input, Owner
+from .hosted_auth import Config, Input, Owner, owner_limit
 from .ledger import BasisPoints, Money, Text, round_won
 
 router = APIRouter(prefix="/api/v1/tax")
@@ -86,6 +87,15 @@ def read_catalog():
     filename = os.environ.get("WEALTHLENS_TAX_CATALOG")
     if not filename:
         return {"status": "missing_catalog", "rules": [], "rejected": 0}
+    try:
+        stat = Path(filename).stat()
+    except OSError:
+        raise HTTPException(503, "검증된 세제 규칙 파일을 읽을 수 없습니다.") from None
+    return cached_catalog(filename, stat.st_mtime_ns, stat.st_size, date.today())
+
+
+@lru_cache(maxsize=4)
+def cached_catalog(filename, modified, size, today):
     try:
         with Path(filename).open("rb") as handle:
             content = handle.read(262_145)
@@ -208,6 +218,7 @@ def available_rules(_owner: Owner):
 
 
 @router.post("/evaluate")
-def assess(data: Annotated[IsaAssessment | PensionAssessment, Field(discriminator="kind")], _owner: Owner):
+def assess(data: Annotated[IsaAssessment | PensionAssessment, Field(discriminator="kind")], _owner: Owner, cfg: Config):
+    owner_limit(cfg, _owner, "tax-evaluate", 60)
     catalog = read_catalog()
     return evaluate(data, catalog["rules"], catalog["status"])

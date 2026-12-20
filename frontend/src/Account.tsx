@@ -3,6 +3,7 @@ import { Check, LockKeyhole, LogOut, ShieldCheck, X } from 'lucide-react'
 import { decryptPlan, decryptPortfolio, encryptPlan, encryptPortfolio, openBackup, requestProfile, secureBackup, type Profile } from './vault'
 import { downloadJson } from './download'
 import { emptyPortfolio, totalKrw, type SavedPortfolio } from './portfolio'
+import { ApiError, errorMessage } from './hostedApi'
 import type { Plan } from './model'
 
 type Page = 'loading' | 'signup' | 'signin' | 'account' | 'save' | 'open' | 'delete' | 'done' | 'retry' | 'backup'
@@ -25,7 +26,9 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
     setPage(next)
   }
 
-  function handleError(reason: unknown) {
+  function handleError(reason: unknown, loading = false) {
+    if (reason instanceof Error && reason.message === 'weak') { setError('흔한 암호 문구는 사용할 수 없습니다. 고유한 긴 문구를 사용하세요.'); return }
+    if (reason instanceof ApiError) { if (loading) change('retry'); setError(errorMessage(reason)); return }
     if (reason instanceof Error && reason.message === 'signin') return change('signin')
     if (reason instanceof Error && reason.message === 'changed') {
       change('retry')
@@ -42,7 +45,7 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
       const current = await requestProfile()
       setProfile(current)
       change(current ? intent : 'signup')
-    } catch (reason) { handleError(reason) }
+    } catch (reason) { handleError(reason, true) }
   }
 
   useEffect(() => {
@@ -76,7 +79,7 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
           setError('백업 파일과 암호 문구를 확인하세요.')
         }
       } else if (page === 'delete' && profile) {
-        await requestProfile('DELETE', { revision: profile.revision })
+        await requestProfile('DELETE', { revision: profile.revision, ...(hosted ? { password: String(form.get('accountPassword')) } : {}) })
         setProfile(null)
         if (hosted) {
           onDeleted?.()
@@ -160,7 +163,7 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
       {(page === 'save' || page === 'open') && <>
         <p><LockKeyhole size={17} /> {page === 'open' ? '저장한 계획으로 화면의 조건과 보유 내역을 교체합니다.' :
           hasPlan ? '현재 조건으로 기존 계획 하나를 덮어씁니다. 저장할 때 사용한 암호 문구를 입력하세요.' :
-          '12자 이상의 고유한 암호 문구를 만드세요. 다른 기기에서 불러올 때도 이 문구가 필요합니다.'}</p>
+          '12자 이상의 고유한 암호 문구를 만드세요. 16자 이상 또는 관련 없는 여러 단어를 권장합니다. 다른 기기에서 불러올 때도 이 문구가 필요합니다.'}</p>
         {page === 'save' && hasHoldings && <p className="privacy">계획과 함께 종목 코드·이름·원화 평가액, 현금, 기준 시각, 계산 가정과 연결 상태를 암호화해 저장합니다. 원본 파일은 전송하지 않습니다.</p>}
         {page === 'save' && profile?.portfolioCiphertext && !hasHoldings &&
           <label className="consent"><input type="checkbox" required />현재 보유 내역이 비어 있어 기존에 저장한 포트폴리오도 지워집니다. 확인했습니다.</label>}
@@ -174,6 +177,7 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
       {page === 'delete' && <>
         <p>{hosted ? '은퇴 계획 보관함의 저장본을 삭제합니다.' : 'WealthLens 프로필과 저장한 계획을 삭제하고 화면을 초기화합니다.'} 삭제 후에는 복구할 수 없습니다.</p>
         <label className="consent"><input required type="checkbox" />{title.delete}를 확인합니다.</label>
+        {hosted && <label>보관함 삭제용 계정 암호<input name="accountPassword" type="password" required maxLength={128} autoComplete="current-password" /></label>}
         <button disabled={busy} className="primary delete">영구 삭제하기</button>
       </>}
       {page === 'backup' && <>

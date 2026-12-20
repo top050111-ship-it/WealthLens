@@ -22,6 +22,18 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8010
 
 장부에서는 먼저 계좌를 추가하면 원화·달러 자산을 연결할 수 있다. 버킷은 선택이며 예적금 계약은 별도의 원화 예금성 자산에 연결한다. 수정을 초안에 반영한 뒤 **장부 저장**을 누르면 PostgreSQL에 한 번에 저장한다. 장부 파일을 내보낼 때 평문에 평가액과 기록이 포함된다.
 
+계정 화면에서 세션 목록·개별 종료·암호 변경을 사용할 수 있다. 암호 변경은 모든 기기를 로그아웃시킨다. 장부 내보내기와 호스팅 보관함 삭제는 계정 암호 재확인을 요구한다. [보안·연결·제한 상세](security-hardening.md)
+
+## 프록시와 TLS 신뢰 경계
+
+API의 속도 제한 키는 ASGI `request.client.host`만 사용하며 원시 `X-Forwarded-For`를 읽지 않는다. 다음 중 실제 배포 형태에 맞는 하나를 고정한다. 운영 배포에서 실제 검증한 설정은 아니다.
+
+- **직접 접속 / 합성 로컬:** `uvicorn app.main:app --host 127.0.0.1 --port 8010 --no-proxy-headers --no-access-log --limit-concurrency 16`으로 전달 헤더를 무시한다. 공개 직접 접속이면 애플리케이션 앞에 TLS 종단을 준비하고 HTTPS Origin을 설정한다.
+- **동일 호스트 역방향 프록시:** API는 `127.0.0.1:8010`에만 바인딩한다. 프록시가 클라이언트가 보낸 전달 헤더를 제거하고 `X-Forwarded-For`를 실제 직접 접속 IP 하나로 **덮어쓴다**. nginx 예시는 `proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Forwarded "";`이다. API는 `FORWARDED_ALLOW_IPS=127.0.0.1 uvicorn app.main:app --host 127.0.0.1 --port 8010 --proxy-headers --no-access-log --limit-concurrency 16`으로 실행한다. `*`를 쓰지 않는다. IPv6로 프록시가 접속하면 해당 실제 주소만 추가한다.
+- **분리 호스트 / 관리형 TLS 종단:** 방화벽·서비스 네트워크로 지정 프록시만 API에 연결되게 하고 `FORWARDED_ALLOW_IPS`에 그 프록시의 실제 IP/CIDR만 넣는다. 외부가 보낸 XFF/Forwarded를 마지막 신뢰 프록시에서 제거·재설정한다. 프록시 체인의 클라이언트 IP 판정은 제공자 규약과 실제 합성 요청으로 확인해야 한다.
+
+배포 확인은 서로 다른 합성 클라이언트의 제한 키가 분리되는지, 임의 XFF를 바꿔도 직접 연결 키가 바뀌지 않는지, 프록시를 우회한 API 접근이 차단되는지로 수행한다. 헤더를 전달하는 프록시 자체의 설정 검증 없이 `--proxy-headers`만 켜지 않는다. TLS 종단은 API·정적 파일·오류 응답 모두에 HSTS와 Permissions-Policy를 설정하고 HTTPS Origin·Secure 쿠키를 확인한다. 원격 PostgreSQL은 `sslmode=verify-full`과 신뢰 CA가 필요하다.
+
 자산 CSV는 `asset_code,name,type,currency,minor_value,valuation_date` 머리글을 사용한다. 예를 들어 `CASH-01,합성 현금,cash,KRW,100000,2026-12-18`을 한 행으로 추가한다. 통화별 최소 단위는 원 또는 센트다. 선택한 계좌에서 같은 코드를 다시 읽으면 기존 행을 교체한다. 달러 자산 환율은 장부에서 확인해 입력한다. 장부 JSON 백업은 인증된 서버의 저장 없는 드라이런으로 스키마·참조를 검증한 뒤 현재 초안으로 가져온다. 기존 저널 버전은 서버의 저장본과 일치해야 하며, 적용 전에 차이를 경고한다. JSON은 최대 16MiB, CSV는 256,000B이며, [현재 무결성·복원·크기 안내](data-integrity.md)를 참고한다.
 
 ## 계획 복사

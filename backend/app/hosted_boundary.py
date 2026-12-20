@@ -42,7 +42,7 @@ class HostedBoundary:
                 return await JSONResponse({"detail": "쓰기 요청을 확인할 수 없습니다."}, status_code=403)(scope, receive, send_private)
             data = bytearray()
             maximum = LEDGER_BODY_LIMIT if (scope["method"], scope["path"]) in {
-                ("PUT", "/api/v1/workspace"), ("POST", "/api/v1/workspace/validate"), ("POST", "/api/v1/workspace/merge-journal"),
+                ("PUT", "/api/v1/workspace"), ("POST", "/api/v1/workspace/export"), ("POST", "/api/v1/workspace/validate"), ("POST", "/api/v1/workspace/merge-journal"),
             } else DEFAULT_BODY_LIMIT
             while True:
                 message = await receive()

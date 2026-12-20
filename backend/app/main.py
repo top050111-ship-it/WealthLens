@@ -1,3 +1,5 @@
+import os
+from contextlib import asynccontextmanager
 from typing import Literal
 
 import psycopg
@@ -11,11 +13,12 @@ from .db import database_is_ready
 from .forecast_jobs import router as forecast_router
 from .hosted_auth import Config, router as auth_router
 from .hosted_boundary import HostedBoundary, hosted_path
-from .hosted_db import hosted_schema_ready
+from .hosted_db import hosted_schema_ready, hosted_config
 from .hosted_vault import router as vault_router
 from .hosted_web import router as web_router
 from .tax_rules import router as tax_router
 from .workspace import router as workspace_router
+from .operations import SecurityHeaders, logger
 
 
 class HealthResponse(BaseModel):
@@ -26,8 +29,20 @@ class ReadinessResponse(BaseModel):
     status: Literal["ready", "not_ready"]
 
 
-app = FastAPI(title="WealthLens API", version="0.1.0")
+@asynccontextmanager
+async def lifespan(_app):
+    if os.environ.get("WEALTHLENS_HOSTED_DATABASE_URL") or os.environ.get("WEALTHLENS_HOSTED_ORIGIN"):
+        if hosted_config() is None:
+            raise RuntimeError("유효한 호스팅 Origin과 PostgreSQL 설정이 필요합니다.")
+    yield
+
+
+docs_enabled = os.environ.get("WEALTHLENS_ENABLE_API_DOCS") == "1"
+app = FastAPI(title="WealthLens API", version="0.1.0", lifespan=lifespan,
+              docs_url="/docs" if docs_enabled else None, redoc_url="/redoc" if docs_enabled else None,
+              openapi_url="/openapi.json" if docs_enabled else None)
 app.add_middleware(HostedBoundary)
+app.add_middleware(SecurityHeaders)
 app.include_router(auth_router)
 app.include_router(forecast_router)
 app.include_router(vault_router)
@@ -50,7 +65,14 @@ async def validation_error(request: Request, error: RequestValidationError):
 
 @app.exception_handler(psycopg.Error)
 async def database_error(_request: Request, _error: psycopg.Error):
+    logger.error("database_unavailable", extra={"error_type": type(_error).__name__})
     return JSONResponse({"detail": "저장소에 연결할 수 없습니다."}, status_code=503)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_request: Request, error: Exception):
+    logger.error("request_failed", extra={"error_type": type(error).__name__})
+    return JSONResponse({"detail": "요청을 처리하지 못했습니다. 잠시 뒤 다시 시도하세요."}, status_code=500)
 
 
 @app.get("/api/health")

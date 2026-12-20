@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.conninfo import conninfo_to_dict
 
 migration_directory = Path(__file__).with_name("migrations")
 
@@ -29,7 +30,8 @@ class HostedConfig:
         return "__Host-wealthlens_session" if self.secure_cookie else "wealthlens_dev_session"
 
     def connect(self):
-        return psycopg.connect(self.database_url, connect_timeout=3, row_factory=dict_row)
+        validate_dsn(self.database_url)
+        return psycopg.connect(self.database_url, connect_timeout=3, row_factory=dict_row, options="-c statement_timeout=15000 -c lock_timeout=3000")
 
 
 def hosted_config() -> HostedConfig | None:
@@ -41,7 +43,7 @@ def hosted_config() -> HostedConfig | None:
         address = urlsplit(origin)
         if not address.hostname or address.username or address.password:
             return None
-        if address.path or address.query or address.fragment or address.netloc.endswith(":"):
+        if address.path not in ("", "/") or address.query or address.fragment or address.netloc.endswith(":"):
             return None
         if address.port == 0:
             return None
@@ -51,7 +53,24 @@ def hosted_config() -> HostedConfig | None:
         address.scheme == "http" and address.hostname in ("127.0.0.1", "::1", "localhost")
     ):
         return None
+    # Browsers serialize origins canonically; normalize harmless casing/default port/slash.
+    host = address.hostname.lower()
+    host = f"[{host}]" if ":" in host else host.encode("idna").decode("ascii")
+    port = address.port
+    origin = f"{address.scheme.lower()}://{host}" + (f":{port}" if port and port != (443 if address.scheme.lower() == "https" else 80) else "")
+    validate_dsn(dsn)
     return HostedConfig(dsn, origin)
+
+
+def validate_dsn(dsn: str):
+    try:
+        settings = conninfo_to_dict(dsn)
+    except psycopg.Error:
+        raise ValueError("유효한 PostgreSQL 연결 설정이 필요합니다.") from None
+    hosts = (settings.get("host") or "").split(",") + (settings.get("hostaddr") or "").split(",")
+    remote = any(host and host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("/") for host in hosts)
+    if remote and settings.get("sslmode") != "verify-full":
+        raise ValueError("원격 PostgreSQL에는 sslmode=verify-full이 필요합니다.")
 
 
 def migrate(config: HostedConfig):

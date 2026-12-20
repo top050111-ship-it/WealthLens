@@ -7,6 +7,7 @@ import HostedForecast from './HostedForecast'
 import type { Workbook } from './ledgerDraft'
 import { ledgerBytesLimit } from './ledgerBackup'
 
+const forecastInput = { version: 1, seed: 37, paths: 1000, years: 1, assets: [], correlations_bps: [], cashflows: [], goal: { month: 12, target_krw: 0 } }
 const session = { email: 'synthetic@example.org', owner_id: 'synthetic-owner', expires_at: '2099-01-01T00:00:00Z' }
 const blank = (): Workbook => ({ version: 1, as_of: '2026-12-20', spending_krw: null, concentration_bps: null,
   accounts: [], assets: [], buckets: [], liabilities: [], deposits: [], journal: [] })
@@ -28,6 +29,8 @@ beforeEach(() => {
     if (response) return response
     if (url.endsWith('/auth/session')) return Response.json(session)
     if (url.endsWith('/auth/login')) return Response.json({ email: session.email })
+    if (url.endsWith('/auth/sessions')) return Response.json([])
+    if (url.endsWith('/workspace/export')) return Response.json({ workspace: JSON.parse(body).workspace })
     if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
     if (url.endsWith('/workspace')) {
       if (method === 'PUT') saved = { revision: 'saved', workspace: JSON.parse(body).workspace, summary: null }
@@ -35,8 +38,8 @@ beforeEach(() => {
     }
     if (url.endsWith('/workspace/merge-journal')) return Response.json({ workspace: JSON.parse(body).workspace, current: saved, forks: [] })
     if (url.endsWith('/workspace/validate')) return Response.json({ workspace: JSON.parse(body).workspace, journal_conflict: true, revision: null })
-    if (url.endsWith('/forecasts')) return Response.json(method === 'GET' ? [] : { id: 'job', state: 'queued', result: null })
-    if (url.endsWith('/forecasts/job')) return Response.json({ id: 'job', state: 'queued', result: null })
+    if (url.endsWith('/forecasts')) return Response.json(method === 'GET' ? [] : { id: 'job', state: 'queued', result: null, submitted_at: '2026-12-20T00:00:00Z', input: forecastInput })
+    if (url.endsWith('/forecasts/job')) return Response.json({ id: 'job', state: 'queued', result: null, submitted_at: '2026-12-20T00:00:00Z', input: forecastInput })
     if (url.endsWith('/tax/rules')) return Response.json({ status: 'missing_catalog', years: [], rules: [], rejected_count: 0, future_verified_years: [] })
     if (url.endsWith('/tax/evaluate')) return Response.json({ status: 'needs_rule', year: 2026 })
     if (url === '/api/profile') return Response.json({ profile: null })
@@ -99,7 +102,7 @@ test('warns on dirty unload, reread, logout and deletion; successful save clears
   expect(requests.filter(request => request.url.endsWith('/auth/logout'))).toHaveLength(0)
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
   await user.click(nav('계정 설정'))
-  await user.type(screen.getByLabelText('계정 암호'), 'synthetic-only-password')
+  await user.type(screen.getByLabelText('삭제 확인용 계정 암호'), 'synthetic-only-password')
   await user.type(screen.getByLabelText('확인 문구 DELETE'), 'DELETE'); await user.click(button('계정과 데이터 영구 삭제'))
   expect(requests.some(request => request.method === 'DELETE')).toBe(false)
   await user.click(nav('장부')); await user.click(button('장부 저장'))
@@ -190,7 +193,7 @@ test('forecast selection and comparison survive a tab round trip', async () => {
   override = url => {
     if (url.endsWith('/forecasts')) return Response.json(listing)
     if (/\/forecasts\/(first|second)$/.test(url)) return Response.json({
-      ...listing.find(row => url.endsWith(row.id)), result: { version: 1, seed: 37, paths: 1000, fully_funded_paths: 1000,
+      ...listing.find(row => url.endsWith(row.id)), input: forecastInput, result: { version: 1, seed: 37, paths: 1000, fully_funded_paths: 1000,
         goal: { ...range, month: 12, target_krw: 10, reached_paths: 500 }, distribution: [{ ...range, year: 0 }] },
     })
   }

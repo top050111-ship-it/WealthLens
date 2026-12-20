@@ -1,7 +1,10 @@
 import { createContext, useContext, useEffect } from 'react'
 
 export const sessionExpiredEvent = 'wealthlens:session-expired'
-export function sessionExpired() { window.dispatchEvent(new Event(sessionExpiredEvent)) }
+let epoch = 0
+export const sessionEpoch = () => epoch
+export const sessionStarted = () => { epoch++ }
+export function sessionExpired(startedAt = epoch) { if (startedAt === epoch) window.dispatchEvent(new Event(sessionExpiredEvent)) }
 
 type Status = { dirty: boolean, busy: boolean }
 export const HostedState = createContext<{
