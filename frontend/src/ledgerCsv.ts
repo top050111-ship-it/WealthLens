@@ -57,7 +57,24 @@ export async function parseLedgerCsv(text: string, accountId: string, asOf: stri
     }
     if (codes.has(code)) throw new Error(`CSV ${index + 2}행의 자산 코드가 중복됩니다.`)
     codes.add(code)
-    return { id: await assetId(accountId, code), account_id: accountId, bucket_id: null, name, type,
+    return { id: await assetId(accountId, code), csv_code: code, account_id: accountId, bucket_id: null, name, type,
       currency, minor_value: Number(value), valuation_date: day, quote: null }
   }))
+}
+
+// WHATWG euc-kr includes the CP949 extension. Decode strictly before parsing any rows.
+export function decodeLedgerCsv(bytes: ArrayBuffer): string {
+  const data = new Uint8Array(bytes)
+  let text: string
+  try {
+    if (data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) text = new TextDecoder('utf-8', { fatal: true }).decode(data)
+    else if (data[0] === 0xff && data[1] === 0xfe) text = new TextDecoder('utf-16le', { fatal: true }).decode(data)
+    else if (data[0] === 0xfe && data[1] === 0xff) text = new TextDecoder('utf-16be', { fatal: true }).decode(data)
+    else {
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(data) }
+      catch { text = new TextDecoder('euc-kr', { fatal: true }).decode(data) }
+    }
+  } catch { throw new Error('CSV 인코딩을 확인하세요. UTF-8, EUC-KR/CP949 또는 BOM이 있는 UTF-16을 사용하세요.') }
+  if (text.includes('\uFFFD') || text.includes('\0')) throw new Error('CSV에 손상된 문자 또는 NUL이 있습니다. 원본 인코딩을 확인하세요.')
+  return text.replace(/^\uFEFF/, '')
 }

@@ -7,7 +7,7 @@ from .hosted_db import hosted_config
 
 # See frontend/src/ledgerBackup.ts and docs/draft-and-size-limits.md.
 # Increase only the bounded ledger write/validation routes; other requests stay at 256 KiB.
-LEDGER_BODY_LIMIT = 4 * 1024 * 1024
+LEDGER_BODY_LIMIT = 16 * 1024 * 1024
 DEFAULT_BODY_LIMIT = 262_144
 
 
@@ -42,7 +42,7 @@ class HostedBoundary:
                 return await JSONResponse({"detail": "쓰기 요청을 확인할 수 없습니다."}, status_code=403)(scope, receive, send_private)
             data = bytearray()
             maximum = LEDGER_BODY_LIMIT if (scope["method"], scope["path"]) in {
-                ("PUT", "/api/v1/workspace"), ("POST", "/api/v1/workspace/validate"),
+                ("PUT", "/api/v1/workspace"), ("POST", "/api/v1/workspace/validate"), ("POST", "/api/v1/workspace/merge-journal"),
             } else DEFAULT_BODY_LIMIT
             while True:
                 message = await receive()

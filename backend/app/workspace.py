@@ -1,5 +1,5 @@
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import SecretStr, StringConstraints
@@ -52,7 +52,7 @@ def put_workspace(data: Update, owner: Owner, cfg: Config):
             ).fetchone()
             if not current:
                 raise HTTPException(409, "장부를 다시 읽은 후 저장하세요.")
-            published = current["document"].get("journal", [])
+            published = Workspace.model_validate(current["document"]).model_dump(mode="json")["journal"]
             if document.obj["journal"][:len(published)] != published:
                 raise HTTPException(409, "기존 저널은 뒤에 새 버전을 추가해 수정하세요.")
             row = db.execute(
@@ -70,7 +70,7 @@ def validate_workspace(data: Update, owner: Owner, cfg: Config):
     """Validate a backup without writing; journal compatibility uses the owner's latest saved document."""
     with cfg.connect() as db:
         current = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
-    published = current["document"].get("journal", []) if current else []
+    published = Workspace.model_validate(current["document"]).model_dump(mode="json")["journal"] if current else []
     document = data.workspace.model_dump(mode="json")
     return {"workspace": document, "revision": current["revision"] if current else None,
             "journal_conflict": document["journal"][:len(published)] != published}
@@ -86,3 +86,42 @@ def delete_account(data: DeleteAccount, request: Request, owner: Owner, cfg: Con
             raise HTTPException(403, "계정 암호를 확인하세요.")
         db.execute("DELETE FROM wealthlens.access_codes WHERE email = %s", (account["email"],))
         db.execute("DELETE FROM wealthlens.accounts WHERE id = %s", (owner,))
+
+
+def merge_journal(published: list, incoming: list):
+    """Keep the published prefix unchanged; divergent histories become new identified branches."""
+    from collections import defaultdict
+    stored, restored = defaultdict(list), defaultdict(list)
+    for item in published:
+        stored[item["id"]].append(item)
+    for item in incoming:
+        restored[item["id"]].append(item)
+    merged, forks = list(published), []
+    for identity, entries in restored.items():
+        previous = stored.get(identity, [])
+        common = min(len(previous), len(entries))
+        if previous[:common] == entries[:common]:
+            merged.extend(entries[len(previous):])
+        else:
+            branch = str(uuid4())
+            forks.append({"source_id": identity, "restored_id": branch})
+            merged.extend(dict(item, id=branch, restored_from=identity) for item in entries)
+    return merged, forks
+
+
+@router.post("/workspace/merge-journal")
+def merge_workspace_journal(data: Update, owner: Owner, cfg: Config):
+    # This is a preview, not a write. PUT still checks the exact revision and prefix.
+    with cfg.connect() as db:
+        row = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
+    current = with_summary(row)
+    incoming = data.workspace.model_dump(mode="json")
+    published = current["workspace"].model_dump(mode="json")["journal"] if row else []
+    incoming["journal"], forks = merge_journal(published, incoming["journal"])
+    incoming["as_of"] = max([incoming["as_of"], *(entry["as_of"] for entry in incoming["journal"])])
+    from pydantic import ValidationError
+    try:
+        merged = Workspace.model_validate(incoming)
+    except ValidationError:
+        raise HTTPException(422, "병합한 저널은 500개 이하여야 하며 모든 참조·날짜가 유효해야 합니다.") from None
+    return {"workspace": merged, "current": current, "forks": forks}
