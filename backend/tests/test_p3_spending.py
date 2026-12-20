@@ -180,3 +180,150 @@ def test_spending_storage_owner_revisions_and_delete(hosted_database):
             ).fetchone()["n"]
             == 0
         )
+
+
+def test_medical_growth_care_duration_and_toggle():
+    p = spending(
+        living={
+            "monthly_total_krw": 1000,
+            "monthly_essential_krw": 700,
+            "shape": "flat",
+        },
+        health={
+            "enabled": True,
+            "medical_spread_bps": 100,
+            "bands": [
+                {
+                    "person": "household",
+                    "from_age": 0,
+                    "until_age": 120,
+                    "monthly_krw": 100,
+                }
+            ],
+            "care_events": [
+                {
+                    "id": str(uuid4()),
+                    "enabled": True,
+                    "person": "self",
+                    "kind": "facility",
+                    "start_age": 61,
+                    "duration_months": 15,
+                    "monthly_copay_krw": 200,
+                    "monthly_noncovered_krw": 50,
+                }
+            ],
+        },
+    )
+    rows = evaluate_spending(p, household())["scenarios"][0]["rows"]
+    assert rows[0]["nominal_components_krw"]["medical"] == 1200
+    assert rows[1]["nominal_components_krw"]["medical"] == 1236
+    assert rows[1]["nominal_components_krw"]["care"] == 3090
+    assert rows[2]["nominal_components_krw"]["care"] == round(250 * 3 * 1.03**2)
+    assert rows[3]["nominal_components_krw"]["care"] == 0
+    p.health.care_events[0].enabled = False
+    assert (
+        evaluate_spending(p, household())["scenarios"][0]["rows"][1][
+            "nominal_components_krw"
+        ]["care"]
+        == 0
+    )
+
+
+def test_housing_separation_and_jeonse_deposit_is_not_added():
+    from test_p1_analysis import v2
+    from app.ledger_v2 import WorkspaceV2
+
+    raw = v2()
+    raw["as_of"] = "2024-01-01"
+    raw["journal"] = []
+    raw["deposits"] = []
+    raw["assets"] = raw["assets"][:1]
+    raw["assets"][0].update(
+        asset_class="real_estate_primary", valuation_date="2024-01-01"
+    )
+    book = WorkspaceV2.model_validate(raw)
+    p = spending(
+        living={
+            "monthly_total_krw": 1000,
+            "monthly_essential_krw": 700,
+            "included_housing_krw": 400,
+            "shape": "flat",
+        },
+        housing={
+            "enabled": True,
+            "mode": "own",
+            "home_asset_id": str(book.assets[0].id),
+            "annual_property_tax_krw": 0,
+            "annual_comprehensive_tax_krw": 0,
+            "monthly_management_krw": 400,
+            "annual_repairs_krw": 0,
+        },
+    )
+    result = evaluate_spending(p, household(), book)
+    assert result["scenarios"][0]["rows"][0]["total_real_krw"] == 12000
+    assert (
+        result["scenarios"][0]["rows"][0]["nominal_components_krw"]["housing"] == 4800
+    )
+    p.living.included_housing_is_rent = True
+    with pytest.raises(HTTPException):
+        evaluate_spending(p, household(), book)
+    raw["assets"][0]["asset_class"] = "alternative"
+    book = WorkspaceV2.model_validate(raw)
+    p = spending(
+        living={
+            "monthly_total_krw": 1000,
+            "monthly_essential_krw": 700,
+            "shape": "flat",
+        },
+        housing={
+            "enabled": True,
+            "mode": "jeonse",
+            "deposit_asset_id": str(book.assets[0].id),
+            "opportunity_rate_bps": 200,
+            "monthly_management_krw": 0,
+        },
+    )
+    result = evaluate_spending(p, household(), book)
+    assert result["housing_reference"]["added_assets_krw"] == 0
+    assert result["scenarios"][0]["rows"][0]["housing_opportunity_cost_krw"] == 80000
+    assert result["scenarios"][0]["rows"][0]["total_nominal_krw"] == 12000
+
+
+def test_rent_inflates_premiums_expire_and_unbudgeted_medical_is_unknown():
+    p = spending(
+        living={
+            "monthly_total_krw": 1000,
+            "monthly_essential_krw": 700,
+            "shape": "flat",
+        },
+        housing={
+            "enabled": True,
+            "mode": "rent",
+            "monthly_rent_krw": 100,
+            "monthly_management_krw": 0,
+            "deposit_krw": 0,
+        },
+        health={
+            "premiums": [
+                {
+                    "id": str(uuid4()),
+                    "name": "합성 보험",
+                    "from_year": 2024,
+                    "until_year": 2024,
+                    "monthly_krw": 20,
+                }
+            ]
+        },
+    )
+    rows = evaluate_spending(p, household())["scenarios"][0]["rows"]
+    assert rows[0]["nominal_components_krw"]["insurance"] == 240
+    assert rows[1]["nominal_components_krw"]["insurance"] == 0
+    assert rows[1]["nominal_components_krw"]["housing"] == 1224
+    p.health.enabled = True
+    p.health.medical_spread_bps = 100
+    assert (
+        evaluate_spending(p, household())["scenarios"][0]["rows"][0][
+            "total_nominal_krw"
+        ]
+        is None
+    )
