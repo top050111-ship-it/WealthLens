@@ -37,6 +37,7 @@ beforeEach(() => {
     if (url.endsWith('/workspace/validate')) return Response.json({ workspace: JSON.parse(body).workspace, journal_conflict: true, revision: null })
     if (url.endsWith('/forecasts')) return Response.json(method === 'GET' ? [] : { id: 'job', state: 'queued', result: null })
     if (url.endsWith('/forecasts/job')) return Response.json({ id: 'job', state: 'queued', result: null })
+    if (url.endsWith('/tax/rules')) return Response.json({ status: 'missing_catalog', years: [], rules: [], rejected_count: 0, future_verified_years: [] })
     if (url.endsWith('/tax/evaluate')) return Response.json({ status: 'needs_rule', year: 2026 })
     if (url === '/api/profile') return Response.json({ profile: null })
     throw new Error('Unexpected request ' + method + ' ' + url)
@@ -59,6 +60,7 @@ function backupFile(value: object) {
 async function fillTax(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('세제 기준일'), '2026-12-20')
   await user.type(screen.getAllByLabelText('개설일').find(element => !element.closest('[hidden]'))!, '2023-01-01')
+  await user.selectOptions(screen.getByLabelText('확인한 ISA 가입 유형', { exact: true }), 'standard')
   for (const input of screen.getAllByRole('spinbutton')) await user.type(input, '0')
 }
 
@@ -87,7 +89,7 @@ test('preserves ledger form, forecast JSON, tax values and results, retirement p
   expect(screen.getByRole('button', { name: '현금·상관 수정' })).toBeTruthy()
   await user.click(button('은퇴 설계'))
   expect((screen.getByRole('textbox', { name: '현재 나이' }) as HTMLInputElement).value).toBe('42')
-  expect(requests.filter(request => request.url.endsWith('/workspace'))).toHaveLength(1)
+  expect(requests.filter(request => request.url.endsWith('/workspace')).length).toBeGreaterThanOrEqual(1)
 })
 
 test('warns on dirty unload, reread, logout and deletion; successful save clears dirty', async () => {

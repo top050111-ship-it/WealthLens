@@ -1,0 +1,37 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, test, vi } from 'vitest'
+import HostedTax from './HostedTax'
+const catalog = { status: 'available', years: [2026], rules: [{ kind: 'isa', year: 2026, version: 'synthetic' }], rejected_count: 0, future_verified_years: [] }
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+async function setup(status: 'needs_rule' | 'estimated' | 'unavailable') {
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/tax/rules')) return status === 'unavailable' ? Response.json({ detail: '합성 규칙 조회 실패' }, { status: 503 }) : Response.json(catalog)
+    if (url.endsWith('/workspace')) return Response.json({ workspace: { accounts: [{ id: 'isa', name: '합성 ISA', type: 'isa', opened: '2023-01-01', isa_variant: 'reduced' }] } })
+    return Response.json(status === 'needs_rule' ? { status, year: 2026, reason: 'year_unavailable' } : { status: 'estimated', rule: { id: 'synthetic', version: '1', verified_at: '2026-01-01', official_source: 'https://www.law.go.kr/', legal_basis: '합성 규칙' }, remaining_contribution_krw: 500, excess: { annual_contribution_krw: 100 }, estimated_tax_krw: 30 })
+  })
+  const user = userEvent.setup(); render(<HostedTax />)
+  await user.type(screen.getByLabelText('세제 기준일'), '2026-12-20')
+  await user.selectOptions(await screen.findByLabelText('저장한 ISA 계좌'), 'isa')
+  await waitFor(() => expect((screen.getByLabelText('개설일') as HTMLInputElement).value).toBe('2023-01-01'))
+  for (const input of screen.getAllByRole('spinbutton')) await user.type(input, '0')
+  return user
+}
+test.each(['needs_rule', 'estimated'] as const)('renders %s with disclaimer and imported ISA fields', async status => {
+  const user = await setup(status)
+  expect((screen.getByLabelText('확인한 ISA 가입 유형') as HTMLSelectElement).value).toBe('reduced')
+  await user.click(screen.getByRole('button', { name: '세제 예상액 계산' }))
+  if (status === 'needs_rule') await screen.findByText('2026년에 사용할 검증된 규칙이 없습니다.')
+  else { await screen.findByText('예상 세액 30원'); expect(screen.getByText('한도 초과 · 연간 납입 100원')).toBeTruthy() }
+  expect(screen.getByText(/세무 자문이 아닙니다/)).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('올해 납입액 (원)'), { target: { value: '100' } })
+  expect(screen.queryByText('예상 세액 30원')).toBeNull()
+})
+test('503 catalog error provides retry and the tax disclaimer', async () => {
+  vi.stubGlobal('fetch', async (url: string) => url.endsWith('/tax/rules') ? Response.json({ detail: '합성 카탈로그 오류' }, { status: 503 }) : Response.json({ workspace: null }))
+  render(<HostedTax />)
+  expect((await screen.findByRole('alert')).textContent).toContain('합성 카탈로그 오류')
+  expect(screen.getByRole('button', { name: '세제 규칙 다시 조회' })).toBeTruthy()
+  expect(screen.getByText(/의무기간 미충족 해지 시 추징/)).toBeTruthy()
+})

@@ -7,7 +7,7 @@ export function maximalWorkbook(character = '한') {
   return {
     version: 1, as_of: '9999-12-31', spending_krw: money, concentration_bps: 10000,
     accounts: rows(100, i => ({ id: id(i), name: character.repeat(120), institution: character.repeat(120),
-      type: 'youth_savings', opened: day, maturity: '9999-12-31' })),
+      type: 'youth_savings', isa_variant: null, opened: day, maturity: '9999-12-31' })),
     buckets: rows(100, i => ({ id: id(i), name: character.repeat(120), target_krw: money, due: '9999-12-31' })),
     assets: rows(200, i => ({ id: id(i), account_id: id(i % 100), bucket_id: id(i % 100), name: character.repeat(120),
       type: i < 100 ? 'deposit' : 'alternative', currency: i < 100 ? 'KRW' : 'USD', minor_value: money, valuation_date: day,

@@ -212,7 +212,7 @@ def test_ledger_size_bound_and_frontend_contract():
     assert schema["$defs"]["Account"]["properties"]["name"]["maxLength"] == 120
     assert schema["$defs"]["JournalEntry"]["properties"]["hypothesis"]["maxLength"] == 2000
     assert schema["$defs"]["Quote"]["properties"]["source"]["maxLength"] == 2083
-    assert conservative_bound() == 14_503_329
+    assert conservative_bound() == 14_505_829
     assert conservative_bound() < LEDGER_BODY_LIMIT == 16 * 1024 * 1024
     frontend = (Path(__file__).resolve().parents[2] / "frontend/src/ledgerBackup.ts").read_text()
     assert "export const ledgerBytesLimit = 16 * 1024 * 1024" in frontend
