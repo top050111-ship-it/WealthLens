@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from .hosted_auth import Config, Input, Owner, limit, passwords, normalize_password, verify_account_password
 from .ledger import Workspace, ledger_summary
 from .ledger_v2 import WorkspaceV2
+from .ledger_analysis import analyze
 from .ledger_versions import document_schema, read_document, validate_document, UnsupportedDocumentVersion
 
 router = APIRouter(prefix="/api/v1")
@@ -75,6 +76,14 @@ def archive_document(db, owner, row):
     )
     db.execute("DELETE FROM wealthlens.workspace_history WHERE owner_id = %s AND archived_at < now() - %s",
                (owner, timedelta(days=HISTORY_RETENTION_DAYS)))
+
+
+@router.get("/workspace/analysis")
+def analyze_saved(owner: Owner, cfg: Config):
+    current = read_workspace(owner, cfg)
+    if not isinstance(current["workspace"], WorkspaceV2):
+        raise HTTPException(409, "v2 장부를 먼저 저장하세요.")
+    return {"revision": current["revision"], "analysis": analyze(current["workspace"])}
 
 
 @router.get("/workspace")

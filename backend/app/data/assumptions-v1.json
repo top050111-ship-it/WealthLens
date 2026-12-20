@@ -1,0 +1,280 @@
+{
+  "id": "wealthlens-editorial",
+  "version": "2026-12-20.1",
+  "source_name": "WealthLens 편집 가정 · BOK 목표와 NYU 역사자료 방법론 확인",
+  "source_url": "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histretSP.html",
+  "as_of": "2026-12-20",
+  "horizon_years": 20,
+  "currency_basis": "KRW_nominal_pretax_arithmetic_total_return",
+  "reviewed_at": "2026-12-20",
+  "notes": "사용자 P1 초안의 편집 가정이며 기관 전망을 복사한 값이 아닙니다. NYU 역사자료(달러 기준 주식·채권·금)는 위험·총수익 정의 확인용으로 조회했으며 원화 미래수익률의 실증 근거가 아닙니다. BOK https://www.bok.or.kr/eng/main/contents.do?menuNo=400015 의 2% 중기 물가목표를 확인했습니다. 국내·해외 자산군별 숫자와 상관은 미추정 편집 가정입니다. 해외채권 비헤지는 별도 변동성을 쓰며 상관은 헤지 대용값, 단기·장기채권은 모 자산군 상관 대용값입니다. 혼합형 기본 60/40은 look-through가 없을 때만 사용합니다. 연금 미분류 가정은 확인 필요이며 기본 전망에서는 제외합니다. 금 상관도 편집 가정입니다. 비용 별도 차감, 약정·입력 금리 우선.",
+  "costs_included": false,
+  "inflation_bps": 200,
+  "preset": "reference",
+  "sleeves": [
+    {
+      "key": "cash",
+      "annual_return_bps": 100,
+      "annual_volatility_bps": 30,
+      "correlation_key": "cash",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "time_deposit",
+      "annual_return_bps": 280,
+      "annual_volatility_bps": 0,
+      "correlation_key": "cash",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "installment_savings",
+      "annual_return_bps": 300,
+      "annual_volatility_bps": 0,
+      "correlation_key": "cash",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "kr_equity",
+      "annual_return_bps": 650,
+      "annual_volatility_bps": 2000,
+      "correlation_key": "kr_equity",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "global_equity",
+      "annual_return_bps": 650,
+      "annual_volatility_bps": 1700,
+      "correlation_key": "global_equity",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "kr_bond",
+      "annual_return_bps": 350,
+      "annual_volatility_bps": 500,
+      "correlation_key": "kr_bond",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "kr_bond.short",
+      "annual_return_bps": 300,
+      "annual_volatility_bps": 200,
+      "correlation_key": "kr_bond",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "kr_bond.long",
+      "annual_return_bps": 380,
+      "annual_volatility_bps": 800,
+      "correlation_key": "kr_bond",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "global_bond.hedged",
+      "annual_return_bps": 380,
+      "annual_volatility_bps": 550,
+      "correlation_key": "global_bond.hedged",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "global_bond.unhedged",
+      "annual_return_bps": 380,
+      "annual_volatility_bps": 900,
+      "correlation_key": "global_bond.hedged",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "mixed_fund",
+      "annual_return_bps": 530,
+      "annual_volatility_bps": 1100,
+      "correlation_key": "global_equity",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "real_estate_primary",
+      "annual_return_bps": 300,
+      "annual_volatility_bps": 800,
+      "correlation_key": "real_estate_primary",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "real_estate_investment",
+      "annual_return_bps": 450,
+      "annual_volatility_bps": 1000,
+      "correlation_key": "real_estate_investment",
+      "income_return_bps": 150,
+      "price_return_bps": 300
+    },
+    {
+      "key": "listed_real_asset",
+      "annual_return_bps": 600,
+      "annual_volatility_bps": 1800,
+      "correlation_key": "listed_real_asset",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "alternative.gold",
+      "annual_return_bps": 400,
+      "annual_volatility_bps": 1600,
+      "correlation_key": "alternative.gold",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "alternative.crypto",
+      "annual_return_bps": null,
+      "annual_volatility_bps": null,
+      "correlation_key": null,
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "alternative.other",
+      "annual_return_bps": null,
+      "annual_volatility_bps": null,
+      "correlation_key": null,
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "insurance_surrender",
+      "annual_return_bps": 150,
+      "annual_volatility_bps": 0,
+      "correlation_key": "cash",
+      "income_return_bps": null,
+      "price_return_bps": null
+    },
+    {
+      "key": "unclassified.pension",
+      "annual_return_bps": 480,
+      "annual_volatility_bps": 1000,
+      "correlation_key": "global_equity",
+      "income_return_bps": null,
+      "price_return_bps": null
+    }
+  ],
+  "correlation_keys": [
+    "cash",
+    "kr_equity",
+    "global_equity",
+    "kr_bond",
+    "global_bond.hedged",
+    "real_estate_investment",
+    "real_estate_primary",
+    "listed_real_asset",
+    "alternative.gold"
+  ],
+  "correlations_bps": [
+    [
+      10000,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      10000,
+      7500,
+      -500,
+      0,
+      2500,
+      2000,
+      5500,
+      500
+    ],
+    [
+      0,
+      7500,
+      10000,
+      -1000,
+      -500,
+      2000,
+      1000,
+      5500,
+      500
+    ],
+    [
+      0,
+      -500,
+      -1000,
+      10000,
+      5500,
+      500,
+      0,
+      1000,
+      1000
+    ],
+    [
+      0,
+      0,
+      -500,
+      5500,
+      10000,
+      0,
+      0,
+      500,
+      1000
+    ],
+    [
+      0,
+      2500,
+      2000,
+      500,
+      0,
+      10000,
+      7000,
+      3500,
+      1000
+    ],
+    [
+      0,
+      2000,
+      1000,
+      0,
+      0,
+      7000,
+      10000,
+      2500,
+      1000
+    ],
+    [
+      0,
+      5500,
+      5500,
+      1000,
+      500,
+      3500,
+      2500,
+      10000,
+      500
+    ],
+    [
+      0,
+      500,
+      500,
+      1000,
+      1000,
+      1000,
+      1000,
+      500,
+      10000
+    ]
+  ]
+}

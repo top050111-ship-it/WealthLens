@@ -12,6 +12,7 @@ from pydantic import Field, model_validator
 
 from .hosted_auth import Input
 from .ledger import BasisPoints, Money, Text
+from .assumptions import AssumptionSet
 
 ENGINE_VERSION = 2
 # Bound pure-Python work; a 5M cell performance regression must finish within the 40s worker deadline.
@@ -44,6 +45,7 @@ class Goal(Input):
 
 class Forecast(Input):
     version: Literal[1]
+    assumption_set: AssumptionSet | None = None
     years: Annotated[int, Field(strict=True, ge=1, le=60)]
     paths: Annotated[int, Field(strict=True, ge=1000, le=10000)]
     seed: Annotated[int, Field(strict=True, ge=0, le=4_294_967_295)]
@@ -176,6 +178,8 @@ def run_forecast(plan: Forecast, active: Callable[[], bool] = lambda: True):
         }
 
     return {
+        "assumption_set_version": plan.assumption_set.version if plan.assumption_set else None,
+        "tax_status": "needs_rule", "pretax": True,
         "version": ENGINE_VERSION, "seed": plan.seed, "paths": plan.paths, "currency": "KRW", "basis": "real",
         "distribution": [{"year": year, **percentiles(values)} for year, values in enumerate(observations)],
         "goal": {"month": plan.goal.month, "target_krw": plan.goal.target_krw,
