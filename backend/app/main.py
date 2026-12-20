@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .db import database_is_ready
+from .assumptions import router as assumption_router
 from .forecast_jobs import router as forecast_router
 from .hosted_auth import Config, router as auth_router
 from .hosted_boundary import HostedBoundary, hosted_path
@@ -50,6 +51,7 @@ app.include_router(forecast_router)
 app.include_router(vault_router)
 app.include_router(workspace_router)
 app.include_router(tax_router)
+app.include_router(assumption_router)
 app.include_router(web_router)
 
 
