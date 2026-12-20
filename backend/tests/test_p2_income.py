@@ -388,3 +388,128 @@ def test_national_break_even_is_explicit_pretax_fixed_policy_scenario():
         )["status"]
         == "needs_rule_or_baseline"
     )
+
+
+def national_test_rule(year, deferred=60):
+    return synthetic(
+        id="synthetic-np-" + str(year),
+        year=year,
+        effective_from=f"{year}-01-01",
+        effective_to=f"{year}-12-31",
+        verified_at="2024-01-01",
+        parameters={
+            "normal_age_default": 65,
+            "early_month_bps": 50,
+            "deferred_month_bps": deferred,
+            "max_early_months": 60,
+            "max_deferred_months": 60,
+            "partial_defer_min_bps": 5000,
+            "partial_defer_max_bps": 9000,
+            "minimum_contribution_years": 10,
+        },
+    )
+
+
+def test_negative_national_month_shift_includes_previous_calendar_year():
+    data = plan(
+        [
+            stream(
+                start_age=65,
+                timing_shift_months=-6,
+                amount_basis="normal_start",
+                contribution_years=10,
+                indexed=False,
+            )
+        ],
+        self_person={"birth_year": 1960, "retirement_age": 55, "end_age": 95},
+        spouse=None,
+    )
+    rows = evaluate_plan(
+        data, rules=[national_test_rule(2024), national_test_rule(2025)]
+    )["timeline"]
+    assert rows[0]["composition_krw"]["national"] == 5820
+    assert rows[1]["composition_krw"]["national"] == 11640
+
+
+def test_basic_pension_later_rule_resolves_missing_reference_start():
+    data = plan(
+        [stream("basic", monthly_krw=None, start_age=None)],
+        self_person={"birth_year": 1960, "retirement_age": 55, "end_age": 95},
+        spouse=None,
+    )
+    later = synthetic(
+        id="future-basic",
+        policy="basic_pension",
+        year=2025,
+        effective_from="2025-01-01",
+        effective_to="2025-12-31",
+        verified_at="2024-01-01",
+        parameters={
+            "maximum_monthly_krw": 1000,
+            "couple_reduction_bps": 2000,
+            "start_age": 65,
+        },
+    )
+    result = evaluate_plan(data, rules=[later])
+    assert result["timeline"][0]["annual_income_krw"] is None
+    assert result["timeline"][1]["composition_krw"]["basic"] == 12000
+    assert result["streams"][0]["schedule"][1]["start_year"] == 2025
+    assert result["streams"][0]["start_year"] == 2025
+
+
+def test_national_payments_use_the_applicable_year_adjustment():
+    data = plan(
+        [
+            stream(
+                monthly_krw=10000,
+                start_age=66,
+                amount_basis="normal_start",
+                contribution_years=10,
+                indexed=False,
+            )
+        ],
+        self_person={"birth_year": 1959, "retirement_age": 55, "end_age": 95},
+        spouse=None,
+    )
+    result = evaluate_plan(
+        data, rules=[national_test_rule(2024, 60), national_test_rule(2025, 100)]
+    )
+    assert result["timeline"][1]["composition_krw"]["national"] == 134400
+    schedule = result["streams"][0]["schedule"][1]
+    assert (
+        schedule["basis_year"] == 2025 and schedule["adjustment"]["rate_bps"] == 11200
+    )
+
+
+def test_full_work_income_decline_keeps_first_year_then_zero():
+    data = plan(
+        [
+            stream(
+                "work",
+                start_age=55,
+                monthly_krw=100,
+                indexed=False,
+                annual_decline_bps=10000,
+            )
+        ]
+    )
+    rows = evaluate_plan(data, rules=[])["timeline"]
+    assert rows[0]["composition_krw"]["work"] == 1200
+    assert rows[1]["composition_krw"]["work"] == 0
+
+
+def test_break_even_stops_with_stream_end_age():
+    from app.income_plan import national_break_even
+
+    data = plan(freeze_current_policy=True)
+    source = IncomeStream.model_validate(
+        stream(start_age=60, end_age=70, amount_basis="normal_start", indexed=False)
+    )
+    result = national_break_even(
+        source,
+        data.self_person,
+        {"normal_age": 65, "shift_months": -60, "rate_bps": 7000},
+        data,
+    )
+    assert result["status"] == "not_reached_in_horizon"
+    assert result["assumptions"]["horizon_age"] == 70

@@ -402,13 +402,37 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                 freeze_current=plan.freeze_current_policy,
                 rules=rules,
             )
+            yearly = year_rule["parameters"] or {}
+            effective_age = (
+                stream.start_age
+                if stream.start_age is not None
+                else yearly.get("start_age")
+            )
+            effective_start_year = (
+                person.birth_year + effective_age if effective_age is not None else None
+            )
+            year_rate = (
+                national_rate(stream, yearly, person.birth_year)
+                if stream.kind == "national"
+                else None
+            )
             year_amount = amount
+            if stream.kind == "national" and stream.amount_basis == "normal_start":
+                eligible = (
+                    stream.eligibility == "expected"
+                    and year_rate is not None
+                    and stream.contribution_years is not None
+                    and yearly.get("minimum_contribution_years") is not None
+                    and stream.contribution_years
+                    >= yearly["minimum_contribution_years"]
+                )
+                year_amount = stream.monthly_krw if eligible else None
             if (
-                stream.kind == "national"
-                and stream.amount_basis == "normal_start"
-                and year_rule["status"] != "available"
+                stream.kind == "basic"
+                and stream.monthly_krw is not None
+                and stream.eligibility == "expected"
             ):
-                year_amount = None
+                year_amount = stream.monthly_krw
             if stream.kind == "basic" and stream.monthly_krw is None:
                 yearly = year_rule["parameters"] or {}
                 if stream.eligibility != "expected" or not all(
@@ -457,17 +481,24 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                             * (10000 - yearly["couple_reduction_bps"])
                             / 10000
                         )
-            active_start = (
-                min(start_year, person.birth_year + rate["normal_age"])
-                if start_year is not None
-                and rate is not None
-                and stream.amount_basis == "normal_start"
-                and stream.deferred_portion_bps < 10000
-                and rate["shift_months"] > 0
-                else start_year
-            )
-            if active_start is not None and rate is None:
-                active_start = (active_start * 12 + stream.timing_shift_months) // 12
+            if effective_start_year is None:
+                year_amount = None
+                active_start = None
+            else:
+                active_start_month = (
+                    effective_start_year * 12 + stream.timing_shift_months
+                )
+                if (
+                    year_rate is not None
+                    and stream.amount_basis == "normal_start"
+                    and stream.deferred_portion_bps < 10000
+                    and year_rate["shift_months"] > 0
+                ):
+                    active_start_month = min(
+                        active_start_month,
+                        (person.birth_year + year_rate["normal_age"]) * 12,
+                    )
+                active_start = active_start_month // 12
             active = (active_start is None and year <= stop_year) or (
                 active_start is not None and active_start <= year <= stop_year
             )
@@ -477,26 +508,28 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                 for month in range(12):
                     amount_month = Decimal(year_amount)
                     offset = (
-                        (year - start_year) * 12 + month - stream.timing_shift_months
+                        (year - effective_start_year) * 12
+                        + month
+                        - stream.timing_shift_months
                     )
                     if (
                         stream.kind == "national"
                         and stream.amount_basis == "normal_start"
                     ):
                         normal_offset = (
-                            year - person.birth_year - rate["normal_age"]
+                            year - person.birth_year - year_rate["normal_age"]
                         ) * 12 + month
                         portion = Decimal(stream.deferred_portion_bps) / 10000
-                        if rate["shift_months"] > 0:
+                        if year_rate["shift_months"] > 0:
                             amount_month *= (
                                 (1 - portion) if normal_offset >= 0 else 0
                             ) + (
-                                portion * Decimal(rate["rate_bps"]) / 10000
-                                if normal_offset >= rate["shift_months"]
+                                portion * Decimal(year_rate["rate_bps"]) / 10000
+                                if normal_offset >= year_rate["shift_months"]
                                 else 0
                             )
-                        elif normal_offset >= rate["shift_months"]:
-                            amount_month *= Decimal(rate["rate_bps"]) / 10000
+                        elif normal_offset >= year_rate["shift_months"]:
+                            amount_month *= Decimal(year_rate["rate_bps"]) / 10000
                         else:
                             continue
                     elif offset < 0:
@@ -507,10 +540,10 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                         amount_month *= (1 + Decimal(plan.inflation_bps) / 10000) ** (
                             year - plan.as_of.year
                         )
-                    if stream.kind == "work":
+                    if stream.kind == "work" and year > effective_start_year:
                         amount_month *= (
                             1 - Decimal(stream.annual_decline_bps) / 10000
-                        ) ** max(0, year - start_year)
+                        ) ** (year - effective_start_year)
                     if (
                         person.death_age_scenario is not None
                         and year >= person.birth_year + person.death_age_scenario
@@ -524,7 +557,7 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                         )
                     total += round_won(amount_month)
                 if stream.payout == "lump_sum":
-                    total = stream.lump_sum_krw if year == start_year else 0
+                    total = stream.lump_sum_krw if year == effective_start_year else 0
                     if total is not None and total and stream.indexed:
                         total = round_won(
                             Decimal(total)
@@ -549,6 +582,8 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                 {
                     "year": year,
                     "annual_krw": total,
+                    "start_year": effective_start_year,
+                    "adjustment": year_rate,
                     "rule_status": year_rule["status"],
                     "basis_year": year_rule["basis_year"],
                     "assumption": year_rule["assumption"],
@@ -628,15 +663,44 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                 item["annual_krw"] = 0
             reason.append("잔액 인출 목표: 소득에 중복 가산하지 않음")
         schedules[str(stream.id)] = schedule
+        resolved_starts = [
+            item["start_year"] for item in schedule if item["start_year"] is not None
+        ]
+        displayed_start = min(resolved_starts) if resolved_starts else start_year
+        commencement = (
+            (start_year * 12 + stream.timing_shift_months) // 12
+            if start_year is not None
+            else None
+        )
+        commencement_entry = (
+            next(
+                (
+                    item
+                    for item in schedule
+                    if item["year"] == max(plan.as_of.year, commencement)
+                ),
+                None,
+            )
+            if commencement is not None
+            else None
+        )
         summaries.append(
             {
                 "id": stream.id,
                 "kind": stream.kind,
                 "person": stream.person,
                 "estimated": stream.estimated,
-                "start_year": start_year,
+                "start_year": displayed_start,
                 "end_year": stop_year,
-                "adjustment": rate,
+                "adjustment": commencement_entry["adjustment"]
+                if commencement_entry
+                else None,
+                "adjustment_basis_year": commencement_entry["basis_year"]
+                if commencement_entry
+                else None,
+                "adjustment_assumption": commencement_entry["assumption"]
+                if commencement_entry
+                else None,
                 "break_even": national_break_even(
                     stream, person, rate if amount is not None else None, plan
                 )
@@ -922,12 +986,20 @@ def receiving_constraints(stream, year, person, balance, rule):
 
 
 def national_break_even(stream, person, rate, plan):
+    effective_horizon = min(
+        person.end_age,
+        stream.end_age if stream.end_age is not None else person.end_age,
+        person.death_age_scenario
+        if person.death_age_scenario is not None
+        else person.end_age,
+    )
     assumptions = {
         "pretax": True,
         "inflation_bps": plan.inflation_bps,
         "discounting": "none",
         "current_policy_fixed": plan.freeze_current_policy,
-        "horizon_age": person.end_age,
+        "horizon_age": effective_horizon,
+        "end_convention": "종료 나이의 마지막 연도 포함, 사망 시나리오 연도 전까지",
         "method": "월 누적 명목액 비교, 미래 제도·세금·유족 정산 미반영",
     }
     if (
@@ -943,14 +1015,14 @@ def national_break_even(stream, person, rate, plan):
         return {"status": "same_start", "assumptions": assumptions}
     normal = rate["normal_age"] * 12
     chosen = normal + shift
-    end = (
-        min(
-            person.end_age,
-            person.death_age_scenario
-            if person.death_age_scenario is not None
-            else person.end_age,
-        )
-        * 12
+    end = min(
+        (person.end_age + 1) * 12,
+        (stream.end_age + 1) * 12
+        if stream.end_age is not None
+        else (person.end_age + 1) * 12,
+        person.death_age_scenario * 12
+        if person.death_age_scenario is not None
+        else (person.end_age + 1) * 12,
     )
     normal_sum = chosen_sum = Decimal(0)
     portion = Decimal(stream.deferred_portion_bps) / 10000
