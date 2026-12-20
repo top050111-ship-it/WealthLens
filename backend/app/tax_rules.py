@@ -91,8 +91,16 @@ class InvestmentTaxRule(Rule):
     withdrawal_tax_bps: Annotated[int, Field(strict=True, ge=0, le=10000)] | None = None
 
 
-RuleAdapter = TypeAdapter(Annotated[IsaRule | PensionRule | InvestmentTaxRule, Field(discriminator="kind")])
-Catalog = TypeAdapter(list[Annotated[IsaRule | PensionRule | InvestmentTaxRule, Field(discriminator="kind")]])
+class RetirementRule(Rule):
+    """Shared P2–P6 registry. Values must be verified operator data, never defaults."""
+    kind: Literal["retirement"]
+    policy: Literal["national_pension", "basic_pension", "retirement_pension", "personal_pension", "isa_transfer", "housing_pension", "employment_interactions"]
+    parameters: dict[Text, Annotated[int, Field(strict=True, ge=0, le=100_000_000_000)]] = Field(min_length=1, max_length=64)
+    scope: Text
+
+
+RuleAdapter = TypeAdapter(Annotated[IsaRule | PensionRule | InvestmentTaxRule | RetirementRule, Field(discriminator="kind")])
+Catalog = TypeAdapter(list[Annotated[IsaRule | PensionRule | InvestmentTaxRule | RetirementRule, Field(discriminator="kind")]])
 
 
 def read_catalog():
@@ -132,7 +140,7 @@ def cached_catalog(filename, modified, size, today):
         for j in range(i):
             right = rules[j]
             duplicate = (left.id, left.version) == (right.id, right.version)
-            same_scope = left.kind == right.kind and (left.kind != "investment" or (left.wrapper_type, left.asset_class) == (right.wrapper_type, right.asset_class))
+            same_scope = left.kind == right.kind and (left.kind != "investment" or (left.wrapper_type, left.asset_class) == (right.wrapper_type, right.asset_class)) and (left.kind != "retirement" or left.policy == right.policy)
             overlap = same_scope and left.effective_from <= right.effective_to and right.effective_from <= left.effective_to
             if left.verified_at > today or right.verified_at > today:
                 if duplicate or overlap:
@@ -255,3 +263,27 @@ def available_rules(_owner: Owner):
 def assess(data: Annotated[IsaAssessment | PensionAssessment, Field(discriminator="kind")], _owner: Owner, cfg: Config):
     catalog = read_catalog()
     return evaluate(data, catalog["rules"], catalog["status"])
+
+
+def retirement_parameters(policy: str, year: int, *, freeze_current=False, rules=None):
+    """An absent or future rule never silently inherits last year's policy."""
+    candidates = [rule for rule in (read_rules() if rules is None else rules)
+                  if isinstance(rule, RetirementRule) and rule.policy == policy
+                  and rule.verified_at <= date.today()]
+    exact = [rule for rule in candidates if rule.year == year]
+    frozen = False
+    if not exact and freeze_current and policy != "basic_pension":
+        prior = [rule for rule in candidates if rule.year < year]
+        if prior:
+            latest = max(rule.year for rule in prior)
+            exact = [rule for rule in prior if rule.year == latest]
+            frozen = True
+    if len(exact) != 1:
+        return {"status": "needs_rule", "policy": policy, "requested_year": year,
+                "basis_year": None, "parameters": None, "assumption": None}
+    rule = exact[0]
+    return {"status": "available", "policy": policy, "requested_year": year,
+            "basis_year": rule.year, "parameters": dict(rule.parameters),
+            "version": rule.version, "official_source": str(rule.official_source),
+            "verified_at": rule.verified_at.isoformat(), "scope": rule.scope,
+            "assumption": "현행 제도 고정 가정" if frozen else None}
