@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage } from './hostedApi'
 import { useHostedStatus } from './hostedState'
+import P1Planner from './P1Planner'
+import type { Plan, Context } from './p1Types'
+import { won as formatWon, reasonLabel } from './p1Types'
+import { downloadJson } from './download'
 
 const states = { queued: '대기', running: '계산 중', completed: '완료', failed: '계산 실패', cancelled: '취소됨' }
 type Interval = { p10: number, p25: number, p50: number, p75: number, p90: number }
@@ -10,7 +14,7 @@ type Result = {
   distribution: (Interval & { year: number })[]
 }
 type Listing = { id: string, state: keyof typeof states, submitted_at: string }
-type Job = Listing & { result: Result | null, input?: ReturnType<typeof preset>, cached?: boolean, failure_reason?: string | null }
+type Job = Listing & { result: Result | null, input?: Plan, cached?: boolean, failure_reason?: string | null }
 const presetNames = { conservative: '보수 예제', reference: '기준 예제', aggressive: '공격 예제' }
 const parameters = {
   conservative: [250, 800, 300, 200],
@@ -55,8 +59,9 @@ function ResultView({ job, comparison }: { job: Job, comparison?: Job }) {
   const result = job.result
   if (!result) return <p role="status">{states[job.state]}{job.failure_reason && ' · ' + (failures[job.failure_reason] ?? '처리 오류')}{job.failure_reason === 'deadline' && ' · 같은 입력을 다시 제출해도 실패할 수 있습니다.'}</p>
   return <>
+    {job.input?.input_context && <Provenance plan={job.input}/>}
     <p>모델 v{result.version} · 시드 {result.seed} · {result.paths.toLocaleString('ko-KR')}경로 · 현재 구매력 원화</p>
-    <p>{result.goal.month}개월 목표 달성 {percentage(result.goal.reached_paths, result.paths)} ({result.goal.reached_paths}/{result.paths})
+    <p>{job.input?.input_context ? <>은퇴 지출 충당 실패 {percentage(result.paths-result.fully_funded_paths,result.paths)} ({result.paths-result.fully_funded_paths}/{result.paths})</> : <>{result.goal.month}개월 목표 달성 {percentage(result.goal.reached_paths, result.paths)} ({result.goal.reached_paths}/{result.paths})</>}
       {' · '}전체 지출 충당 {percentage(result.fully_funded_paths, result.paths)} ({result.fully_funded_paths}/{result.paths})
       {' · '}목표 시점 중앙값 {won(result.goal.p50)}</p>
     {comparison?.result && <p>비교 작업 · 목표 {comparison.result.goal.month}개월 {won(comparison.result.goal.target_krw)}
@@ -78,6 +83,9 @@ function ResultView({ job, comparison }: { job: Job, comparison?: Job }) {
 }
 
 export default function HostedForecast({ active = true }: { active?: boolean }) {
+  const [plannerOpen,setPlannerOpen] = useState(false)
+  const [plannerVisited,setPlannerVisited] = useState(false)
+  const [plannerDirty,setPlannerDirty] = useState(false)
   const [input, setInput] = useState(() => pretty(preset('reference')))
   const [savedInput, setSavedInput] = useState(input)
   const [jobs, setJobs] = useState<Listing[]>([])
@@ -94,7 +102,7 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
   const [visible, setVisible] = useState(document.visibilityState !== 'hidden')
   const foreground = useRef(active && visible)
   foreground.current = active && visible
-  const notify = useHostedStatus('forecast', input !== savedInput, busy)
+  const notify = useHostedStatus('forecast', input !== savedInput || plannerDirty, busy)
   const currentId = job?.id
   const currentState = job?.state
 
@@ -145,18 +153,18 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
     setSensitivityNotice('')
     await perform(async () => {
       if (adjustment && !job?.input) throw new Error('원본 입력이 있는 작업을 선택하세요.')
-      const plan: ReturnType<typeof preset> = adjustment ? structuredClone(job!.input!) : JSON.parse(input)
+      const plan: Plan = adjustment ? structuredClone(job!.input!) : JSON.parse(input)
       if (adjustment) {
         if (!Array.isArray(plan.assets)) throw new SyntaxError()
         let clamped = false
         plan.assets = plan.assets.map(asset => {
           if (asset.annual_volatility_bps <= 0) return asset
           const requested = asset.annual_return_bps + adjustment
-          const annual_return_bps = Math.max(-9500, Math.min(10000, requested))
+          const annual_return_bps = Math.max(plan.assumption_set ? -2000 : -9500, Math.min(plan.assumption_set ? 3000 : 10000, requested))
           clamped ||= requested !== annual_return_bps
           return { ...asset, annual_return_bps }
         })
-        if (clamped) setSensitivityNotice('민감도 수익률을 상한 10000bp·하한 -9500bp 범위로 조정했습니다.')
+        if (clamped) setSensitivityNotice(plan.assumption_set ? '민감도 수익률을 상한 3000bp·하한 -2000bp 범위로 조정했습니다.' : '민감도 수익률을 상한 10000bp·하한 -9500bp 범위로 조정했습니다.')
       }
       const next = await api<Job>('/forecasts', 'POST', plan)
       if (adjustment && job?.result) setComparison(job)
@@ -186,6 +194,8 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
 
   return <main className="shell hosted-shell">
     <h1>다자산 전망</h1>
+    <button onClick={()=>{setPlannerVisited(true);setPlannerOpen(value=>!value)}}>{plannerOpen?'간편·상세 입력 접기':'간편·상세 입력 열기'}</button>
+    {plannerVisited && <div hidden={!plannerOpen}><P1Planner onDirty={setPlannerDirty} onPlan={plan=>{setInput(pretty(plan));setSensitivityNotice('자산군 입력을 연결했습니다. 전망 실행으로 계산하세요.')}}/></div>}
     {input !== savedInput && <p role="status">전망 · 저장되지 않은 변경이 있습니다.</p>}
     <fieldset className="hosted-book" disabled={busy}>
     <section className="panel hosted-panel">
@@ -222,6 +232,7 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
         <div className="row-actions hosted-actions">
           <button onClick={() => select(job.id)}>선택 작업 새로고침</button>
           {(job.state === 'running' || job.state === 'queued') && <button onClick={cancel}>작업 취소</button>}
+          <button onClick={()=>downloadJson('wealthlens-forecast.json',JSON.stringify({input:job.input,result:job.result,metadata:{exported_at:new Date().toISOString(),app_version:'0.1.0'}}))}>선택 전망 내보내기</button>
           <button onClick={remove}>선택한 작업 삭제</button>
         </div>
       </> : <p>전망을 요청하거나 저장된 작업을 선택하세요.</p>}
@@ -234,4 +245,12 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
     </section>
     </fieldset>
   </main>
+}
+
+
+function Provenance({plan}:{plan:Plan}) {
+  const [changed,setChanged]=useState(false)
+  const ctx=plan.input_context as Context
+  useEffect(()=>{if(!ctx.ledger_revision)return;let active=true;const check=()=>{api<{revision:string|null}>('/workspace').then(saved=>{if(active)setChanged(saved.revision!==ctx.ledger_revision)}).catch(()=>{})};check();window.addEventListener('focus',check);window.addEventListener('wealthlens:workspace-saved',check);return()=>{active=false;window.removeEventListener('focus',check);window.removeEventListener('wealthlens:workspace-saved',check)}},[ctx.ledger_revision])
+  return <section aria-label="전망 입력 근거"><p>가정 세트 {plan.assumption_set?.id} / {plan.assumption_set?.version} · 기준일 {ctx.ledger_as_of} · 장부 리비전 {ctx.ledger_revision??'미저장 초안'} · {ctx.ledger_is_draft?'미저장 초안의 입력 복사본':'저장 장부의 입력 복사본'} · 세전 · {ctx.tax_status} · {ctx.cost_basis_status}</p>{changed&&<p role="status">입력 변경됨 · 장부 리비전이 바뀌었습니다. 이 결과는 고정한 이전 입력 기준입니다.</p>}{ctx.warnings.map((warning,i)=><p key={i} role="alert">{warning}</p>)}<p>제외 금액 {formatWon(ctx.excluded.reduce((sum,row)=>sum+(row.value_krw??0),0))} · 부채 준비금 {formatWon(ctx.debt_reserve_krw)}</p><ul>{ctx.excluded.map((row,i)=><li key={i}>{formatWon(row.value_krw)} · {row.reasons.map(r=>reasonLabel[r]??r).join(', ')}</li>)}</ul><p>사용 기대수익·변동성: {plan.assets.map(a=>`${a.label} ${a.annual_return_bps/100}% / ${a.annual_volatility_bps/100}%`).join(' · ')} · 물가 {plan.inflation_bps/100}% · 입력 보수 차감, 세금 정산 미포함.</p></section>
 }

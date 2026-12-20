@@ -233,14 +233,14 @@ test('B1 editing inputs invalidates a validated backup preview', async () => {
   expect(screen.getByText(/입력 변경됨/)).toBeTruthy()
 })
 
-test('P1 v2 migration is previewed before write and disables legacy editing', async () => {
+test('P1 v2 migration is previewed before write and enables preserving detail editor', async () => {
   const user = await start()
   override = url => url.endsWith('/workspace/migrate') ? Response.json({ revision: null, workspace: { ...blank(), version: 2 }, report: { confirmed: 0, inferred: 0, needs_review: 0, defaults: '미확인 값은 null', losses: [], net_worth_delta_krw: 0 } }) : undefined
   await user.click(button('v2 변환 미리보기'))
   await screen.findByText(/v1 → v2/)
   expect(requests.filter(row => row.method === 'PUT')).toHaveLength(0)
   await user.click(button('백업을 초안에 적용'))
-  await screen.findByText('장부 v2 · 항목 편집 잠금')
+  await screen.findByText('장부 v2 상세 입력')
   expect(screen.queryByLabelText('이름')).toBeNull()
   expect((screen.getByLabelText('가져올 CSV의 계좌') as HTMLSelectElement).disabled).toBe(true)
   expect((screen.getByLabelText('자산 CSV') as HTMLInputElement).disabled).toBe(true)

@@ -1,6 +1,7 @@
 """Three-axis, conservative eligibility slots; no withdrawal or tax engine."""
 
 from datetime import date
+from fastapi import HTTPException
 
 from .ledger_v2 import WorkspaceV2, SUBCLASSES
 from .tax_rules import read_rules, InvestmentTaxRule
@@ -185,6 +186,12 @@ def analyze(workspace: WorkspaceV2, rules=None):
             }
         )
     debt = sum(d.balance_krw for d in workspace.liabilities)
+    matrix_total = sum(sum(c.values()) for c in matrix.values())
+    if matrix_total > 9_007_199_254_740_991:
+        raise HTTPException(
+            422,
+            "집계 금액이 화면의 정확한 정수 상한(9,007,199,254,740,991원)을 넘습니다. 장부 저장·내보내기는 유지되며 집계·전망 입력 금액을 줄이세요.",
+        )
     return {
         "schema_version": 2,
         "as_of": workspace.as_of,
@@ -201,6 +208,16 @@ def analyze(workspace: WorkspaceV2, rules=None):
         "missing_valuations": missing,
         "wrappers": wrappers,
         "matrix": matrix,
-        "matrix_total_krw": sum(sum(c.values()) for c in matrix.values()),
+        "matrix_total_krw": matrix_total,
+        "reconciliation": {
+            "net_worth_opt_out_krw": matrix_total - known,
+            "matrix_minus_net_worth_krw": None
+            if missing
+            else matrix_total - known + debt,
+            "matrix_minus_liquid_krw": matrix_total - liquid,
+            "matrix_minus_retirement_krw": matrix_total - max(0, spendable - debt),
+            "balanced": matrix_total
+            == sum(a.value_krw() or 0 for a in workspace.assets),
+        },
         "rows": rows,
     }
