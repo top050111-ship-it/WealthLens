@@ -96,9 +96,12 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
   await button('재인증하고 내려받기').click()
   const plain = await plainDownload
   const exported = await readFile(await plain.path())
-  assert.equal(exported.length, 7_869_065)
+  assert.ok(exported.length > 7_869_065)
   assert.equal(exported.includes(10), false) // Compact JSON, no indentation/newlines.
-  assert.deepEqual(JSON.parse(exported.toString('utf8')), maximalWorkbook())
+  const envelope = JSON.parse(exported.toString('utf8'))
+  assert.deepEqual(envelope.workspace, maximalWorkbook())
+  assert.equal(envelope.metadata.schema_version, 1)
+  assert.ok(envelope.metadata.exported_at && envelope.metadata.app_version)
   await page.getByLabel('장부 JSON 백업').setInputFiles({ name: 'synthetic-export.json', mimeType: 'application/json', buffer: exported })
   await button('백업을 초안에 적용').waitFor()
   assert.equal(await page.getByText(/409로 거부됩니다/).count(), 0)

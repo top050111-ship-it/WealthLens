@@ -261,6 +261,7 @@ function Ledger({ active }: { active: boolean }) {
   const [restored, setRestored] = useState<Workbook>()
   const [undoBook, setUndoBook] = useState<Workbook>()
   const [undoKind, setUndoKind] = useState<'JSON' | 'CSV'>('JSON')
+  const [migrationReport, setMigrationReport] = useState<{ confirmed: number, inferred: number, needs_review: number, defaults: string, losses: string[], net_worth_delta_krw: number | null }>()
   const [journalConflict, setJournalConflict] = useState(false)
   const [baseline, setBaseline] = useState('')
   const [formDirty, setFormDirty] = useState(false)
@@ -350,7 +351,8 @@ function Ledger({ active }: { active: boolean }) {
         if (!book.accounts.some(row => row.id === importAccount)) throw new Error('먼저 가져올 계좌를 선택하세요.')
         setImported(await parseLedgerCsv(text, importAccount, book.as_of))
       } else {
-        const backup = parseLedgerJson(text)
+        const decoded = parseLedgerJson(text)
+        const backup = decoded && typeof decoded === 'object' && 'metadata' in decoded && 'workspace' in decoded ? decoded.workspace : decoded
         const payload = { revision: saved?.revision ?? null, workspace: backup }
         if (jsonBytes(payload) > ledgerBytesLimit) throw new Error('검증 요청이 너무 큽니다. ' + sizeMessage(jsonBytes(payload), ledgerBytesLimit))
         const validation = await api<{ workspace: Workbook, journal_conflict: boolean, revision: string | null }>('/workspace/validate', 'POST', payload)
@@ -397,8 +399,9 @@ function Ledger({ active }: { active: boolean }) {
     {(error || notice) && <p ref={feedback} tabIndex={-1} className={error ? 'error' : ''} role={error ? 'alert' : 'status'}>{error || notice}</p>}
     {rootError && <p role="alert" className="error">{rootError}</p>}
     {previewNotice && <p role="status">{previewNotice}</p>}
-    {saved?.summary && <SummaryView summary={saved.summary} />}
+    {saved?.summary && book?.version !== 2 && <SummaryView summary={saved.summary} />}
     {book ? <fieldset className="hosted-book" disabled={busy}>
+      {book.version === 2 ? <section className="panel hosted-panel"><h2>장부 v2 · 항목 편집 잠금</h2><p>새 필드를 보존하기 위해 상세 입력 지원 전에는 항목 편집을 차단합니다. 원본 다운로드·백업 저장·복구는 사용할 수 있습니다. 가정·유동성 계산은 후속 단계입니다.</p></section> : <>
       <div className="panel hosted-panel hosted-settings">
         <label>기준일<input type="date" value={book.as_of} onChange={event => changeBook({ ...book, as_of: event.target.value })} /></label>
         <label>월 생활비 (원)<input type="number" min={0} value={book.spending_krw ?? ''}
@@ -407,6 +410,7 @@ function Ledger({ active }: { active: boolean }) {
           onChange={event => changeBook({ ...book, concentration_bps: event.target.value ? event.target.valueAsNumber : null })} /></label>
       </div>
       <BookEditor key={editorKey} book={book} change={changeBook} formChanged={dirty => { if (dirty) { invalidatePreviews(); setFieldErrors([]) } setFormDirty(dirty) }} formDirty={formDirty} published={saved?.workspace?.journal} errors={fieldErrors} />
+      </>}
       <section className="panel hosted-panel">
         <h2>장부 파일 가져오기</h2>
         <p>JSON 백업은 계정 서버에서 형식과 연결을 검증합니다. 검증은 저장하지 않으며, 초안에 적용한 뒤 장부 저장을 눌러야 계정에 반영됩니다.</p>
@@ -439,6 +443,14 @@ function Ledger({ active }: { active: boolean }) {
           }}>CSV를 초안에 적용</button>
           <button onClick={() => setImported(undefined)}>취소</button>
         </div>}
+        {(restored?.version ?? book.version) === 1 && <button disabled={busy || formDirty} onClick={async () => {
+          setBusy(true); setError('')
+          try {
+            const value = await api<{ workspace: Workbook, report: NonNullable<typeof migrationReport> }>('/workspace/migrate', 'POST', { revision: saved?.revision ?? null, workspace: restored ?? book })
+            setRestored(value.workspace); setMigrationReport(value.report)
+          } catch (reason) { failure(reason) } finally { setBusy(false) }
+        }}>v2 변환 미리보기</button>}
+        {migrationReport && restored?.version === 2 && <div role="status"><p>v1 → v2 · 자동 확정 {migrationReport.confirmed} · 추정 {migrationReport.inferred} · 확인 필요 {migrationReport.needs_review} · 순자산 차이 {migrationReport.net_worth_delta_krw === null ? '환율 확인 필요' : migrationReport.net_worth_delta_krw + '원'} · 손실 {migrationReport.losses.length}건</p><p>{migrationReport.defaults}</p><p>저장 전 원본 불변 · 초안 적용 후 저장하면 기존 리비전 확인과 원본 보존 후 전환합니다.</p></div>}
         {restored && <div className="row-actions">
           <p>기준일 {restored.as_of} · {panes.map(pane => `${titles[pane]} ${restored[pane].length}개`).join(' · ')} · 저널 {restored.journal.length ? '포함' : '없음'} · 현재 장부 초안을 교체합니다.</p>
           {journalConflict && <p role="alert" className="error">서버의 기존 저널 이력과 다릅니다. 기존 경로는 409로 거부되므로 적용 시 저장 이력을 보존하고 갈라진 이력을 새 분기로 병합합니다.</p>}
@@ -472,7 +484,7 @@ function Ledger({ active }: { active: boolean }) {
     <WorkspaceRecovery active={active} busy={busy} beforeRestore={() => !dirty || window.confirm('미저장 입력을 버리고 서버 기록으로 복원할까요?')} restored={read} />
     {exporting && book && <ReauthDialog active={active} close={() => setExporting(false)} submit={async password => {
       const result = await api<{ workspace: Workbook }>('/workspace/export', 'POST', { password, workspace: book })
-      downloadJson(`wealthlens-ledger-${today()}.json`, JSON.stringify(result.workspace))
+      downloadJson(`wealthlens-ledger-${today()}.json`, JSON.stringify(result))
       setNotice('파일 내려받기를 요청했습니다. 브라우저 다운로드를 확인하세요.')
     }} />}
   </main>

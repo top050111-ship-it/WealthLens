@@ -1,6 +1,6 @@
 from typing import Annotated
 from uuid import UUID, uuid4
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 
@@ -10,12 +10,13 @@ from psycopg.types.json import Jsonb
 
 from .hosted_auth import Config, Input, Owner, limit, passwords, normalize_password, verify_account_password
 from .ledger import Workspace, ledger_summary
+from .ledger_v2 import WorkspaceV2
 from .ledger_versions import document_schema, read_document, validate_document, UnsupportedDocumentVersion
 
 router = APIRouter(prefix="/api/v1")
 HISTORY_MAX_ENTRIES = 10
 HISTORY_RETENTION_DAYS = 30
-VersionedWorkspace = Annotated[Workspace, BeforeValidator(validate_document)]
+VersionedWorkspace = Annotated[WorkspaceV2 | Workspace, BeforeValidator(validate_document)]
 
 
 class Update(Input):
@@ -35,7 +36,7 @@ def with_summary(row):
         workspace, normalized = read_document(row["document"])
     except (ValueError, ValidationError):
         raise HTTPException(409, "저장본을 읽을 수 없습니다. 서버 복구 기록에서 원본을 내려받거나 직전 유효본을 복원하세요.") from None
-    result = {"revision": row["revision"], "workspace": workspace, "summary": ledger_summary(workspace)}
+    result = {"revision": row["revision"], "workspace": workspace, "summary": ledger_summary(workspace) if workspace.version == 1 else None}
     if normalized:
         result["normalized_legacy_text"] = True
     return result
@@ -101,6 +102,8 @@ def put_workspace(data: Update, owner: Owner, cfg: Config):
             if not current:
                 raise HTTPException(409, "장부를 다시 읽은 후 저장하세요.")
             previous = published_document(current["document"])
+            if current["document"].get("version", 0) > data.workspace.version:
+                raise HTTPException(409, "새 버전 장부를 구버전으로 덮어쓸 수 없습니다.")
             published = previous.model_dump(mode="json")["journal"] if previous else []
             if document.obj["journal"][:len(published)] != published:
                 raise HTTPException(409, "기존 저널은 뒤에 새 버전을 추가해 수정하세요.")
@@ -207,7 +210,7 @@ class ExportWorkspace(Input):
 @router.post("/workspace/export")
 def export_workspace(data: ExportWorkspace, owner: Owner, cfg: Config):
     verify_account_password(cfg, owner, data.password)
-    return {"workspace": data.workspace}
+    return {"workspace": data.workspace, "metadata": {"schema_version": data.workspace.version, "exported_at": datetime.now(timezone.utc).isoformat(), "app_version": "0.1.0"}}
 
 
 class RawWorkspace(Input):
@@ -283,6 +286,8 @@ def restore_workspace(data: RestoreWorkspace, owner: Owner, cfg: Config):
         previous = published_document(current["document"])
         try:
             restored = read_document(source["document"])[0].model_dump(mode="json")
+            if current["document"].get("version") == 2 and restored["version"] == 1:
+                raise HTTPException(409, "v1 원본을 내려받아 변환 미리보기 후 복원하세요.")
             if previous:
                 restored["journal"], _ = merge_journal(previous.model_dump(mode="json")["journal"], restored["journal"])
                 restored["as_of"] = max([restored["as_of"], *(item["as_of"] for item in restored["journal"])])
@@ -296,3 +301,23 @@ def restore_workspace(data: RestoreWorkspace, owner: Owner, cfg: Config):
             (Jsonb(restored.model_dump(mode="json")), owner, data.revision),
         ).fetchone()
     return with_summary(row)
+
+
+class MigrationPreview(Input):
+    revision: UUID | None
+    workspace: VersionedWorkspace | None = None
+
+
+@router.post("/workspace/migrate")
+def preview_migration(data: MigrationPreview, owner: Owner, cfg: Config):
+    from .ledger_migration import migrate_v1_to_v2
+    with cfg.connect() as db:
+        row = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
+    if (row["revision"] if row else None) != data.revision:
+        raise HTTPException(409, "최신 장부를 다시 읽은 후 변환하세요.")
+    stored = published_document(row["document"]) if row else None
+    current = data.workspace or stored
+    if current is None or current.version != 1:
+        raise HTTPException(409, "읽을 수 있는 v1 장부만 변환하세요. 원본은 복구 메뉴에서 내려받을 수 있습니다.")
+    workspace, report = migrate_v1_to_v2(current.model_dump(mode="json"))
+    return {"revision": row["revision"] if row else None, "workspace": workspace, "report": report}

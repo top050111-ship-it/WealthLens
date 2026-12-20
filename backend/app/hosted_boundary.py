@@ -21,6 +21,7 @@ BODY_TIMEOUT_SECONDS = 3
 PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
 # Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
 OWNER_QUOTAS = {
+    ("POST", "/api/v1/workspace/migrate"): ("workspace-migrate", 30),
     ("PUT", "/api/v1/workspace"): ("workspace-write", 30),
     ("POST", "/api/v1/workspace/validate"): ("workspace-validate", 60),
     ("POST", "/api/v1/workspace/merge-journal"): ("workspace-merge", 30),
@@ -76,6 +77,7 @@ class HostedBoundary:
                                                headers=error.headers)(scope, receive, send_private)
             data = bytearray()
             maximum = LEDGER_BODY_LIMIT if (scope["method"], scope["path"]) in {
+                ("POST", "/api/v1/workspace/migrate"),
                 ("PUT", "/api/v1/workspace"), ("POST", "/api/v1/workspace/export"), ("POST", "/api/v1/workspace/validate"), ("POST", "/api/v1/workspace/merge-journal"),
             } else DEFAULT_BODY_LIMIT
             if route in PUBLIC_MUTATIONS:
