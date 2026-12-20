@@ -163,7 +163,7 @@ def test_hosted_vault_contract_and_request_limits(hosted_database):
     envelope = "v1." + "A" * 22 + "==." + "B" * 16 + "." + "C" * 64
     data = {"revision": a_profile["revision"], "ciphertext": envelope, "portfolioCiphertext": envelope}
     assert b.put("/api/profile", headers=VAULT_WRITE, json=data).status_code == 409
-    assert b.request("DELETE", "/api/profile", headers=VAULT_WRITE, json={"revision": a_profile["revision"]}).status_code == 409
+    assert b.request("DELETE", "/api/profile", headers=VAULT_WRITE, json={"revision": a_profile["revision"], "password": PASSWORD}).status_code == 409
     assert b.get("/api/profile").json()["profile"] == b_profile
     plan = a.put("/api/profile", headers=VAULT_WRITE, json=data).json()["profile"]
     legacy = a.put("/api/profile", headers=VAULT_WRITE, json={"revision": plan["revision"], "ciphertext": envelope})

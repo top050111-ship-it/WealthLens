@@ -2,19 +2,21 @@
 
 import hashlib
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from math import ceil
+import unicodedata
 from typing import Annotated, Literal
 from uuid import UUID
 
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pwdlib import PasswordHash
 from pydantic import BaseModel, ConfigDict, EmailStr, SecretStr, StringConstraints
 
 from .hosted_db import HostedConfig, hosted_config
+from .password_policy import BoundedPasswords, COMMON_PASSWORDS, normalize_password
 
 router = APIRouter(prefix="/api/v1/auth")
-passwords = PasswordHash.recommended()
+passwords = BoundedPasswords()
 dummy_password_hash = passwords.hash(secrets.token_urlsafe(32))
 session_duration = timedelta(hours=8)
 
@@ -73,9 +75,11 @@ def issue_code(cfg: HostedConfig, address: str, purpose: Literal["invite", "rese
 
 
 def checked_password(value: SecretStr):
-    password = value.get_secret_value()
+    password = normalize_password(value.get_secret_value())
     if len(password.strip()) < 12 or len(password) > 128:
         raise HTTPException(422, "암호는 공백으로만 구성할 수 없으며 12~128자여야 합니다.")
+    if password.strip().casefold() in COMMON_PASSWORDS:
+        raise HTTPException(422, "흔한 암호는 사용할 수 없습니다. 고유한 긴 암호를 사용하세요.")
     return password
 
 
@@ -83,9 +87,11 @@ def limit(cfg: HostedConfig, request: Request, action: str, identity: str | None
     network = request.client.host if request.client else "unknown"
     keys = [(digest(f"network:{action}:{network}"), 40)]
     if identity is not None:
-        keys.append((digest(f"identity:{action}:{identity}"), 10))
+        keys.append((digest(f"pair:{action}:{network}:{identity}"), 10))
     with cfg.connect() as db:
+        db.execute("DELETE FROM wealthlens.auth_limits WHERE started_at < now() - interval '15 minutes'")
         allowed = True
+        retry_after = 1
         for key, maximum in keys:
             row = db.execute(
                 """INSERT INTO wealthlens.auth_limits (key, attempts) VALUES (%s, 1)
@@ -94,14 +100,15 @@ def limit(cfg: HostedConfig, request: Request, action: str, identity: str | None
                                        THEN now() ELSE auth_limits.started_at END,
                      attempts = CASE WHEN auth_limits.started_at < now() - interval '15 minutes'
                                      THEN 1 ELSE LEAST(auth_limits.attempts + 1, 1000) END
-                   RETURNING attempts""",
+                   RETURNING attempts, started_at""",
                 (key,),
             ).fetchone()
             if row["attempts"] > maximum:
                 allowed = False
+                retry_after = max(1, ceil((row["started_at"] + timedelta(minutes=15) - datetime.now(timezone.utc)).total_seconds()))
                 break
     if not allowed:
-        raise HTTPException(429, "잠시 뒤 다시 시도하세요.", headers={"Retry-After": "900"})
+        raise HTTPException(429, "잠시 뒤 다시 시도하세요.", headers={"Retry-After": str(retry_after)})
 
 
 def session_key(request: Request, cfg: HostedConfig) -> bytes | None:
@@ -169,14 +176,24 @@ def login(data: Login, request: Request, response: Response, cfg: Config):
     except ValueError:
         raise HTTPException(422, "유효한 이메일을 입력하세요.") from None
     limit(cfg, request, "login", email)
-    password = data.password.get_secret_value()
+    raw_password = data.password.get_secret_value()
+    password = normalize_password(raw_password)
     if len(password) > 128:
         raise HTTPException(401, "로그인 정보를 확인하세요.")
     with cfg.connect() as db:
         account = db.execute(
             "SELECT id, password_hash FROM wealthlens.accounts WHERE email = %s", (email,)
         ).fetchone()
-        valid, updated = passwords.verify_and_update(password, account["password_hash"] if account else dummy_password_hash)
+        hashed = account["password_hash"] if account else dummy_password_hash
+        valid, updated = passwords.verify_and_update(password, hashed)
+        # Legacy hashes were made before normalization. Exact input/NFD are accepted
+        # only for migration, then rehashed in NFC under the account row lock.
+        if not valid and account:
+            legacy = list(dict.fromkeys([raw_password, unicodedata.normalize("NFD", password)]))
+            for candidate in legacy:
+                if candidate != password and passwords.verify(candidate, hashed):
+                    valid, updated = True, passwords.hash(password)
+                    break
         if not valid or not account:
             raise HTTPException(401, "로그인 정보를 확인하세요.")
         # A concurrent password reset must win over a sign-in using the older password.
@@ -186,6 +203,8 @@ def login(data: Login, request: Request, response: Response, cfg: Config):
         if updated:
             db.execute("UPDATE wealthlens.accounts SET password_hash = %s WHERE id = %s", (updated, account["id"]))
         open_session(db, account["id"], request, response, cfg)
+        network = request.client.host if request.client else "unknown"
+        db.execute("DELETE FROM wealthlens.auth_limits WHERE key = %s", (digest(f"pair:login:{network}:{email}"),))
     return {"email": email}
 
 
@@ -231,3 +250,66 @@ def logout(request: Request, response: Response, cfg: Config):
         with cfg.connect() as db:
             db.execute("DELETE FROM wealthlens.sessions WHERE digest = %s", (key,))
     response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
+
+
+def verify_account_password(cfg: HostedConfig, owner: UUID, password: SecretStr):
+    with cfg.connect() as db:
+        account = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s", (owner,)).fetchone()
+    normalized = normalize_password(password.get_secret_value())
+    if len(normalized) > 128 or not account or not passwords.verify(normalized, account["password_hash"]):
+        raise HTTPException(403, "계정 암호를 확인하세요.")
+
+
+def owner_limit(cfg: HostedConfig, owner: UUID, action: str, maximum=30):
+    key = digest(f"owner:{action}:{owner}")
+    with cfg.connect() as db:
+        db.execute("DELETE FROM wealthlens.auth_limits WHERE started_at < now() - interval '15 minutes'")
+        row = db.execute(
+            """INSERT INTO wealthlens.auth_limits(key, attempts) VALUES (%s, 1)
+               ON CONFLICT(key) DO UPDATE SET attempts = auth_limits.attempts + 1
+               RETURNING attempts, started_at""", (key,)
+        ).fetchone()
+    if row["attempts"] > maximum:
+        remaining = max(1, ceil((row["started_at"] + timedelta(minutes=15) - datetime.now(timezone.utc)).total_seconds()))
+        raise HTTPException(429, "요청이 많습니다. 잠시 뒤 다시 시도하세요.", headers={"Retry-After": str(remaining)})
+
+
+class ChangePassword(Input):
+    password: SecretStr
+    new_password: SecretStr
+
+
+@router.post("/password", status_code=204)
+def change_password(data: ChangePassword, request: Request, response: Response, owner: Owner, cfg: Config):
+    limit(cfg, request, "password", str(owner))
+    new_password = checked_password(data.new_password)
+    current_password = normalize_password(data.password.get_secret_value())
+    if len(current_password) > 128:
+        raise HTTPException(403, "현재 계정 암호를 확인하세요.")
+    with cfg.connect() as db:
+        account = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
+        if not account or not passwords.verify(current_password, account["password_hash"]):
+            raise HTTPException(403, "현재 계정 암호를 확인하세요.")
+        db.execute("UPDATE wealthlens.accounts SET password_hash = %s WHERE id = %s", (passwords.hash(new_password), owner))
+        db.execute("DELETE FROM wealthlens.sessions WHERE owner_id = %s", (owner,))
+    response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
+
+
+@router.get("/sessions")
+def sessions(request: Request, owner: Owner, cfg: Config):
+    with cfg.connect() as db:
+        return db.execute("""SELECT id, created_at, expires_at, digest = %s AS current
+                             FROM wealthlens.sessions WHERE owner_id = %s AND expires_at > now()
+                             ORDER BY created_at DESC""", (session_key(request, cfg), owner)).fetchall()
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+def revoke_session(session_id: UUID, request: Request, response: Response, owner: Owner, cfg: Config):
+    owner_limit(cfg, owner, "sessions")
+    with cfg.connect() as db:
+        row = db.execute("DELETE FROM wealthlens.sessions WHERE owner_id = %s AND id = %s RETURNING digest",
+                         (owner, session_id)).fetchone()
+    if not row:
+        raise HTTPException(404, "세션을 찾을 수 없습니다.")
+    if row["digest"] == session_key(request, cfg):
+        response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
