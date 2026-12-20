@@ -41,7 +41,7 @@ jobs:
             echo 'Sites deployment unexpectedly succeeded without hosting.json'
             exit 1
           fi
-          rg 'Sites deployment requires' "$RUNNER_TEMP/sites-guard.log"
+          grep -F 'Sites deployment requires' "$RUNNER_TEMP/sites-guard.log"
       - name: Check desktop projections and mobile encrypted save and restore
         working-directory: tests/browser
         run: |
