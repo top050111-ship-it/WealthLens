@@ -100,7 +100,7 @@ class RetirementRule(Rule):
 
 
 class RuleProposal(Input):
-    """Unverified input suggestions in the same registry; never operative rules."""
+    """Sourced statistics or input suggestions; never operative rules."""
     id: Text
     version: Text
     policy: Text
@@ -108,7 +108,8 @@ class RuleProposal(Input):
     source_name: Text
     source_url: HttpUrl
     reviewed_at: date
-    status: Literal["needs_rule"]
+    status: Literal["needs_rule", "verified_statistic"]
+    verified_at: date | None = None
     parameters: dict[Text, Annotated[int, Field(strict=True, ge=-100000, le=100_000_000_000)]] = Field(max_length=64)
     notes: Note
 

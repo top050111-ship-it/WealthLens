@@ -14,7 +14,7 @@ from .hosted_auth import Input, Owner, Config
 from .income_plan import IncomePlan
 from .ledger import Money, Text, BasisPoints, round_won
 from .ledger_v2 import WorkspaceV2
-from .tax_rules import read_catalog
+from .tax_rules import read_catalog, retirement_parameters, RuleProposal
 
 router = APIRouter(prefix="/api/v1/spending-plan")
 Age = Annotated[int, Field(strict=True, ge=0, le=120)]
@@ -196,6 +196,82 @@ class Housing(Input):
         return self
 
 
+class Child(Input):
+    id: UUID
+    age_at_as_of: Age | None = None
+    regular_support_enabled: bool = False
+    monthly_support_krw: Money | None = None
+    from_year: Annotated[int, Field(strict=True, ge=1900, le=9999)] | None = None
+    until_year: Annotated[int, Field(strict=True, ge=1900, le=9999)] | None = None
+    indexed: bool = True
+
+    @model_validator(mode="after")
+    def period(self):
+        if (
+            self.from_year is not None
+            and self.until_year is not None
+            and self.from_year > self.until_year
+        ):
+            raise ValueError("자녀 지원 종료 연도를 확인하세요.")
+        return self
+
+
+class LumpEvent(Input):
+    id: UUID
+    enabled: bool = True
+    child_id: UUID | None = None
+    purpose: Literal["tuition", "wedding", "housing", "other"] = "other"
+    year: Annotated[int, Field(strict=True, ge=1900, le=9999)]
+    month: Annotated[int, Field(strict=True, ge=1, le=12)] = 1
+    amount_krw: Money | None = None
+    indexed: bool = True
+
+
+class ExtraPayment(Input):
+    id: UUID
+    liability_id: UUID
+    year: Annotated[int, Field(strict=True, ge=1900, le=9999)]
+    month: Annotated[int, Field(strict=True, ge=1, le=12)]
+    amount_krw: Money
+
+
+class DebtSettings(Input):
+    enabled: bool = True
+    excluded_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    fixed_payment_for_unknown: bool = False
+    variable_rate_fixed_assumption: bool = False
+    interest_only_bullet_monthly_assumption: bool = False
+    settle_overdue_at_start: bool = False
+    extra_payments: list[ExtraPayment] = Field(default_factory=list, max_length=100)
+
+
+class Emergency(Input):
+    current_cash_krw: Money | None = None
+    target_months: Annotated[int, Field(strict=True, ge=0, le=36)] | None = None
+
+
+class LegacyGoal(Input):
+    mode: Literal["zero", "amount", "percent"] = "zero"
+    amount_krw: Money | None = None
+    percentage_bps: BasisPoints | None = None
+    percent_basis: Literal["current_net_worth", "terminal_asset_share"] = (
+        "current_net_worth"
+    )
+    spouse_bps: BasisPoints | None = None
+    children_bps: BasisPoints | None = None
+    others_bps: BasisPoints | None = None
+    tax_review_enabled: bool = False
+
+    @model_validator(mode="after")
+    def heirs(self):
+        values = [self.spouse_bps, self.children_bps, self.others_bps]
+        if any(v is not None for v in values) and (
+            any(v is None for v in values) or sum(values) != 10000
+        ):
+            raise ValueError("상속 대상 비중은 모두 입력하고 합계100%여야 합니다.")
+        return self
+
+
 class SpendingPlan(Input):
     version: Literal[1] = 1
     income_revision: UUID
@@ -204,9 +280,16 @@ class SpendingPlan(Input):
     inflation_override_bps: Annotated[int, Field(strict=True, ge=0, le=1000)] | None = (
         None
     )
+    input_proposals: list[RuleProposal] = Field(default_factory=list, max_length=8)
     living: Living = Field(default_factory=Living)
     health: Health = Field(default_factory=Health)
     housing: Housing = Field(default_factory=Housing)
+    children: list[Child] = Field(default_factory=list, max_length=20)
+    events: list[LumpEvent] = Field(default_factory=list, max_length=100)
+    gift_review_enabled: bool = False
+    legacy: LegacyGoal = Field(default_factory=LegacyGoal)
+    debts: DebtSettings = Field(default_factory=DebtSettings)
+    emergency: Emergency = Field(default_factory=Emergency)
 
     @model_validator(mode="before")
     @classmethod
@@ -381,6 +464,12 @@ def evaluate_spending(plan, household, workspace=None):
             else sum(i.monthly_krw for i in optional)
         )
     scenarios = []
+    longest = max(
+        p.birth_year + max(p.end_age, 100)
+        for p in (household.self_person, household.spouse)
+        if p
+    )
+    debt = project_debts(plan, household, workspace, longest)
     for end_override in (None, 90, 95, 100):
         end = max(
             p.birth_year + (end_override if end_override is not None else p.end_age)
@@ -402,7 +491,9 @@ def evaluate_spending(plan, household, workspace=None):
                 ("living_discretionary", discretionary),
             ]:
                 components[key] = (
-                    None
+                    0
+                    if survivors == 0
+                    else None
                     if value is None or factor is None or survivors is None
                     else bounded(
                         round_won(
@@ -422,7 +513,37 @@ def evaluate_spending(plan, household, workspace=None):
             housing, opportunity = housing_cost(
                 plan, household, workspace, year, months, inflation_factor
             )
+            debt_year = debt["years"][year]
+            routed = (
+                plan.housing.loan_liability_id
+                if plan.housing.enabled
+                and plan.housing.mode == "jeonse"
+                and plan.housing.jeonse_cost == "loan_interest"
+                else None
+            )
+            routed_interest = (
+                debt_year["by_id"][str(routed)]["interest"] if routed is not None else 0
+            )
+            if routed is not None:
+                housing = (
+                    None
+                    if housing is None or routed_interest is None
+                    else bounded(housing + routed_interest)
+                )
             components["housing"] = housing
+            components["debt_principal"] = debt_year["principal"]
+            components["debt_fees"] = debt_year["fees"]
+            other_interest = [
+                cost["interest"]
+                for ident, cost in debt_year["by_id"].items()
+                if ident != str(routed)
+            ]
+            components["debt_interest"] = (
+                None if any(v is None for v in other_interest) else sum(other_interest)
+            )
+            components.update(
+                family_costs(plan, household, year, months, inflation_factor, survivors)
+            )
             missing = [key for key, value in components.items() if value is None]
             known = sum(value for value in components.values() if value is not None)
             nominal = None if missing else bounded(known)
@@ -482,6 +603,10 @@ def evaluate_spending(plan, household, workspace=None):
                 "household_owner": "P2",
                 "end_year": end,
                 "rows": rows,
+                "legacy_goal": legacy_goal(plan, household, workspace, end, inflation),
+                "emergency": emergency_summary(
+                    plan, household, workspace, rows, inflation
+                ),
             }
         )
     return {
@@ -507,12 +632,29 @@ def evaluate_spending(plan, household, workspace=None):
             "care",
             "insurance",
             "housing",
+            "child_support",
+            "events",
+            "debt_principal",
+            "debt_interest",
+            "debt_fees",
         ],
         "execution_ownership": {
             "spending": "P3",
             "asset_depletion": "P4",
             "opportunity_cost": "noncash_do_not_withdraw",
             "housing_income": "P2_reference_only",
+            "debt_principal_interest": "P3_schedule"
+            if plan.debts.enabled
+            else "P4_external",
+            "excluded_debt_ids": plan.debts.excluded_ids,
+            "disable_P1_initial_debt_reserve": plan.debts.enabled,
+            "housing_debt_interest_routed_id": plan.housing.loan_liability_id
+            if plan.housing.enabled
+            and plan.housing.mode == "jeonse"
+            and plan.housing.jeonse_cost == "loan_interest"
+            else None,
+            "deposit_principal": "P1_asset_only_not_spending",
+            "legacy_goal": "P4_terminal_constraint",
         },
         "household": household.model_dump(mode="json", exclude={"streams"}),
         "warnings": [
@@ -522,6 +664,23 @@ def evaluate_spending(plan, household, workspace=None):
         "unknown_living": total is None or essential is None,
         "p4_success_probability": None,
         "housing_reference": housing_reference(plan, household, workspace),
+        "debt_summary": {key: value for key, value in debt.items() if key != "years"},
+        "gift_review": {
+            "enabled": plan.gift_review_enabled,
+            "status": "needs_rule" if plan.gift_review_enabled else "disabled",
+            "taxable_amount_krw": None,
+            "rules": [
+                retirement_parameters("gift_tax", year)
+                for year in sorted(
+                    {event.year for event in plan.events if event.enabled}
+                )
+            ]
+            if plan.gift_review_enabled
+            else [],
+            "note": "지원 목적·증여 해당 여부·기간 합산은 검증된 규칙과 정밀 입력 없이는 확정하지 않습니다.",
+        },
+        "event_timing_warning": "목돈이 은퇴 직전·초기와 겹치면 순서 리스크와 결합할 수 있습니다. 성공확률은 P4 범위입니다.",
+        "mortality_weighting": "P4_advanced_only",
     }
 
 
@@ -548,7 +707,9 @@ def health_costs(plan, household, year, months, deaths, survivors, inflation):
     )
     if health.enabled:
         medical = Decimal(0)
-        if not health.bands or medical_growth is None:
+        if survivors == 0:
+            medical = Decimal(0)
+        elif not health.bands or medical_growth is None:
             medical = None
         else:
             owners = set(b.person for b in health.bands)
@@ -644,6 +805,7 @@ def housing_reference(plan, household, workspace):
         "deposit_return_year": h.deposit_return_year,
         "deposit_return_liability_id": h.deposit_return_liability_id,
         "added_assets_krw": 0,
+        "deposit_return_execution": "P4_unlock_existing_P1_asset_only",
         "deposit_return_risk": "보증금 반환 시점·금액·회수 가능성을 보장하지 않습니다.",
         "housing_income_stream_id": h.housing_income_stream_id,
         "housing_income_owner": "P2",
@@ -663,6 +825,23 @@ def housing_cost(plan, household, workspace, year, months, inflation_factor):
     h = plan.housing
     if not h.enabled or h.mode == "none":
         return 0, 0
+    if (
+        h.mode in ("rent", "jeonse")
+        and h.deposit_return_year is not None
+        and year > h.deposit_return_year
+    ):
+        return (
+            None
+            if h.replacement_annual_cost_krw is None
+            else bounded(
+                round_won(
+                    Decimal(h.replacement_annual_cost_krw)
+                    * months
+                    / 12
+                    * inflation_factor
+                )
+            )
+        ), 0
     if h.downsizing_year is not None and year >= h.downsizing_year:
         return (
             None
@@ -717,7 +896,10 @@ def housing_cost(plan, household, workspace, year, months, inflation_factor):
             )
         ), 0
     if h.jeonse_cost == "loan_interest":
-        return None, 0  # P3 debt schedule supplies the linked interest in stage 3.
+        return (
+            management,
+            0,
+        )  # P3 debt schedule supplies the linked interest in stage 3.
     assets = {a.id: a for a in workspace.assets} if workspace else {}
     deposit = (
         assets[h.deposit_asset_id].value_krw()
@@ -872,7 +1054,76 @@ def validate_spending_links(plan, household, workspace):
             raise HTTPException(
                 422, "배우자 의료·요양·보험료에는 P2 배우자 가구 정보가 필요합니다."
             )
+    children = {child.id for child in plan.children}
+    ids = (
+        [child.id for child in plan.children]
+        + [event.id for event in plan.events]
+        + [payment.id for payment in plan.debts.extra_payments]
+    )
+    if len(ids) != len(set(ids)):
+        raise HTTPException(422, "자녀·이벤트·조기상환 ID가 중복됩니다.")
+    debts = {d.id: d for d in workspace.liabilities} if workspace else {}
+    if any(ident not in debts for ident in plan.debts.excluded_ids) or len(
+        set(plan.debts.excluded_ids)
+    ) != len(plan.debts.excluded_ids):
+        raise HTTPException(422, "제외할 부채는 현재 사용자의 P1 부채여야 합니다.")
+    max_end = max(
+        p.birth_year + max(p.end_age, 100)
+        for p in (household.self_person, household.spouse)
+        if p
+    )
+    for event in plan.events:
+        if event.child_id is not None and event.child_id not in children:
+            raise HTTPException(422, "목돈 이벤트의 자녀 연결을 확인하세요.")
+        if event.enabled and not (household.as_of.year, household.as_of.month) <= (
+            event.year,
+            event.month,
+        ) <= (max_end, 12):
+            raise HTTPException(
+                422, "목돈 이벤트는 기준일 월 이후 분석 범위 안에 입력하세요."
+            )
+    for event in plan.debts.extra_payments:
+        if (
+            not plan.debts.enabled
+            or event.liability_id not in debts
+            or event.liability_id in plan.debts.excluded_ids
+        ):
+            raise HTTPException(
+                422, "조기상환은 P3에서 계산하는 현재 사용자의 부채에 연결하세요."
+            )
+        if (
+            not (household.as_of.year, household.as_of.month)
+            <= (event.year, event.month)
+            <= (max_end, 12)
+        ):
+            raise HTTPException(
+                422, "조기상환 시점은 기준일 이후 분석 범위 안이어야 합니다."
+            )
+    if (
+        plan.debts.enabled
+        and workspace
+        and any(
+            d.balance_krw > 0 and d.id not in plan.debts.excluded_ids
+            for d in workspace.liabilities
+        )
+        and workspace.as_of != household.as_of
+    ):
+        raise HTTPException(
+            422,
+            "부채 일정은 P1 장부와 P2 가구 기준일을 맞춰야 합니다. 또는 P3 부채를 끄고 P4 외부 경로로 명시하세요.",
+        )
     h = plan.housing
+    if (
+        h.enabled
+        and h.mode == "jeonse"
+        and h.jeonse_cost == "loan_interest"
+        and (not plan.debts.enabled or h.loan_liability_id in plan.debts.excluded_ids)
+    ):
+        raise HTTPException(
+            422, "전세 이자 경로는 연결 부채를 P3 일정에 포함해야 합니다."
+        )
+    if h.enabled and h.downsizing_year is not None and h.mode != "own":
+        raise HTTPException(422, "다운사이징 계획은 자가 주거에만 지정하세요.")
     if not h.enabled:
         return
     assets = {a.id: a for a in workspace.assets} if workspace else {}
@@ -965,4 +1216,383 @@ def export(owner: Owner, cfg: Config):
             "exported_at": datetime.now(timezone.utc).isoformat(),
             "app_version": "0.1.0",
         },
+    }
+
+
+def empty_debt_year():
+    return {"principal": 0, "interest": 0, "fees": 0, "by_id": {}}
+
+
+def add_nullable(left, right):
+    return None if left is None or right is None else bounded(left + right)
+
+
+def project_debts(plan, household, workspace, last_year):
+    start = household.as_of
+    years = {year: empty_debt_year() for year in range(start.year, last_year + 1)}
+    settings = plan.debts
+    selected = (
+        [d for d in workspace.liabilities if d.id not in settings.excluded_ids]
+        if workspace and settings.enabled
+        else []
+    )
+    retire_year = (
+        household.self_person.birth_year + household.self_person.retirement_age
+    )
+    can_retire_project = (
+        retire_year > start.year or retire_year == start.year and start.month == 1
+    )
+    retirement_balance = 0 if can_retire_project else None
+    warnings = []
+    summaries = []
+    for debt in selected:
+        ident = str(debt.id)
+        balance = debt.balance_krw
+        maturity = (
+            debt.maturity.year * 12 + debt.maturity.month - 1 if debt.maturity else None
+        )
+        method = debt.repayment_method
+        known = (
+            (method != "unknown" or settings.fixed_payment_for_unknown)
+            and (debt.rate_type == "fixed" or settings.variable_rate_fixed_assumption)
+            and (
+                method not in ("bullet", "interest_only")
+                or settings.interest_only_bullet_monthly_assumption
+            )
+            and (
+                maturity is None
+                or maturity >= start.year * 12 + start.month - 1
+                or settings.settle_overdue_at_start
+            )
+        )
+        if balance == 0:
+            known = True
+        if (
+            known
+            and balance
+            and method in ("bullet", "interest_only")
+            and debt.monthly_payment_krw
+            != round_won(Decimal(balance) * debt.annual_rate_bps / 120000)
+        ):
+            warnings.append(
+                ident
+                + ": P1 월상환액과 단순 이자가 다릅니다. 명시 선택한 월 이자·만기 원금 모형이 우선합니다."
+            )
+        if method == "unknown":
+            method = "annuity"
+        principal_step = (
+            debt.monthly_payment_krw
+            - round_won(Decimal(balance) * debt.annual_rate_bps / 120000)
+            if method == "principal"
+            else None
+        )
+        if known and balance and method == "principal" and principal_step <= 0:
+            raise HTTPException(
+                422,
+                "원금균등은 기준 첫 월 총상환액이 이자보다 커야 합니다. P1 월 상환액을 확인하세요.",
+            )
+        if not known:
+            if can_retire_project:
+                retirement_balance = None
+            for year in years:
+                years[year]["by_id"][ident] = {
+                    "principal": None,
+                    "interest": None,
+                    "fees": None,
+                    "ending_balance": None,
+                    "accrued_interest": None,
+                }
+            warnings.append(
+                ident + ": 상환방식·변동금리·이자 지급·만기 경과 가정 확인 필요"
+            )
+            summaries.append(
+                {
+                    "id": debt.id,
+                    "status": "needs_input",
+                    "initial_balance_krw": balance,
+                    "ending_balance_krw": None,
+                }
+            )
+            continue
+        if can_retire_project and retire_year == start.year:
+            retirement_balance = add_nullable(retirement_balance, balance)
+        negative = False
+        for year in years:
+            cost = {
+                "principal": 0,
+                "interest": 0,
+                "fees": 0,
+                "ending_balance": balance,
+                "accrued_interest": 0,
+            }
+            for month in range(start.month if year == start.year else 1, 13):
+                if (
+                    can_retire_project
+                    and year == retire_year
+                    and month == 1
+                    and year != start.year
+                ):
+                    retirement_balance = add_nullable(retirement_balance, balance)
+                if not balance:
+                    continue
+                interest = round_won(Decimal(balance) * debt.annual_rate_bps / 120000)
+                cost["accrued_interest"] += interest
+                if maturity is not None and year * 12 + month - 1 >= maturity:
+                    principal = balance
+                    paid_interest = interest
+                    balance = 0
+                elif method in ("bullet", "interest_only"):
+                    principal = 0
+                    paid_interest = interest
+                elif method == "principal":
+                    principal = min(balance, principal_step)
+                    paid_interest = interest
+                    balance -= principal
+                else:
+                    cash = min(debt.monthly_payment_krw, balance + interest)
+                    paid_interest = min(cash, interest)
+                    principal = max(0, cash - interest)
+                    unpaid = interest - paid_interest
+                    balance = balance - principal + unpaid
+                    negative = negative or unpaid > 0
+                cost["principal"] += principal
+                cost["interest"] += paid_interest
+                for extra in settings.extra_payments:
+                    if (
+                        extra.liability_id != debt.id
+                        or extra.year != year
+                        or extra.month != month
+                    ):
+                        continue
+                    applied = min(balance, extra.amount_krw)
+                    balance -= applied
+                    cost["principal"] += applied
+                    fee = (
+                        None
+                        if applied and debt.prepayment_fee_bps is None
+                        else round_won(
+                            Decimal(applied) * (debt.prepayment_fee_bps or 0) / 10000
+                        )
+                    )
+                    cost["fees"] = add_nullable(cost["fees"], fee)
+                bounded(balance)
+            cost["ending_balance"] = balance
+            years[year]["by_id"][ident] = cost
+        if negative:
+            warnings.append(
+                ident
+                + ": 월 납입액보다 이자가 커 미지급 이자가 잔액에 더해지는 고정 입력 시나리오"
+            )
+        summaries.append(
+            {
+                "id": debt.id,
+                "status": "projected",
+                "initial_balance_krw": debt.balance_krw,
+                "ending_balance_krw": balance,
+                "method": method,
+            }
+        )
+    for values in years.values():
+        for cost in values["by_id"].values():
+            for key in ("principal", "interest", "fees"):
+                values[key] = add_nullable(values[key], cost[key])
+    return {
+        "years": years,
+        "owner": "P3_schedule" if settings.enabled else "P4_external",
+        "retirement_year": retire_year,
+        "retirement_balance_krw": retirement_balance if settings.enabled else None,
+        "retirement_balance_status": "projection"
+        if can_retire_project and settings.enabled
+        else "historical_or_external_unknown",
+        "current_balance_krw": sum(d.balance_krw for d in selected),
+        "debts": summaries,
+        "warnings": warnings,
+        "timing": "기준일 월 포함, 월 정규 상환 후 조기상환, 이자만/만기일시는 명시 선택한 월 이자 지급 가정",
+    }
+
+
+def family_costs(plan, household, year, months, inflation_factor, survivors):
+    regular = 0
+    events = 0
+    for child in plan.children:
+        if not child.regular_support_enabled:
+            continue
+        if child.from_year is None or child.until_year is None:
+            regular = None
+        elif child.from_year <= year <= child.until_year:
+            amount = (
+                None
+                if child.monthly_support_krw is None
+                else round_won(
+                    Decimal(child.monthly_support_krw)
+                    * months
+                    * (inflation_factor if child.indexed else 1)
+                )
+            )
+            regular = add_nullable(regular, amount)
+    if survivors == 0:
+        regular = 0
+    for event in plan.events:
+        if event.enabled and event.year == year:
+            amount = (
+                None
+                if event.amount_krw is None
+                else round_won(
+                    Decimal(event.amount_krw)
+                    * (inflation_factor if event.indexed else 1)
+                )
+            )
+            events = add_nullable(events, amount)
+    return {"child_support": regular, "events": events}
+
+
+def legacy_goal(plan, household, workspace, end_year, inflation):
+    goal = plan.legacy
+    target = None
+    if goal.mode == "zero":
+        target = 0
+    elif goal.mode == "amount":
+        target = goal.amount_krw
+    elif (
+        goal.percent_basis == "current_net_worth"
+        and workspace
+        and workspace.as_of == household.as_of
+        and goal.percentage_bps is not None
+    ):
+        values = [
+            asset.value_krw()
+            for asset in workspace.assets
+            if asset.asset_class != "insurance_surrender"
+            or asset.details.include_in_net_worth
+        ]
+        if all(value is not None for value in values):
+            net = sum(values) - sum(debt.balance_krw for debt in workspace.liabilities)
+            if net >= 0:
+                target = round_won(Decimal(net) * goal.percentage_bps / 10000)
+    nominal = (
+        None
+        if target is None
+        else bounded(
+            round_won(
+                Decimal(target)
+                * (1 + Decimal(inflation) / 10000) ** (end_year - household.as_of.year)
+            )
+        )
+    )
+    rule = (
+        retirement_parameters("estate_tax", end_year)
+        if goal.tax_review_enabled
+        else None
+    )
+    return {
+        "mode": goal.mode,
+        "basis": goal.percent_basis,
+        "current_net_worth_basis_includes_primary_home": True,
+        "percentage_bps": goal.percentage_bps,
+        "target_real_krw": target,
+        "target_nominal_krw": nominal,
+        "end_year": end_year,
+        "heirs": {
+            "spouse_bps": goal.spouse_bps,
+            "children_bps": goal.children_bps,
+            "others_bps": goal.others_bps,
+        },
+        "execution": "P4_terminal_constraint",
+        "tax_status": "needs_rule" if goal.tax_review_enabled else "disabled",
+        "tax_rule": rule,
+        "estimated_tax_krw": None,
+        "estate_tax_liquidity_krw": None,
+        "survivor_income_owner": "P2",
+        "tax_note": "미확인 공제·세율·개정안을 확정하지 않습니다. 과세 대상·공제 적격·납부 유동성은 별도 검증이 필요합니다.",
+    }
+
+
+def emergency_summary(plan, household, workspace, rows, inflation):
+    source = (
+        "user_override"
+        if plan.emergency.current_cash_krw is not None
+        else "P1_emergency_buckets_only"
+    )
+    current = plan.emergency.current_cash_krw
+    ids = []
+    tagged_usable = None
+    restricted = None
+    if workspace and workspace.as_of == household.as_of:
+        from .ledger_analysis import liquidity
+
+        buckets = {b.id: b for b in workspace.buckets if b.purpose == "emergency"}
+        accounts = {a.id: a for a in workspace.accounts}
+        contracts = {c.asset_id: c for c in workspace.deposits}
+        assets = [a for a in workspace.assets if a.bucket_id in buckets]
+        usable = []
+        locked = []
+        for asset in assets:
+            level, _ = liquidity(
+                asset,
+                accounts[asset.account_id],
+                buckets[asset.bucket_id],
+                contracts.get(asset.id),
+                household.as_of,
+            )
+            value = asset.value_krw()
+            (
+                usable
+                if level in ("L0", "L1")
+                and asset.asset_class
+                not in (
+                    "real_estate_primary",
+                    "real_estate_investment",
+                    "insurance_surrender",
+                    "unclassified",
+                )
+                else locked
+            ).append(value)
+        tagged_usable = sum(usable) if all(v is not None for v in usable) else None
+        restricted = sum(locked) if all(v is not None for v in locked) else None
+        ids = [a.id for a in assets]
+        if current is None:
+            current = tagged_usable
+    retire_year = (
+        household.self_person.birth_year + household.self_person.retirement_age
+    )
+    row = next(
+        (r for r in rows if r["year"] >= max(retire_year, household.as_of.year)), None
+    )
+    target = None
+    if row and plan.emergency.target_months is not None:
+        values = [
+            v
+            for key, v in row["real_components_krw"].items()
+            if key not in ("living_discretionary", "events")
+        ]
+        if all(v is not None for v in values):
+            target = bounded(
+                round_won(
+                    Decimal(sum(values))
+                    * plan.emergency.target_months
+                    / row["months_included"]
+                )
+            )
+    shortfall = None if current is None or target is None else max(0, target - current)
+    return {
+        "current_krw": current,
+        "source": source,
+        "asset_ids": ids,
+        "tagged_usable_krw": tagged_usable,
+        "tagged_restricted_krw": restricted,
+        "manual_amount_verified": plan.emergency.current_cash_krw is None
+        or plan.emergency.current_cash_krw == tagged_usable,
+        "target_months": plan.emergency.target_months,
+        "target_real_krw": target,
+        "shortfall_real_krw": shortfall,
+        "status": "unknown"
+        if shortfall is None
+        else "shortfall_under_assumption"
+        if shortfall
+        else "meets_assumed_target",
+        "exclude_from_withdrawable_assets": True,
+        "added_assets_krw": 0,
+        "deduplicate_existing_P1_emergency_bucket": True,
+        "P5_report_slot": "emergency_buffer",
+        "note": "목표 개월 수는 사용자 가정이며 개인별 권장액이나 인출 실행이 아닙니다.",
     }

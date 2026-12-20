@@ -128,7 +128,13 @@ def test_proposals_are_in_registry_but_never_activated(monkeypatch):
     monkeypatch.delenv("WEALTHLENS_TAX_CATALOG", raising=False)
     catalog = read_catalog()
     assert catalog["status"] == "missing_catalog" and read_rules() == []
-    assert all(p.status == "needs_rule" for p in catalog["proposals"])
+    assert all(
+        p.status in ("needs_rule", "verified_statistic") for p in catalog["proposals"]
+    )
+    assert (
+        next(p for p in catalog["proposals"] if p.id == "living-starts").status
+        == "verified_statistic"
+    )
     assert any(p.year == 2024 for p in catalog["proposals"])
 
 
@@ -259,6 +265,7 @@ def test_housing_separation_and_jeonse_deposit_is_not_added():
             "annual_repairs_krw": 0,
         },
     )
+    p.debts.enabled = False
     result = evaluate_spending(p, household(), book)
     assert result["scenarios"][0]["rows"][0]["total_real_krw"] == 12000
     assert (
@@ -283,6 +290,7 @@ def test_housing_separation_and_jeonse_deposit_is_not_added():
             "monthly_management_krw": 0,
         },
     )
+    p.debts.enabled = False
     result = evaluate_spending(p, household(), book)
     assert result["housing_reference"]["added_assets_krw"] == 0
     assert result["scenarios"][0]["rows"][0]["housing_opportunity_cost_krw"] == 80000
@@ -327,3 +335,211 @@ def test_rent_inflates_premiums_expire_and_unbudgeted_medical_is_unknown():
         ]
         is None
     )
+
+
+def debt_book():
+    from test_p1_analysis import v2
+    from app.ledger_v2 import WorkspaceV2
+
+    data = v2()
+    data["as_of"] = "2024-01-01"
+    data["journal"] = []
+    data["assets"] = []
+    data["deposits"] = []
+    data["liabilities"] = [
+        {
+            "id": str(uuid4()),
+            "name": "합성 대출",
+            "balance_krw": 12000,
+            "annual_rate_bps": 1200,
+            "monthly_payment_krw": 1100,
+            "rate_type": "fixed",
+            "repayment_method": "principal",
+            "maturity": "2024-12-31",
+            "prepayment_fee_bps": 100,
+        }
+    ]
+    return WorkspaceV2.model_validate(data)
+
+
+def test_debt_principal_interest_identity_and_retirement_balance():
+    book = debt_book()
+    source = household()
+    source.self_person.retirement_age = 61
+    result = evaluate_spending(spending(), source, book)
+    rows = result["scenarios"][0]["rows"]
+    assert rows[0]["nominal_components_krw"]["debt_principal"] == 12000
+    assert rows[1]["nominal_components_krw"]["debt_principal"] == 0
+    assert result["debt_summary"]["retirement_balance_krw"] == 0
+    assert result["execution_ownership"]["disable_P1_initial_debt_reserve"] is True
+    book.liabilities[0].repayment_method = "annuity"
+    book.liabilities[0].monthly_payment_krw = 1000
+    from app.spending_plan import project_debts
+
+    schedule = project_debts(spending(), source, book, 2024)
+    y = schedule["years"][2024]["by_id"][str(book.liabilities[0].id)]
+    assert y["principal"] == 12000
+    assert y["principal"] + y["interest"] == 12000 + y["accrued_interest"]
+
+
+def test_debt_prepay_fee_and_jeonse_interest_are_counted_once():
+    book = debt_book()
+    ident = book.liabilities[0].id
+    p = spending(
+        debts={
+            "extra_payments": [
+                {
+                    "id": str(uuid4()),
+                    "liability_id": str(ident),
+                    "year": 2024,
+                    "month": 1,
+                    "amount_krw": 5000,
+                }
+            ]
+        },
+        housing={
+            "enabled": True,
+            "mode": "jeonse",
+            "jeonse_cost": "loan_interest",
+            "loan_liability_id": str(ident),
+            "monthly_management_krw": 0,
+        },
+    )
+    result = evaluate_spending(p, household(), book)
+    first = result["scenarios"][0]["rows"][0]["nominal_components_krw"]
+    assert first["debt_principal"] == 12000 and first["debt_fees"] == 50
+    assert first["debt_interest"] == 0 and first["housing"] > 0
+    assert first["housing"] == 335
+    assert result["scenarios"][0]["rows"][0]["total_nominal_krw"] == 24385
+    assert result["execution_ownership"]["housing_debt_interest_routed_id"] == ident
+    book.liabilities[0].prepayment_fee_bps = None
+    assert (
+        evaluate_spending(p, household(), book)["scenarios"][0]["rows"][0][
+            "nominal_components_krw"
+        ]["debt_fees"]
+        is None
+    )
+
+
+def test_children_events_and_legacy_emergency_constraints():
+    child = str(uuid4())
+    p = spending(
+        living={
+            "monthly_total_krw": 1000,
+            "monthly_essential_krw": 700,
+            "shape": "flat",
+        },
+        children=[
+            {
+                "id": child,
+                "age_at_as_of": 18,
+                "regular_support_enabled": True,
+                "monthly_support_krw": 100,
+                "from_year": 2024,
+                "until_year": 2025,
+                "indexed": False,
+            }
+        ],
+        events=[
+            {
+                "id": str(uuid4()),
+                "child_id": child,
+                "year": 2025,
+                "month": 5,
+                "amount_krw": 10000,
+                "purpose": "tuition",
+                "indexed": False,
+            }
+        ],
+        legacy={"mode": "amount", "amount_krw": 10000},
+        emergency={"current_cash_krw": 1000, "target_months": 3},
+    )
+    result = evaluate_spending(p, household())
+    rows = result["scenarios"][0]["rows"]
+    assert rows[0]["nominal_components_krw"]["events"] == 0
+    assert rows[1]["nominal_components_krw"]["events"] == 10000
+    assert rows[2]["nominal_components_krw"]["events"] == 0
+    assert rows[1]["nominal_components_krw"]["child_support"] == 1200
+    assert rows[2]["nominal_components_krw"]["child_support"] == 0
+    assert result["scenarios"][0]["legacy_goal"]["target_real_krw"] == 10000
+    assert result["scenarios"][0]["emergency"]["shortfall_real_krw"] == 1400
+    assert result["scenarios"][0]["emergency"]["added_assets_krw"] == 0
+
+
+def test_source_date_and_unknown_debt_fail_closed():
+    book = debt_book()
+    book.liabilities[0].repayment_method = "unknown"
+    result = evaluate_spending(spending(), household(), book)
+    assert result["scenarios"][0]["rows"][0]["total_nominal_krw"] is None
+    assert result["debt_summary"]["debts"][0]["status"] == "needs_input"
+    book.as_of = book.as_of.replace(year=2025)
+    with pytest.raises(HTTPException):
+        evaluate_spending(spending(), household(), book)
+
+
+def test_first_year_is_partial_and_invalid_event_is_not_silently_dropped():
+    source = household()
+    source.as_of = source.as_of.replace(month=12)
+    p = spending(
+        living={
+            "monthly_total_krw": 1000,
+            "monthly_essential_krw": 700,
+            "shape": "flat",
+        }
+    )
+    row = evaluate_spending(p, source)["scenarios"][0]["rows"][0]
+    assert row["months_included"] == 1 and row["total_real_krw"] == 1000
+    from app.spending_plan import LumpEvent
+
+    p.events = [LumpEvent(id=uuid4(), year=2024, month=1, amount_krw=100)]
+    with pytest.raises(HTTPException):
+        evaluate_spending(p, source)
+
+
+def test_future_spending_version_is_exportable_but_cannot_be_overwritten(
+    hosted_database,
+):
+    from psycopg.types.json import Jsonb
+
+    a = activate(hosted_database, "spending-future@example.org")
+    saved = a.put(
+        "/api/v1/income-plan",
+        headers=WRITE,
+        json={"revision": None, "plan": household().model_dump(mode="json")},
+    ).json()
+    p = spending(income_revision=saved["revision"]).model_dump(mode="json")
+    written = a.put(
+        "/api/v1/spending-plan", headers=WRITE, json={"revision": None, "plan": p}
+    ).json()
+    original = {"version": 2, "opaque": {"synthetic": "preserve exactly"}}
+    with hosted_database.connect() as db:
+        db.execute(
+            "UPDATE wealthlens.spending_plans SET document=%s", (Jsonb(original),)
+        )
+    assert a.get("/api/v1/spending-plan").status_code == 409
+    assert a.get("/api/v1/spending-plan/export").json()["plan"] == original
+    assert (
+        a.put(
+            "/api/v1/spending-plan",
+            headers=WRITE,
+            json={"revision": written["revision"], "plan": p},
+        ).status_code
+        == 409
+    )
+    assert a.get("/api/v1/spending-plan/export").json()["plan"] == original
+
+
+def test_foreign_links_and_unknown_fields_are_rejected():
+    p = spending(
+        housing={"enabled": True, "mode": "own", "home_asset_id": str(uuid4())}
+    )
+    with pytest.raises(HTTPException) as exc:
+        evaluate_spending(p, household())
+    assert exc.value.status_code == 422
+    p = spending(debts={"excluded_ids": [str(uuid4())]})
+    with pytest.raises(HTTPException):
+        evaluate_spending(p, household())
+    with pytest.raises(ValidationError):
+        SpendingPlan.model_validate(
+            spending().model_dump() | {"owner_id": str(uuid4())}
+        )
