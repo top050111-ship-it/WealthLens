@@ -194,7 +194,9 @@ def test_postgresql_jobs_are_cached_and_owner_scoped(hosted_database):
     assert run_next(hosted_database)
     result = a.get(endpoint).json()
     assert result["result"]["goal"]["reached_paths"] == 1000
-    assert a.post("/api/v1/forecasts", headers=WRITE, json=data).json() == result
+    cached = a.post("/api/v1/forecasts", headers=WRITE, json=data).json()
+    assert cached.pop("cached") is True
+    assert cached == result
     assert b.post("/api/v1/forecasts", headers=WRITE, json=data).json()["id"] != pending["id"]
 
 
@@ -210,7 +212,7 @@ def test_ledger_size_bound_and_frontend_contract():
     assert schema["$defs"]["Account"]["properties"]["name"]["maxLength"] == 120
     assert schema["$defs"]["JournalEntry"]["properties"]["hypothesis"]["maxLength"] == 2000
     assert schema["$defs"]["Quote"]["properties"]["source"]["maxLength"] == 2083
-    assert conservative_bound() == 14_499_529
+    assert conservative_bound() == 14_503_329
     assert conservative_bound() < LEDGER_BODY_LIMIT == 16 * 1024 * 1024
     frontend = (Path(__file__).resolve().parents[2] / "frontend/src/ledgerBackup.ts").read_text()
     assert "export const ledgerBytesLimit = 16 * 1024 * 1024" in frontend
@@ -305,3 +307,46 @@ def test_control_characters_are_validation_errors_not_database_errors(hosted_dat
         assert response.status_code == 422
         assert response.json()["errors"][0]["path"] == ["body", "workspace", section, 0, field]
         assert "합성" not in response.text and "input" not in response.text
+
+
+def test_deposit_opening_installment_and_maturity_no_double_interest():
+    from app.ledger import Deposit
+    from datetime import date
+    data = dict(asset_id=uuid4(), opens=date(2026, 1, 1), matures=date(2026, 2, 1),
+                annual_rate_bps=1000, monthly_contribution_krw=100)
+    included = Deposit(**data)
+    extra = Deposit(**data, opening_contribution_included=False)
+    assert included.proceeds(100, date(2026, 1, 1))["gross_krw"] == 101
+    assert extra.proceeds(100, date(2026, 1, 1))["gross_krw"] == 202
+    assert included.proceeds(101, date(2026, 2, 1)) == {"gross_krw": 101, "interest_krw": 0, "net_krw": 101}
+
+
+def test_postgresql_forecast_failure_reason_and_deterministic_retry_block(hosted_database, monkeypatch):
+    from app.forecast import ForecastInterrupted
+    client = activate(hosted_database, "failed-forecast@example.org")
+    from test_forecast import example
+    queued = client.post("/api/v1/forecasts", headers=WRITE, json=example()).json()
+    def deadline(*_args):
+        raise ForecastInterrupted("deadline")
+    monkeypatch.setattr("app.forecast_jobs.run_forecast", deadline)
+    assert run_next(hosted_database)
+    failed = client.get("/api/v1/forecasts/" + queued["id"]).json()
+    assert failed["state"] == "failed" and failed["failure_reason"] == "deadline"
+    assert failed["finished_at"] and failed["attempt_count"] == 1
+    assert failed["input"]["seed"] == 37
+    assert client.post("/api/v1/forecasts", headers=WRITE, json=example()).status_code == 409
+
+
+def test_worker_reuses_connection_for_cancellation_checks(hosted_database, monkeypatch):
+    from app.hosted_db import HostedConfig
+    from test_forecast import example
+    client = activate(hosted_database, "worker-connection@example.org")
+    client.post("/api/v1/forecasts", headers=WRITE, json=example())
+    original = HostedConfig.connect
+    calls = []
+    def counted(cfg):
+        calls.append(1)
+        return original(cfg)
+    monkeypatch.setattr(HostedConfig, "connect", counted)
+    assert run_next(hosted_database)
+    assert len(calls) == 2
