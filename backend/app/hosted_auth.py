@@ -218,8 +218,9 @@ def login(data: Login, request: Request, response: Response, cfg: Config):
             db.execute("UPDATE wealthlens.accounts SET password_hash = %s WHERE id = %s", (updated, account["id"]))
         open_session(db, account["id"], request, response, cfg)
         network = request.client.host if request.client else "unknown"
-        db.execute("DELETE FROM wealthlens.auth_limits WHERE key = %s", (digest(f"pair:login:{network}:{email}"),))
+        # Keep the same network -> pair lock order as limit() under concurrent login.
         refund_attempt(db, charged[0])
+        db.execute("DELETE FROM wealthlens.auth_limits WHERE key = %s", (digest(f"pair:login:{network}:{email}"),))
     return {"email": email}
 
 

@@ -217,8 +217,9 @@ class Workspace(Input):
             if not deposit.opening_contribution_included and asset.valuation_date != deposit.opens:
                 invalid_reference(("deposits", index, "opening_contribution_included"), "초회 별도 납입은 가입일 평가에서만 사용할 수 있습니다.")
             recorded = sum(day <= asset.valuation_date for day in deposit.payment_dates())
-            if recorded * deposit.monthly_contribution_krw > asset.minor_value:
-                raise ValueError("적금 원금이 기준일까지의 약정 납입액보다 적습니다.")
+            included = recorded + int(deposit.opening_contribution_included)
+            if included * deposit.monthly_contribution_krw > asset.minor_value:
+                invalid_reference(("deposits", index, "opening_contribution_included"), "적금 원금이 초회를 포함한 기준일까지의 약정 납입액보다 적습니다.")
         versions: dict[UUID, JournalEntry] = {}
         for item in self.journal:
             previous = versions.get(item.id)

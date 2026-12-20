@@ -30,7 +30,7 @@ def test_pension_uses_combined_cap_and_requires_official_source():
                        combined_credit_ceiling_krw=900, lower_income_threshold_krw=5000,
                        lower_income_credit_bps=1500, regular_credit_bps=1000)
     request = PensionAssessment(kind="pension", as_of=date(2024, 12, 31), employment_income_krw=5000,
-                                pension_paid_krw=800, other_eligible_pension_paid_krw=400)
+                                pension_paid_krw=800, other_eligible_pension_paid_krw=400, non_credit_pension_paid_krw=0)
     result = evaluate(request, [rule])
     assert result["remaining_contribution_krw"] == 600
     assert result["eligible_credit_base_krw"] == 900

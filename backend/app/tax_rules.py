@@ -159,6 +159,9 @@ class PensionAssessment(Input):
     comprehensive_income_krw: Money | None = None
     pension_paid_krw: Money
     other_eligible_pension_paid_krw: Money
+    # Additional personal payments omitted from both credit-eligible fields above.
+    # None means unknown, never zero. Employer contributions are outside this estimate.
+    non_credit_pension_paid_krw: Money | None = None
 
 
 def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=None):
@@ -171,7 +174,10 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
                   "legal_basis": rule.legal_basis, "verified_at": rule.verified_at, "year": rule.year,
                   "includes_local_income_tax": rule.includes_local_income_tax}
     if isinstance(request, IsaAssessment) and isinstance(rule, IsaRule):
-        maximum_carry = max(0, rule.lifetime_limit_krw - rule.annual_limit_krw)
+        elapsed_years = request.as_of.year - request.opened.year
+        prior_paid = request.lifetime_paid_krw - request.paid_current_krw
+        maximum_carry = max(0, min(rule.lifetime_limit_krw - rule.annual_limit_krw,
+                                  elapsed_years * rule.annual_limit_krw - prior_paid))
         if request.eligible_carry_krw > maximum_carry:
             raise HTTPException(422, f"eligible_carry_krw: 확인한 이월 한도는 {maximum_carry:,}원 이하여야 합니다.")
         annual = rule.annual_limit_krw + request.eligible_carry_krw - request.paid_current_krw
@@ -192,6 +198,8 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
                 "estimated_tax_krw": tax if request.as_of >= earliest_exit else None}
     if isinstance(request, PensionAssessment) and isinstance(rule, PensionRule):
         paid = request.pension_paid_krw + request.other_eligible_pension_paid_krw
+        total_known = request.non_credit_pension_paid_krw is not None
+        total_paid = paid + (request.non_credit_pension_paid_krw or 0)
         eligible = min(min(request.pension_paid_krw, rule.pension_credit_ceiling_krw) + request.other_eligible_pension_paid_krw,
                        rule.combined_credit_ceiling_krw)
         income = request.employment_income_krw if request.income_basis == "employment" else request.comprehensive_income_krw
@@ -199,10 +207,12 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
         if threshold is None:
             return {"status": "needs_rule", "year": request.as_of.year, "reason": "income_threshold_missing"}
         rate = None if not income else rule.lower_income_credit_bps if income <= threshold else rule.regular_credit_bps
-        excess = {"contribution_krw": max(0, paid - rule.contribution_limit_krw),
+        excess = {"contribution_krw": max(0, total_paid - rule.contribution_limit_krw),
                   "pension_credit_krw": max(0, request.pension_paid_krw - rule.pension_credit_ceiling_krw),
                   "combined_credit_krw": max(0, min(request.pension_paid_krw, rule.pension_credit_ceiling_krw) + request.other_eligible_pension_paid_krw - rule.combined_credit_ceiling_krw)}
-        return {"status": "estimated", "rule": provenance, "remaining_contribution_krw": max(0, rule.contribution_limit_krw - paid),
+        return {"status": "estimated", "rule": provenance,
+                "remaining_contribution_krw": max(0, rule.contribution_limit_krw - total_paid) if total_known else None,
+                "contribution_total_known": total_known, "non_credit_pension_paid_krw": request.non_credit_pension_paid_krw,
                 "eligible_credit_base_krw": eligible, "estimated_credit_krw": None if rate is None else round_won(Decimal(eligible) * rate / 10_000),
                 "income_required": rate is None, "excess": excess, "limit_exceeded": any(excess.values())}
     raise ValueError("Tax rule and request types differ")

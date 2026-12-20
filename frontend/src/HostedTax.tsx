@@ -5,7 +5,8 @@ import { useHostedStatus } from './hostedState'
 type Estimate = {
   status: 'needs_rule' | 'estimated', year?: number, reason?: string,
   rule?: { id: string, version: string, official_source: string, legal_basis: string, verified_at: string },
-  remaining_contribution_krw?: number, earliest_exit?: string, term_met?: boolean, estimated_tax_krw?: number | null,
+  remaining_contribution_krw?: number | null, earliest_exit?: string, term_met?: boolean, estimated_tax_krw?: number | null,
+  contribution_total_known?: boolean, non_credit_pension_paid_krw?: number | null,
   eligible_credit_base_krw?: number, estimated_credit_krw?: number | null, income_required?: boolean,
   excess?: Record<string, number>, limit_exceeded?: boolean,
 }
@@ -13,7 +14,7 @@ type Catalog = { status: string, years: number[], rejected_count: number, rules:
 type Account = { id: string, name: string, type: string, opened: string, isa_variant: string | null }
 const inputs = {
   isa: [['paid_current_krw', '올해 납입액'], ['lifetime_paid_krw', '전체 납입액'], ['eligible_carry_krw', '확인한 이월 한도'], ['eligible_net_gain_krw', '과세 대상 손익 통산액']],
-  pension: [['employment_income_krw', '총급여'], ['comprehensive_income_krw', '종합소득금액'], ['pension_paid_krw', '올해 연금저축 납입액'], ['other_eligible_pension_paid_krw', '올해 IRP·DC의 공제 대상 추가 납입액']],
+  pension: [['employment_income_krw', '총급여'], ['comprehensive_income_krw', '종합소득금액'], ['pension_paid_krw', '올해 연금저축의 공제 신청 대상 납입액'], ['other_eligible_pension_paid_krw', '올해 IRP·DC의 공제 대상 추가 납입액'], ['non_credit_pension_paid_krw', '올해 공제 제외 추가 납입액 (위 두 금액에 포함하지 않은 금액, 선택)']],
 }
 const won = (amount: number) => amount.toLocaleString('ko-KR') + '원'
 const reasons: Record<string, string> = { missing_catalog: '관리자가 세제 규칙 카탈로그를 아직 설정하지 않았습니다.', no_valid_rules: '사용할 수 있는 유효 규칙이 없습니다.', year_unavailable: '입력한 연도·유형의 규칙이 없습니다.', future_verification: '확인일이 미래인 규칙은 아직 사용할 수 없습니다.', income_threshold_missing: '종합소득 판정 기준이 규칙에 없어 관리자 확인이 필요합니다.' }
@@ -86,8 +87,9 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
             <label>확인한 ISA 가입 유형<select name="variant" required value={draft.variant ?? ''} onChange={event => set('variant', event.target.value)}><option value="">유형 확인 필요</option><option value="standard">일반형</option><option value="reduced">서민형·농어민형</option></select></label>
           </>}
           {kind === 'pension' && <label>소득 판정 기준<select value={draft.income_basis ?? 'employment'} onChange={event => set('income_basis', event.target.value)}><option value="employment">근로소득 총급여</option><option value="comprehensive">종합소득금액</option></select></label>}
+          {kind === 'pension' && <p>공제 제외 추가 납입액은 위 두 입력에 포함하지 않은 개인 납입액입니다. 없음을 확인했으면 0원을 입력하세요. 미입력 시 전체 납입 여력을 계산하지 않습니다. 사용자 부담이 아닌 회사 납입액은 제외합니다.</p>}
           {inputs[kind].map(([field, label]) => <label key={field}>{label} (원)<input type="number" name={field}
-            value={draft[field] ?? ''} onChange={event => set(field, event.target.value)} required={!['employment_income_krw', 'comprehensive_income_krw'].includes(field)}
+            value={draft[field] ?? ''} onChange={event => set(field, event.target.value)} required={!['employment_income_krw', 'comprehensive_income_krw', 'non_credit_pension_paid_krw'].includes(field)}
             min={field === 'eligible_net_gain_krw' ? -100_000_000_000 : 0} max={100_000_000_000} /></label>)}
           <button className="primary" disabled={busy}>세제 예상액 계산</button>
         </fieldset>
@@ -95,7 +97,8 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
       {error && <p role="alert" className="error">{error}</p>}
       {result?.status === 'needs_rule' && <p role="status"><span>{result.year}년에 사용할 검증된 규칙이 없습니다.</span>{result.reason && ' · ' + (reasons[result.reason] ?? '관리자 확인이 필요합니다.')}</p>}
       {result?.rule && <div role="status">
-        <p>남은 납입액 {won(result.remaining_contribution_krw!)}</p>
+        {typeof result.remaining_contribution_krw === 'number' ? <p>남은 납입액 {won(result.remaining_contribution_krw)}</p> : <p>전체 납입 여력 · 공제 제외 납입액 확인 필요</p>}
+        {result.contribution_total_known !== undefined && <p>공제 제외 납입액 · {typeof result.non_credit_pension_paid_krw === 'number' ? won(result.non_credit_pension_paid_krw) : '미확인'}</p>}
         {result.earliest_exit && <p>의무기간 기준일 {result.earliest_exit} · {result.term_met ? '기간 충족' : '기간 미충족'}</p>}
         {typeof result.estimated_tax_krw === 'number' && <p>예상 세액 {won(result.estimated_tax_krw)}</p>}
         {typeof result.eligible_credit_base_krw === 'number' && <p>공제 대상 납입액 {won(result.eligible_credit_base_krw)} · {typeof result.estimated_credit_krw === 'number' ? '예상 공제액 ' + won(result.estimated_credit_krw) : '소득 입력 필요'}</p>}
