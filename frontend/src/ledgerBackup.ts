@@ -14,3 +14,12 @@ export function decodeLedgerJson(bytes: ArrayBuffer): string {
   if (text.includes('\uFFFD')) throw new Error('JSON에 손상 대체 문자가 있습니다. 원본 인코딩을 확인하세요.')
   return text
 }
+
+export function parseLedgerJson(text: string): unknown {
+  return JSON.parse(text, (key, value) => {
+    if (key.includes('\uFFFD') || typeof value === 'string' && value.includes('\uFFFD')) {
+      throw new Error('JSON에 손상 대체 문자가 있습니다. 원본 인코딩을 확인하세요.')
+    }
+    return value
+  })
+}

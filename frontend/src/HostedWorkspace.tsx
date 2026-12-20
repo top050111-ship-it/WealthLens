@@ -9,7 +9,7 @@ import WorkspaceRecovery from './WorkspaceRecovery'
 import { api, ApiError, errorMessage } from './hostedApi'
 import { csvHeader, decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
 import { HostedState, sessionExpiredEvent, sessionStarted, useHostedStatus } from './hostedState'
-import { csvBytesLimit, decodeLedgerJson, jsonBytes, ledgerBytesLimit, sizeMessage } from './ledgerBackup'
+import { csvBytesLimit, decodeLedgerJson, jsonBytes, ledgerBytesLimit, parseLedgerJson, sizeMessage } from './ledgerBackup'
 
 import { csvChange, itemError, journalLimit, ledgerDiff, ledgerPanes as panes, referencedCount, rowKey, workbookError, type Pane, type Quote, type Values, type Workbook } from './ledgerDraft'
 
@@ -250,6 +250,7 @@ function Ledger({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [previewNotice, setPreviewNotice] = useState('')
   const [importAccount, setImportAccount] = useState('')
   const [exporting, setExporting] = useState(false)
   const [replaceCsv, setReplaceCsv] = useState(false)
@@ -271,7 +272,7 @@ function Ledger({ active }: { active: boolean }) {
   const rootError = book ? workbookError(book) : ''
 
   function invalidatePreviews() {
-    if (restored || imported) setNotice('입력 변경됨 · 파일 미리보기를 취소했습니다. 파일을 다시 선택해 검증하세요.')
+    if (restored || imported) setPreviewNotice('입력 변경됨 · 파일 미리보기를 취소했습니다. 파일을 다시 선택해 검증하세요.')
     setRestored(undefined); setImported(undefined)
   }
   function changeBook(value: Workbook) { invalidatePreviews(); setFieldErrors([]); setBook(value) }
@@ -297,6 +298,7 @@ function Ledger({ active }: { active: boolean }) {
       setFormDirty(false)
       setEditorKey(key => key + 1)
       setUndoBook(undefined)
+      setPreviewNotice('')
       setRestored(undefined)
       setImported(undefined)
       setConflict(undefined)
@@ -320,6 +322,7 @@ function Ledger({ active }: { active: boolean }) {
       setConflict(undefined)
       setFieldErrors([])
       setNotice('장부를 저장했습니다.')
+      setPreviewNotice('')
       setUndoBook(undefined)
     } catch (reason) {
       failure(reason)
@@ -334,6 +337,7 @@ function Ledger({ active }: { active: boolean }) {
     if (!file || !book) return
     setError('')
     setNotice('')
+    setPreviewNotice('')
     setRestored(undefined)
     setImported(undefined)
     setBusy(true)
@@ -346,7 +350,7 @@ function Ledger({ active }: { active: boolean }) {
         if (!book.accounts.some(row => row.id === importAccount)) throw new Error('먼저 가져올 계좌를 선택하세요.')
         setImported(await parseLedgerCsv(text, importAccount, book.as_of))
       } else {
-        const backup = JSON.parse(text)
+        const backup = parseLedgerJson(text)
         const payload = { revision: saved?.revision ?? null, workspace: backup }
         if (jsonBytes(payload) > ledgerBytesLimit) throw new Error('검증 요청이 너무 큽니다. ' + sizeMessage(jsonBytes(payload), ledgerBytesLimit))
         const validation = await api<{ workspace: Workbook, journal_conflict: boolean, revision: string | null }>('/workspace/validate', 'POST', payload)
@@ -392,6 +396,7 @@ function Ledger({ active }: { active: boolean }) {
     {dirty && <p role="status">장부 · 저장되지 않은 변경이 있습니다.{formDirty && ' 편집 중인 항목을 초안에 반영하거나 편집을 취소하세요.'}</p>}
     {(error || notice) && <p ref={feedback} tabIndex={-1} className={error ? 'error' : ''} role={error ? 'alert' : 'status'}>{error || notice}</p>}
     {rootError && <p role="alert" className="error">{rootError}</p>}
+    {previewNotice && <p role="status">{previewNotice}</p>}
     {saved?.summary && <SummaryView summary={saved.summary} />}
     {book ? <fieldset className="hosted-book" disabled={busy}>
       <div className="panel hosted-panel hosted-settings">

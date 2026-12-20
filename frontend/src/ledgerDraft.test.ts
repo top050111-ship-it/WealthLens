@@ -48,6 +48,13 @@ test('B7 already restored journal branches add no duplicate rows', () => {
   const base = { ...book(), journal: [original, restored] }
   expect(ledgerDiff(base, { ...book(), journal: [{ ...original, title: 'restored' }] }).find(row => row.pane === 'journal')?.added).toBe(0)
 })
+test('B7 diff counts divergent extensions against the accumulated branch history', () => {
+  const original = { id: 'original', version: 1, title: 'original' }
+  const branch = { ...original, id: 'branch', restored_from: 'original', title: 'restored' }
+  const base = { ...book(), journal: [original, branch] }
+  const incoming = ['a', 'b'].flatMap(id => [{ ...branch, id }, { ...branch, id, version: 2, title: id }])
+  expect(ledgerDiff(base, { ...book(), journal: incoming }).find(row => row.pane === 'journal')?.added).toBe(3)
+})
 test('journal conflict diff previews preservation plus a full divergent branch', () => {
   const entry = { id: 'journal', version: 1, title: '합성' }
   const base = { ...book(), journal: [entry, { ...entry, version: 2 }] }

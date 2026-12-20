@@ -47,3 +47,23 @@ def test_b7_restoring_a_branch_twice_is_idempotent_and_extends_existing_branch()
     extended, forks = merge_journal(merged, incoming + [dict(incoming[0], version=2)])
     assert forks == [] and len(extended) == 3
     assert extended[-1]['id'] == merged[-1]['id']
+
+
+def test_b7_multiple_divergent_extensions_use_the_accumulated_history():
+    from uuid import uuid4
+    from app.workspace import merge_journal
+    from app.ledger import Workspace
+    from test_hosted import workbook
+    data = workbook()
+    original = data['journal'][0]
+    branch = dict(original, id=str(uuid4()), restored_from=original['id'], hypothesis='합성 분기')
+    incoming = []
+    for conclusion in ('supported', 'refuted'):
+        identity = str(uuid4())
+        incoming.extend([dict(branch, id=identity), dict(branch, id=identity, version=2, conclusion=conclusion)])
+    published = [original, branch]
+    merged, _ = merge_journal(published, incoming)
+    Workspace.model_validate(dict(data, journal=merged))
+    assert len(merged) == 5 and merged[:2] == published
+    again, forks = merge_journal(merged, incoming)
+    assert again == merged and forks == []

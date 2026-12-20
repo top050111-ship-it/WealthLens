@@ -28,19 +28,30 @@ export function ledgerDiff(base: Workbook, next: Workbook) {
         for (const entry of entries) result.set(String(entry.id), [...(result.get(String(entry.id)) ?? []), entry])
         return result
       }
-      const stored = groups(base.journal)
+      const stored = new Map<string | symbol, Values[]>(groups(base.journal))
       let added = 0
       for (const [id, entries] of groups(next.journal)) {
         const published = stored.get(id) ?? []
         const common = Math.min(published.length, entries.length)
-        if (same(published.slice(0, common), entries.slice(0, common)) && !entries[0].restored_from) {
-          added += Math.max(0, entries.length - published.length)
+        const aligned = same(published.slice(0, common), entries.slice(0, common))
+        if (aligned && !entries[0].restored_from) {
+          const additions = entries.slice(published.length)
+          added += additions.length
+          stored.set(id, published.concat(additions))
         } else {
           const source = entries[0].restored_from ?? id
           const content = (entry: Values) => Object.fromEntries(Object.entries(entry).filter(([key]) => !['id', 'restored_from'].includes(key)))
-          const branch = [...stored.values()].find(rows => rows[0].restored_from === source &&
+          const branch = [...stored.entries()].find(([, rows]) => rows[0].restored_from === source &&
             same(rows.slice(0, Math.min(rows.length, entries.length)).map(content), entries.slice(0, Math.min(rows.length, entries.length)).map(content)))
-          added += branch ? Math.max(0, entries.length - branch.length) : entries.length
+          if (branch) {
+            const additions = entries.slice(branch[1].length).map(row => ({ ...row, id: branch[1][0].id, restored_from: source }))
+            added += additions.length
+            stored.set(branch[0], branch[1].concat(additions))
+          } else {
+            const additions = aligned ? entries.slice(published.length) : entries.map(row => ({ ...row, restored_from: source }))
+            added += additions.length
+            stored.set(aligned ? id : Symbol('branch'), (aligned ? published : []).concat(additions))
+          }
         }
       }
       return { pane, added, changed: 0, removed: 0 }
