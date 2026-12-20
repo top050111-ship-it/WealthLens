@@ -10,6 +10,8 @@ from psycopg.rows import dict_row
 from psycopg.conninfo import conninfo_to_dict
 
 migration_directory = Path(__file__).with_name("migrations")
+API_STATEMENT_TIMEOUT_MS = 15_000
+MAINTENANCE_STATEMENT_TIMEOUT_MS = 120_000
 
 
 def migrations():
@@ -29,9 +31,11 @@ class HostedConfig:
     def session_cookie(self):
         return "__Host-wealthlens_session" if self.secure_cookie else "wealthlens_dev_session"
 
-    def connect(self):
-        validate_dsn(self.database_url)
-        return psycopg.connect(self.database_url, connect_timeout=3, row_factory=dict_row, options="-c statement_timeout=15000 -c lock_timeout=3000")
+    def connect(self, *, maintenance=False):
+        settings = validate_dsn(self.database_url)
+        timeout = MAINTENANCE_STATEMENT_TIMEOUT_MS if maintenance else API_STATEMENT_TIMEOUT_MS
+        settings.update(connect_timeout=3, row_factory=dict_row, options=f"-c statement_timeout={timeout} -c lock_timeout=3000")
+        return psycopg.connect(**settings)
 
 
 def hosted_config() -> HostedConfig | None:
@@ -67,15 +71,22 @@ def validate_dsn(dsn: str):
         settings = conninfo_to_dict(dsn)
     except psycopg.Error:
         raise ValueError("유효한 PostgreSQL 연결 설정이 필요합니다.") from None
+    # Service files can hide connection destinations. Require an inspectable DSN instead.
+    if settings.get("service") or os.environ.get("PGSERVICE"):
+        raise ValueError("PostgreSQL service 대신 명시적인 연결 설정을 사용하세요.")
+    for key, variable in (("host", "PGHOST"), ("hostaddr", "PGHOSTADDR"), ("sslmode", "PGSSLMODE")):
+        if not settings.get(key) and os.environ.get(variable):
+            settings[key] = os.environ[variable]
     hosts = (settings.get("host") or "").split(",") + (settings.get("hostaddr") or "").split(",")
     remote = any(host and host not in {"localhost", "127.0.0.1", "::1"} and not host.startswith("/") for host in hosts)
     if remote and settings.get("sslmode") != "verify-full":
         raise ValueError("원격 PostgreSQL에는 sslmode=verify-full이 필요합니다.")
+    return settings
 
 
 def migrate(config: HostedConfig):
     """Install pending schema versions in a transaction using the migration role."""
-    with config.connect() as db:
+    with config.connect(maintenance=True) as db:
         db.execute("SELECT pg_advisory_xact_lock(814071, 1445)")
         db.execute("CREATE SCHEMA IF NOT EXISTS wealthlens")
         db.execute(

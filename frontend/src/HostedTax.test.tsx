@@ -5,6 +5,16 @@ import { afterEach, expect, test, vi } from 'vitest'
 import HostedTax from './HostedTax'
 const catalog = { status: 'available', years: [2026], rules: [{ kind: 'isa', year: 2026, version: 'synthetic' }], rejected_count: 0, future_verified_years: [] }
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+test('B14 partial-year rules show one available year and separate effective periods', async () => {
+  const rules = [{ kind: 'isa', year: 2024, version: 'a', effective_from: '2024-01-01', effective_to: '2024-06-30' },
+    { kind: 'isa', year: 2024, version: 'b', effective_from: '2024-07-01', effective_to: '2024-12-31' }]
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('/tax/rules') ? { ...catalog, years: [2024], rules } : { revision: null, summary: null, workspace: null }))
+  const user = userEvent.setup(); render(<HostedTax />)
+  await screen.findByText('사용 가능한 연도: 2024')
+  expect(screen.getByText(/2024-01-01 ~ 2024-06-30/)).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: '연금저축·IRP·DC' }))
+  expect((screen.getByLabelText('종합소득금액 (원)') as HTMLInputElement).disabled).toBe(true)
+})
 async function setup(status: 'needs_rule' | 'estimated' | 'unavailable') {
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.endsWith('/tax/rules')) return status === 'unavailable' ? Response.json({ detail: '합성 규칙 조회 실패' }, { status: 503 }) : Response.json(catalog)

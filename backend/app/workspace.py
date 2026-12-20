@@ -132,11 +132,11 @@ def delete_account(data: DeleteAccount, request: Request, owner: Owner, cfg: Con
     limit(cfg, request, "delete", str(owner))
     password = normalize_password(data.password.get_secret_value())
     if len(password) > 128:
-        raise HTTPException(403, "계정 암호를 확인하세요.")
+        raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
     with cfg.connect() as db:
         account = db.execute("SELECT email, password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
         if not account or not passwords.verify(password, account["password_hash"]):
-            raise HTTPException(403, "계정 암호를 확인하세요.")
+            raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
         db.execute("DELETE FROM wealthlens.access_codes WHERE email = %s", (account["email"],))
         db.execute("DELETE FROM wealthlens.accounts WHERE id = %s", (owner,))
 
@@ -150,15 +150,32 @@ def merge_journal(published: list, incoming: list):
     for item in incoming:
         restored[item["id"]].append(item)
     merged, forks = list(published), []
+    def append(identity, entries):
+        additions = list(entries)
+        merged.extend(additions)
+        stored[identity].extend(additions)
     for identity, entries in restored.items():
         previous = stored.get(identity, [])
         common = min(len(previous), len(entries))
-        if previous[:common] == entries[:common]:
-            merged.extend(entries[len(previous):])
+        aligned = previous[:common] == entries[:common]
+        if aligned and not entries[0].get("restored_from"):
+            append(identity, entries[len(previous):])
         else:
+            source = entries[0].get("restored_from") or identity
+            def content(item):
+                return {key: value for key, value in item.items() if key not in ("id", "restored_from")}
+            branch_entries = next((rows for rows in stored.values() if rows[0].get("restored_from") == source and
+                                   [content(item) for item in rows[:min(len(rows), len(entries))]] ==
+                                   [content(item) for item in entries[:min(len(rows), len(entries))]]), None)
+            if branch_entries:
+                append(branch_entries[0]["id"], (dict(item, id=branch_entries[0]["id"], restored_from=source) for item in entries[len(branch_entries):]))
+                continue
+            if aligned:
+                append(identity, entries[len(previous):])
+                continue
             branch = str(uuid4())
-            forks.append({"source_id": identity, "restored_id": branch})
-            merged.extend(dict(item, id=branch, restored_from=identity) for item in entries)
+            forks.append({"source_id": source, "restored_id": branch})
+            append(branch, (dict(item, id=branch, restored_from=source) for item in entries))
     return merged, forks
 
 

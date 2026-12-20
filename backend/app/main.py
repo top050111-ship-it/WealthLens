@@ -58,7 +58,20 @@ async def validation_error(request: Request, error: RequestValidationError):
     if hosted_path(request.url.path):
         if request.url.path.startswith("/api/v1/"):
             # Only locations and reasons leave this dry-run endpoint, never inputs or ctx.
-            return JSONResponse({"detail": "장부 백업 검증에 실패했습니다.", "errors": [
+            path = request.url.path
+            if path == "/api/v1/workspace/validate":
+                context = "장부 백업"
+            elif path.startswith("/api/v1/workspace"):
+                context = "장부 입력"
+            elif path.startswith("/api/v1/forecasts"):
+                context = "전망 입력"
+            elif path.startswith("/api/v1/tax/"):
+                context = "세제 입력"
+            elif path.startswith("/api/v1/auth/"):
+                context = "인증 입력"
+            else:
+                context = "계정 입력"
+            return JSONResponse({"detail": context + " 검증에 실패했습니다.", "errors": [
                 {"path": list(item["loc"]), "reason": item["msg"]} for item in error.errors()
             ]}, status_code=422)
         return JSONResponse({"detail": "입력 형식을 확인하세요."}, status_code=422)

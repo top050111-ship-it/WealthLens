@@ -4,6 +4,15 @@ export const ledgerPanes = ['accounts', 'assets', 'buckets', 'liabilities', 'dep
 export type Pane = typeof ledgerPanes[number]
 export type Workbook = Record<Pane, Values[]> & { version: 1, as_of: string, spending_krw: number | null, concentration_bps: number | null }
 export const journalLimit = 500
+export const paneLimits: Record<Pane, number> = { accounts: 100, buckets: 100, assets: 200, liabilities: 100, deposits: 100, journal: journalLimit }
+export function workbookError(book: Workbook) {
+  const day = new Date(book.as_of + 'T00:00:00Z')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(book.as_of) || book.as_of < '0001-01-01' || !Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== book.as_of) return '기준일을 확인하세요.'
+  if (book.spending_krw !== null && (!Number.isSafeInteger(book.spending_krw) || book.spending_krw < 0 || book.spending_krw > 100_000_000_000)) return '생활비는 0~100,000,000,000원의 정수여야 합니다.'
+  if (book.concentration_bps !== null && (!Number.isSafeInteger(book.concentration_bps) || book.concentration_bps < 0 || book.concentration_bps > 10000)) return '집중도는 0~10000bp의 정수여야 합니다.'
+  for (const pane of ledgerPanes) if (book[pane].length > paneLimits[pane]) return `${pane}: 최대 ${paneLimits[pane]}개까지 입력하세요.`
+  return ''
+}
 export const rowKey = (pane: Pane, row: Values) => String(pane === 'deposits' ? row.asset_id : row.id) + (pane === 'journal' ? ':' + row.version : '')
 const same = (a: unknown, b: unknown): boolean => {
   if (a === b) return true
@@ -19,12 +28,31 @@ export function ledgerDiff(base: Workbook, next: Workbook) {
         for (const entry of entries) result.set(String(entry.id), [...(result.get(String(entry.id)) ?? []), entry])
         return result
       }
-      const stored = groups(base.journal)
+      const stored = new Map<string | symbol, Values[]>(groups(base.journal))
       let added = 0
       for (const [id, entries] of groups(next.journal)) {
         const published = stored.get(id) ?? []
         const common = Math.min(published.length, entries.length)
-        added += same(published.slice(0, common), entries.slice(0, common)) ? Math.max(0, entries.length - published.length) : entries.length
+        const aligned = same(published.slice(0, common), entries.slice(0, common))
+        if (aligned && !entries[0].restored_from) {
+          const additions = entries.slice(published.length)
+          added += additions.length
+          stored.set(id, published.concat(additions))
+        } else {
+          const source = entries[0].restored_from ?? id
+          const content = (entry: Values) => Object.fromEntries(Object.entries(entry).filter(([key]) => !['id', 'restored_from'].includes(key)))
+          const branch = [...stored.entries()].find(([, rows]) => rows[0].restored_from === source &&
+            same(rows.slice(0, Math.min(rows.length, entries.length)).map(content), entries.slice(0, Math.min(rows.length, entries.length)).map(content)))
+          if (branch) {
+            const additions = entries.slice(branch[1].length).map(row => ({ ...row, id: branch[1][0].id, restored_from: source }))
+            added += additions.length
+            stored.set(branch[0], branch[1].concat(additions))
+          } else {
+            const additions = aligned ? entries.slice(published.length) : entries.map(row => ({ ...row, restored_from: source }))
+            added += additions.length
+            stored.set(aligned ? id : Symbol('branch'), (aligned ? published : []).concat(additions))
+          }
+        }
       }
       return { pane, added, changed: 0, removed: 0 }
     }
@@ -60,6 +88,7 @@ export function referencedCount(book: Workbook, pane: Pane, row: Values) {
   return 0
 }
 export function itemError(book: Workbook, pane: Pane, item: Values, editing?: Values) {
+  if ((!editing || pane === 'journal') && book[pane].length >= paneLimits[pane]) return `${pane}: 최대 ${paneLimits[pane]}개까지 입력하세요.`
   for (const [field, value] of Object.entries(item)) {
     if (typeof value === 'string' && /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value)) return `${field}: 제어문자는 사용할 수 없습니다.`
     if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0 || value > (field.endsWith('_bps') ? 10000 : field === 'version' ? 200 : 100_000_000_000))) return `${field}: 입력 상한을 확인하세요.`

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import HostedWorkspace from './HostedWorkspace'
@@ -58,7 +58,8 @@ function unload() {
 }
 function backupFile(value: object) {
   const text = JSON.stringify(value), file = new File([text], 'synthetic.json', { type: 'application/json' })
-  Object.defineProperty(file, 'text', { value: async () => text }); return file
+  Object.defineProperty(file, 'text', { value: async () => text })
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(text).buffer }); return file
 }
 async function fillTax(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('세제 기준일'), '2026-12-20')
@@ -219,6 +220,87 @@ test('validated backup previews all counts, date and journal warning, and undo r
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('456')
   await user.click(button('백업 적용 되돌리기'))
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+})
+
+test('B1 editing inputs invalidates a validated backup preview', async () => {
+  const user = await start()
+  await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile(blank()))
+  await screen.findByRole('button', { name: '백업을 초안에 적용' })
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '12345')
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('12345')
+  expect(document.activeElement).toBe(screen.getByLabelText('월 생활비 (원)'))
+  expect(screen.queryByRole('button', { name: '백업을 초안에 적용' })).toBeNull()
+  expect(screen.getByText(/입력 변경됨/)).toBeTruthy()
+})
+
+test('B5 successful save removes the backup undo action', async () => {
+  const user = await start()
+  await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile({ ...blank(), spending_krw: 456 }))
+  await user.click(await screen.findByRole('button', { name: '백업을 초안에 적용' }))
+  expect(button('백업 적용 되돌리기')).toBeTruthy()
+  await user.click(button('장부 저장'))
+  await screen.findByText('장부를 저장했습니다.')
+  expect(screen.queryByRole('button', { name: '백업 적용 되돌리기' })).toBeNull()
+})
+
+test('B5 CSV uses its own undo label and save removes it', async () => {
+  saved = { revision: 'r', summary: null, workspace: { ...blank(), accounts: [{ id: 'a', name: '합성', institution: '합성', type: 'general', opened: '2020-01-01', maturity: null }] } }
+  const user = await start()
+  await user.selectOptions(screen.getByLabelText('가져올 CSV의 계좌'), 'a')
+  const text = 'asset_code,name,type,currency,minor_value,valuation_date\nSYN,합성 현금,cash,KRW,1,2026-12-20\n'
+  const file = new File([text], 'synthetic.csv', { type: 'text/csv' })
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(text).buffer })
+  await user.upload(screen.getByLabelText('자산 CSV'), file)
+  await user.click(await screen.findByRole('button', { name: 'CSV를 초안에 적용' }))
+  expect(await screen.findByRole('button', { name: 'CSV 적용 되돌리기' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '백업 적용 되돌리기' })).toBeNull()
+  await user.click(button('장부 저장'))
+  await screen.findByText('장부를 저장했습니다.')
+  expect(screen.queryByRole('button', { name: 'CSV 적용 되돌리기' })).toBeNull()
+})
+
+test('B6 editing clears obsolete 422 field locations', async () => {
+  saved = { revision: 'r', summary: null, workspace: { ...blank(), accounts: [{ id: 'a', name: '합성', institution: '합성', type: 'general', opened: '2020-01-01', maturity: null }] } }
+  const user = await start()
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT' ? Response.json({ detail: 'synthetic 422', errors: [{ path: ['body', 'workspace', 'accounts', 0, 'name'], reason: 'synthetic' }] }, { status: 422 }) : undefined
+  await user.click(button('장부 저장')); await screen.findByRole('alert')
+  await user.click(button('수정'))
+  await user.type(screen.getByLabelText('이름'), '수정')
+  expect(screen.getByLabelText('이름').getAttribute('aria-invalid')).toBe('false')
+})
+
+test('B6 removing a row cannot move its old 422 marker onto the next row', async () => {
+  const row = { id: 'a', name: '첫 합성 계좌', institution: '합성', type: 'general', opened: '2020-01-01', maturity: null }
+  saved = { revision: 'r', summary: null, workspace: { ...blank(), accounts: [row, { ...row, id: 'b', name: '둘째 합성 계좌' }] } }
+  const user = await start()
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT' ? Response.json({ detail: 'synthetic', errors: [{ path: ['body', 'workspace', 'accounts', 0, 'name'], reason: 'synthetic' }] }, { status: 422 }) : undefined
+  await user.click(button('장부 저장')); await screen.findByRole('alert')
+  await user.click(screen.getAllByRole('button', { name: '제거' })[0])
+  expect(screen.getByText('둘째 합성 계좌', { selector: 'strong' }).closest('li')?.classList.contains('invalid-row')).toBe(false)
+})
+
+test('B9 invalid root values block save before network submission', async () => {
+  const user = await start()
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '100000000001')
+  expect((button('장부 저장') as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('생활비')
+  expect(requests.filter(row => row.method === 'PUT')).toHaveLength(0)
+})
+
+test('B2 failed forecast polling retries and provides manual refresh', async () => {
+  const user = userEvent.setup(); const view = render(<HostedForecast />)
+  await user.click(button('전망 실행'))
+  await waitFor(() => expect((button('전망 실행') as HTMLButtonElement).disabled).toBe(false))
+  override = url => url.endsWith('/forecasts/job') ? Response.json({ detail: 'synthetic poll failure' }, { status: 500 }) : undefined
+  vi.useFakeTimers(); view.rerender(<HostedForecast active={false} />); view.rerender(<HostedForecast />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
+  expect(screen.getByText(/자동으로 다시 조회/)).toBeTruthy()
+  expect(button('선택 작업 새로고침')).toBeTruthy()
+  override = () => undefined
+  const count = requests.length
+  await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
+  expect(requests.length).toBeGreaterThan(count)
+  expect(screen.queryByText(/자동으로 다시 조회/)).toBeNull()
 })
 
 test('oversized backup reports current and allowed bytes before network validation', async () => {

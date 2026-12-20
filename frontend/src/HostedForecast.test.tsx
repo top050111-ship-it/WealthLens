@@ -32,6 +32,29 @@ test('rounding guards and fractions distinguish rare outcomes from zero and cert
   expect(percentage(10000, 10000)).toBe('100.0%')
 })
 
+test('B12 sensitivity clamps a return above the API limit and explains the clamp', async () => {
+  let submitted: typeof plan | undefined
+  const extreme = { ...plan, assets: [{ ...plan.assets[0], annual_return_bps: 9950 }] }
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (options.method === 'POST') { submitted = JSON.parse(String(options.body)); return Response.json({ ...job, input: submitted }) }
+    return Response.json(url.endsWith('/forecasts') ? [job] : { ...job, input: extreme })
+  })
+  render(<HostedForecast />)
+  fireEvent.click(await screen.findByRole('button', { name: '열기' })); await screen.findByText(/작업 synthetic-job/)
+  fireEvent.click(screen.getByRole('button', { name: '위험 자산 수익률 +1%p' }))
+  await waitFor(() => expect(submitted).toBeDefined())
+  expect(submitted?.assets[0].annual_return_bps).toBe(10000)
+  expect(screen.getByText(/상한.*조정/)).toBeTruthy()
+})
+
+test('B13 comparison includes successes and total paths', async () => {
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('/forecasts') ? [job] : job))
+  render(<HostedForecast />)
+  fireEvent.click(await screen.findByRole('button', { name: '열기' })); await screen.findByText(/작업 synthetic-job/)
+  fireEvent.click(screen.getByRole('button', { name: '비교로 지정' }))
+  expect((await screen.findByText(/비교 작업/)).textContent).toContain('(1000/1000)')
+})
+
 test('late list responses cannot replace the list refreshed after an operation', async () => {
   let finish!: (response: Response) => void, reads = 0
   vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {

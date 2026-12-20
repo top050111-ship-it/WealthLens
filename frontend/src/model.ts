@@ -149,7 +149,7 @@ export function adjust(p: Plan, basis: Basis, age: number) {
 export function money(value: number) {
   if (value > 0 && value < 1) return Math.round(value * 10000).toLocaleString('ko-KR')
   value = Math.round(value)
-  if (value >= 100000000) return `${(value / 100000000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}조`
+  if (Math.round(value / 10000 * 100) / 100 >= 10000) return `${(value / 100000000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}조`
   if (value >= 10000) return `${(value / 10000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}억`
   return `${Math.round(value).toLocaleString('ko-KR')}만`
 }

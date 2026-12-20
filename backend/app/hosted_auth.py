@@ -273,7 +273,7 @@ def verify_account_password(cfg: HostedConfig, owner: UUID, password: SecretStr)
         account = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s", (owner,)).fetchone()
     normalized = normalize_password(password.get_secret_value())
     if len(normalized) > 128 or not account or not passwords.verify(normalized, account["password_hash"]):
-        raise HTTPException(403, "계정 암호를 확인하세요.")
+        raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
 
 
 def owner_limit(cfg: HostedConfig, owner: UUID, action: str, maximum=30):
@@ -301,11 +301,11 @@ def change_password(data: ChangePassword, request: Request, response: Response, 
     new_password = checked_password(data.new_password)
     current_password = normalize_password(data.password.get_secret_value())
     if len(current_password) > 128:
-        raise HTTPException(403, "현재 계정 암호를 확인하세요.")
+        raise HTTPException(403, "현재 계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
     with cfg.connect() as db:
         account = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
         if not account or not passwords.verify(current_password, account["password_hash"]):
-            raise HTTPException(403, "현재 계정 암호를 확인하세요.")
+            raise HTTPException(403, "현재 계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
         db.execute("UPDATE wealthlens.accounts SET password_hash = %s WHERE id = %s", (passwords.hash(new_password), owner))
         db.execute("DELETE FROM wealthlens.sessions WHERE owner_id = %s", (owner,))
     response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
