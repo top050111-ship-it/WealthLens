@@ -7,11 +7,11 @@ import HostedSessions from './HostedSessions'
 import ReauthDialog from './ReauthDialog'
 import WorkspaceRecovery from './WorkspaceRecovery'
 import { api, ApiError, errorMessage } from './hostedApi'
-import { decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
+import { csvHeader, decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
 import { HostedState, sessionExpiredEvent, sessionStarted, useHostedStatus } from './hostedState'
-import { csvBytesLimit, jsonBytes, ledgerBytesLimit, sizeMessage } from './ledgerBackup'
+import { csvBytesLimit, decodeLedgerJson, jsonBytes, ledgerBytesLimit, sizeMessage } from './ledgerBackup'
 
-import { csvChange, itemError, journalLimit, ledgerDiff, ledgerPanes as panes, referencedCount, rowKey, type Pane, type Quote, type Values, type Workbook } from './ledgerDraft'
+import { csvChange, itemError, journalLimit, ledgerDiff, ledgerPanes as panes, referencedCount, rowKey, workbookError, type Pane, type Quote, type Values, type Workbook } from './ledgerDraft'
 
 type Summary = {
   known_assets_krw: number, total_debt_krw: number, net_worth_krw: number | null, cash_months: number | null
@@ -258,6 +258,7 @@ function Ledger({ active }: { active: boolean }) {
   const [imported, setImported] = useState<Values[]>()
   const [restored, setRestored] = useState<Workbook>()
   const [undoBook, setUndoBook] = useState<Workbook>()
+  const [undoKind, setUndoKind] = useState<'JSON' | 'CSV'>('JSON')
   const [journalConflict, setJournalConflict] = useState(false)
   const [baseline, setBaseline] = useState('')
   const [formDirty, setFormDirty] = useState(false)
@@ -266,12 +267,13 @@ function Ledger({ active }: { active: boolean }) {
   const notify = useHostedStatus('ledger', dirty, busy)
   const requestBytes = book && saved ? jsonBytes({ revision: saved.revision, workspace: book }) : 0
   const oversized = requestBytes > ledgerBytesLimit
+  const rootError = book ? workbookError(book) : ''
 
   function invalidatePreviews() {
     if (restored || imported) setNotice('입력 변경됨 · 파일 미리보기를 취소했습니다. 파일을 다시 선택해 검증하세요.')
     setRestored(undefined); setImported(undefined)
   }
-  function changeBook(value: Workbook) { invalidatePreviews(); setBook(value) }
+  function changeBook(value: Workbook) { invalidatePreviews(); setFieldErrors([]); setBook(value) }
 
 
   function failure(reason: unknown) {
@@ -305,7 +307,7 @@ function Ledger({ active }: { active: boolean }) {
   useEffect(() => { if (active && !book) void read() }, [active])
 
   async function save() {
-    if (!book || !saved || formDirty || oversized) return
+    if (!book || !saved || formDirty || oversized || rootError) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -317,6 +319,7 @@ function Ledger({ active }: { active: boolean }) {
       setConflict(undefined)
       setFieldErrors([])
       setNotice('장부를 저장했습니다.')
+      setUndoBook(undefined)
     } catch (reason) {
       failure(reason)
       if (reason instanceof ApiError && reason.status === 409) {
@@ -329,13 +332,15 @@ function Ledger({ active }: { active: boolean }) {
   async function selectFile(file: File | undefined, format: 'csv' | 'json') {
     if (!file || !book) return
     setError('')
+    setNotice('')
     setRestored(undefined)
     setImported(undefined)
     setBusy(true)
     try {
       const limit = format === 'json' ? ledgerBytesLimit : csvBytesLimit
       if (file.size > limit) throw new Error('파일이 너무 큽니다. ' + sizeMessage(file.size, limit))
-      const text = format === 'csv' ? decodeLedgerCsv(await file.arrayBuffer()) : await file.text()
+      const bytes = await file.arrayBuffer()
+      const text = format === 'csv' ? decodeLedgerCsv(bytes) : decodeLedgerJson(bytes)
       if (format === 'csv') {
         if (!book.accounts.some(row => row.id === importAccount)) throw new Error('먼저 가져올 계좌를 선택하세요.')
         setImported(await parseLedgerCsv(text, importAccount, book.as_of))
@@ -365,7 +370,7 @@ function Ledger({ active }: { active: boolean }) {
         setSaved(result.current); setBaseline(JSON.stringify(result.current.workspace ?? blankWorkbook()))
         setNotice(`기존 저널을 보존하고 복원 분기 ${result.forks.length}개를 병합했습니다. 내용을 확인한 뒤 저장하세요.`)
       }
-      setUndoBook(book); setBook(next); setRestored(undefined); setImported(undefined); setImportAccount(''); setEditorKey(key => key + 1); setConflict(undefined)
+      setUndoBook(book); setUndoKind('JSON'); setBook(next); setRestored(undefined); setImported(undefined); setImportAccount(''); setEditorKey(key => key + 1); setConflict(undefined)
     } catch (reason) { failure(reason) }
     finally { setBusy(false) }
   }
@@ -376,7 +381,7 @@ function Ledger({ active }: { active: boolean }) {
     setBusy(true); setError('')
     try {
       const result = await api<{ workspace: Workbook }>('/workspace/validate', 'POST', { revision: saved.revision, workspace: next })
-      setUndoBook(book); setBook(result.workspace); setImported(undefined); setEditorKey(key => key + 1)
+      setUndoBook(book); setUndoKind('CSV'); setBook(result.workspace); setImported(undefined); setEditorKey(key => key + 1)
     } catch (reason) { failure(reason) }
     finally { setBusy(false) }
   }
@@ -385,6 +390,7 @@ function Ledger({ active }: { active: boolean }) {
     <h1>내 장부</h1>
     {dirty && <p role="status">장부 · 저장되지 않은 변경이 있습니다.{formDirty && ' 편집 중인 항목을 초안에 반영하거나 편집을 취소하세요.'}</p>}
     {(error || notice) && <p ref={feedback} tabIndex={-1} className={error ? 'error' : ''} role={error ? 'alert' : 'status'}>{error || notice}</p>}
+    {rootError && <p role="alert" className="error">{rootError}</p>}
     {saved?.summary && <SummaryView summary={saved.summary} />}
     {book ? <fieldset className="hosted-book" disabled={busy}>
       <div className="panel hosted-panel hosted-settings">
@@ -394,10 +400,11 @@ function Ledger({ active }: { active: boolean }) {
         <label>집중 비중 기준 (bp)<input type="number" min={0} max={10000} value={book.concentration_bps ?? ''}
           onChange={event => changeBook({ ...book, concentration_bps: event.target.value ? event.target.valueAsNumber : null })} /></label>
       </div>
-      <BookEditor key={editorKey} book={book} change={changeBook} formChanged={dirty => { if (dirty) invalidatePreviews(); setFormDirty(dirty) }} formDirty={formDirty} published={saved?.workspace?.journal} errors={fieldErrors} />
+      <BookEditor key={editorKey} book={book} change={changeBook} formChanged={dirty => { if (dirty) { invalidatePreviews(); setFieldErrors([]) } setFormDirty(dirty) }} formDirty={formDirty} published={saved?.workspace?.journal} errors={fieldErrors} />
       <section className="panel hosted-panel">
         <h2>장부 파일 가져오기</h2>
         <p>JSON 백업은 계정 서버에서 형식과 연결을 검증합니다. 검증은 저장하지 않으며, 초안에 적용한 뒤 장부 저장을 눌러야 계정에 반영됩니다.</p>
+        <p>CSV 기대 헤더: {csvHeader}</p>
         <div className="hosted-form">
           <label>가져올 CSV의 계좌<select aria-label="가져올 CSV의 계좌" value={importAccount}
             onChange={event => { setImportAccount(event.target.value); setImported(undefined) }}>
@@ -437,8 +444,8 @@ function Ledger({ active }: { active: boolean }) {
       </section>
       {undoBook && <button className="outlined" disabled={formDirty} onClick={() => {
         if (!window.confirm('백업 적용 전 초안으로 되돌릴까요?')) return
-        setBook(undoBook); setUndoBook(undefined); setEditorKey(key => key + 1); setNotice('백업 적용 전 초안을 복원했습니다.')
-      }}>백업 적용 되돌리기</button>}
+        setBook(undoBook); setUndoBook(undefined); setEditorKey(key => key + 1); setNotice((undoKind === 'CSV' ? 'CSV' : '백업') + ' 적용 전 초안을 복원했습니다.')
+      }}>{undoKind === 'CSV' ? 'CSV 적용 되돌리기' : '백업 적용 되돌리기'}</button>}
       <p role={oversized ? 'alert' : undefined} className={oversized ? 'error' : undefined}>장부 저장 크기 · {sizeMessage(requestBytes, ledgerBytesLimit)}{oversized && ' · 허용 크기를 초과하여 저장할 수 없습니다.'}</p>
       {conflict && <section className="panel hosted-panel" aria-label="장부 충돌 복구">
         <h2>최신 저장본과 내 초안의 차이</h2>
@@ -451,7 +458,7 @@ function Ledger({ active }: { active: boolean }) {
         <button disabled={formDirty} onClick={() => { if (window.confirm('차이를 확인했으며 최신 저장본 위에 내 초안을 재적용할까요? 기존 저널은 보존합니다.')) void applyDraft(book, true) }}>최신본 위에 내 초안 재적용</button>
       </section>}
       <div className="row-actions hosted-actions">
-        <button className="primary" disabled={formDirty || oversized} onClick={save}>장부 저장</button>
+        <button className="primary" disabled={formDirty || oversized || Boolean(rootError)} onClick={save}>장부 저장</button>
         <button className="outlined" onClick={() => { if (!dirty || window.confirm('저장되지 않은 변경을 버리고 서버에 저장된 장부로 다시 읽을까요?')) void read() }}>저장본 다시 읽기</button>
         <button className="outlined" disabled={formDirty} onClick={() => setExporting(true)}>장부 파일 내려받기</button>
       </div>

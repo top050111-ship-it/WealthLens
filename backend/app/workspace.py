@@ -153,12 +153,25 @@ def merge_journal(published: list, incoming: list):
     for identity, entries in restored.items():
         previous = stored.get(identity, [])
         common = min(len(previous), len(entries))
-        if previous[:common] == entries[:common]:
+        aligned = previous[:common] == entries[:common]
+        if aligned and not entries[0].get("restored_from"):
             merged.extend(entries[len(previous):])
         else:
+            source = entries[0].get("restored_from") or identity
+            def content(item):
+                return {key: value for key, value in item.items() if key not in ("id", "restored_from")}
+            branch_entries = next((rows for rows in stored.values() if rows[0].get("restored_from") == source and
+                                   [content(item) for item in rows[:min(len(rows), len(entries))]] ==
+                                   [content(item) for item in entries[:min(len(rows), len(entries))]]), None)
+            if branch_entries:
+                merged.extend(dict(item, id=branch_entries[0]["id"], restored_from=source) for item in entries[len(branch_entries):])
+                continue
+            if aligned:
+                merged.extend(entries[len(previous):])
+                continue
             branch = str(uuid4())
-            forks.append({"source_id": identity, "restored_id": branch})
-            merged.extend(dict(item, id=branch, restored_from=identity) for item in entries)
+            forks.append({"source_id": source, "restored_id": branch})
+            merged.extend(dict(item, id=branch, restored_from=source) for item in entries)
     return merged, forks
 
 

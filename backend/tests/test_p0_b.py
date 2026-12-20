@@ -33,3 +33,17 @@ def test_b4_future_conflicts_warn_before_activation_and_quarantine_on_activation
     assert 'tax_rules_pending_conflict' in caplog.text
     activated = tax.cached_catalog(str(path), path.stat().st_mtime_ns, path.stat().st_size, date(9999, 1, 1))
     assert activated['rejected'] == 2 and activated['rules'] == []
+
+
+def test_b7_restoring_a_branch_twice_is_idempotent_and_extends_existing_branch():
+    from app.workspace import merge_journal
+    from test_hosted import workbook
+    original = workbook()['journal']
+    incoming = [dict(original[0], hypothesis='합성 분기')]
+    merged, forks = merge_journal(original, incoming)
+    assert len(forks) == 1
+    again, forks = merge_journal(merged, incoming)
+    assert again == merged and forks == []
+    extended, forks = merge_journal(merged, incoming + [dict(incoming[0], version=2)])
+    assert forks == [] and len(extended) == 3
+    assert extended[-1]['id'] == merged[-1]['id']

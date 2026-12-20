@@ -4,6 +4,10 @@ import { parseLedgerCsv } from './ledgerCsv'
 const header = 'asset_code,name,type,currency,minor_value,valuation_date'
 const csv = header + '\r\nAA,"합성, \"\"현금\"\"",cash,KRW,500,2024-12-19\r\n'
 
+test('B10 header errors include the exact expected format', async () => {
+  await expect(parseLedgerCsv('wrong,columns\n', 'synthetic', '2024-12-19')).rejects.toThrow(header)
+})
+
 test('CSV accepts quoted fields and assigns stable identifiers within the selected account', async () => {
   const rows = await parseLedgerCsv(csv, 'synthetic-account', '2024-12-19')
   expect(rows[0]).toMatchObject({ name: '합성, "현금"', type: 'cash', minor_value: 500, quote: null })

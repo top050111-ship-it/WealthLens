@@ -58,7 +58,8 @@ function unload() {
 }
 function backupFile(value: object) {
   const text = JSON.stringify(value), file = new File([text], 'synthetic.json', { type: 'application/json' })
-  Object.defineProperty(file, 'text', { value: async () => text }); return file
+  Object.defineProperty(file, 'text', { value: async () => text })
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(text).buffer }); return file
 }
 async function fillTax(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('세제 기준일'), '2026-12-20')
@@ -228,6 +229,50 @@ test('B1 editing inputs invalidates a validated backup preview', async () => {
   await user.type(screen.getByLabelText('월 생활비 (원)'), '1')
   expect(screen.queryByRole('button', { name: '백업을 초안에 적용' })).toBeNull()
   expect(screen.getByText(/입력 변경됨/)).toBeTruthy()
+})
+
+test('B5 successful save removes the backup undo action', async () => {
+  const user = await start()
+  await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile({ ...blank(), spending_krw: 456 }))
+  await user.click(await screen.findByRole('button', { name: '백업을 초안에 적용' }))
+  expect(button('백업 적용 되돌리기')).toBeTruthy()
+  await user.click(button('장부 저장'))
+  await screen.findByText('장부를 저장했습니다.')
+  expect(screen.queryByRole('button', { name: '백업 적용 되돌리기' })).toBeNull()
+})
+
+test('B5 CSV uses its own undo label and save removes it', async () => {
+  saved = { revision: 'r', summary: null, workspace: { ...blank(), accounts: [{ id: 'a', name: '합성', institution: '합성', type: 'general', opened: '2020-01-01', maturity: null }] } }
+  const user = await start()
+  await user.selectOptions(screen.getByLabelText('가져올 CSV의 계좌'), 'a')
+  const text = 'asset_code,name,type,currency,minor_value,valuation_date\nSYN,합성 현금,cash,KRW,1,2026-12-20\n'
+  const file = new File([text], 'synthetic.csv', { type: 'text/csv' })
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(text).buffer })
+  await user.upload(screen.getByLabelText('자산 CSV'), file)
+  await user.click(await screen.findByRole('button', { name: 'CSV를 초안에 적용' }))
+  expect(await screen.findByRole('button', { name: 'CSV 적용 되돌리기' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '백업 적용 되돌리기' })).toBeNull()
+  await user.click(button('장부 저장'))
+  await screen.findByText('장부를 저장했습니다.')
+  expect(screen.queryByRole('button', { name: 'CSV 적용 되돌리기' })).toBeNull()
+})
+
+test('B6 editing clears obsolete 422 field locations', async () => {
+  saved = { revision: 'r', summary: null, workspace: { ...blank(), accounts: [{ id: 'a', name: '합성', institution: '합성', type: 'general', opened: '2020-01-01', maturity: null }] } }
+  const user = await start()
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT' ? Response.json({ detail: 'synthetic 422', errors: [{ path: ['body', 'workspace', 'accounts', 0, 'name'], reason: 'synthetic' }] }, { status: 422 }) : undefined
+  await user.click(button('장부 저장')); await screen.findByRole('alert')
+  await user.click(button('수정'))
+  await user.type(screen.getByLabelText('이름'), '수정')
+  expect(screen.getByLabelText('이름').getAttribute('aria-invalid')).toBe('false')
+})
+
+test('B9 invalid root values block save before network submission', async () => {
+  const user = await start()
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '100000000001')
+  expect((button('장부 저장') as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByRole('alert').textContent).toContain('생활비')
+  expect(requests.filter(row => row.method === 'PUT')).toHaveLength(0)
 })
 
 test('B2 failed forecast polling retries and provides manual refresh', async () => {

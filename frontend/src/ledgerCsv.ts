@@ -1,4 +1,5 @@
 const columns = ['asset_code', 'name', 'type', 'currency', 'minor_value', 'valuation_date']
+export const csvHeader = columns.join(',')
 const assetTypes = ['cash', 'deposit', 'bond', 'equity', 'fund', 'pension', 'alternative', 'property', 'insurance']
 
 function parseCsv(text: string) {
@@ -41,7 +42,7 @@ async function assetId(account: string, code: string) {
 export async function parseLedgerCsv(text: string, accountId: string, asOf: string) {
   const [header, ...rows] = parseCsv(text.replace(/^\uFEFF/, ''))
   if (!header || header.length !== columns.length || columns.some((key, i) => key !== header[i])) {
-    throw new Error('CSV 열 이름과 순서를 확인하세요.')
+    throw new Error('CSV 열 이름과 순서를 확인하세요. 기대 헤더: ' + csvHeader)
   }
   if (rows.length < 1 || rows.length > 200) throw new Error('CSV 자산 행은 1~200개까지 가능합니다.')
   const codes = new Set<string>()
