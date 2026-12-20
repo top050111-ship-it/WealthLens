@@ -109,6 +109,7 @@ class Deposit(Input):
     opens: date
     matures: date
     annual_rate_bps: BasisPoints
+    opening_contribution_included: Annotated[bool, Field(strict=True)] = True
     monthly_contribution_krw: Money = 0
     interest_tax_bps: BasisPoints | None = None
 
@@ -129,6 +130,11 @@ class Deposit(Input):
             yield payment
 
     def proceeds(self, principal: int, recorded_on: date):
+        # A maturity-day valuation is the received balance: do not add interest again.
+        if recorded_on >= self.matures:
+            return {"gross_krw": principal, "interest_krw": 0, "net_krw": principal}
+        if not self.opening_contribution_included:
+            principal += self.monthly_contribution_krw
         # The valuation contains contributions made through recorded_on.
         basis_days = principal * (self.matures - self.opens).days
         future = 0
@@ -205,6 +211,8 @@ class Workspace(Input):
                     or deposit.asset_id in deposit_ids or not deposit.opens <= asset.valuation_date <= deposit.matures):
                 invalid_reference(("deposits", index, "asset_id"), "예적금 계약과 원화 자산의 연결 및 기준일을 확인하세요.")
             deposit_ids.add(deposit.asset_id)
+            if not deposit.opening_contribution_included and asset.valuation_date != deposit.opens:
+                invalid_reference(("deposits", index, "opening_contribution_included"), "초회 별도 납입은 가입일 평가에서만 사용할 수 있습니다.")
             recorded = sum(day <= asset.valuation_date for day in deposit.payment_dates())
             if recorded * deposit.monthly_contribution_krw > asset.minor_value:
                 raise ValueError("적금 원금이 기준일까지의 약정 납입액보다 적습니다.")
@@ -273,7 +281,10 @@ def ledger_summary(workspace: Workspace):
         "cash_months": cash / workspace.spending_krw if cash_complete and workspace.spending_krw else None,
         "concentration_threshold_bps": workspace.concentration_bps, "concentrated": concentrated,
         "concentration_applicable": equity is not None and equity > 0 and workspace.concentration_bps is not None,
-        "next_debt_payments": [{"id": debt.id, **debt.next_month()} for debt in workspace.liabilities],
+        "next_debt_payments": [{"id": debt.id, "name": debt.name, "maturity": debt.maturity,
+                                "negative_amortization": debt.monthly_payment_krw < debt.next_month()["interest_krw"],
+                                "past_due": bool(debt.maturity and debt.maturity < workspace.as_of),
+                                **debt.next_month()} for debt in workspace.liabilities],
         "deposit_maturities": [
             {"id": deposit.asset_id, "maturity": deposit.matures,
              **deposit.proceeds(holdings[deposit.asset_id].minor_value, holdings[deposit.asset_id].valuation_date)}

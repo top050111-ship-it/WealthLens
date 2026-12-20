@@ -6,7 +6,7 @@ import type { Investment } from './portfolio'
 const labels: Record<Field, string> = {
   age: '현재 나이', retirement: '은퇴 나이', end: '계획 종료 나이', assets: '현재 금융자산',
   saving: '월 저축액', spending: '은퇴 후 월 생활비', pension: '월 연금 수령액',
-  pensionAge: '연금 개시 나이', growth: '은퇴 전 수익률', retiredGrowth: '은퇴 후 수익률',
+  pensionAge: '연금 개시 나이', growth: '은퇴 전 수익률 (산술 기대·명목)', retiredGrowth: '은퇴 후 수익률 (산술 기대·명목)', retiredVolatility: '은퇴 후 변동성',
   volatility: '연 변동성', inflation: '물가상승률',
 }
 
@@ -19,11 +19,11 @@ function changeField(plan: Plan, key: Field, value: number) {
 
 type Settings = { plan: Plan, update: (p: Plan) => void }
 
-export function Amount({ plan, update, field, compact = false }: Settings & {
-  field: Field, compact?: boolean
+export function Amount({ plan, update, field, compact = false, fallback }: Settings & {
+  field: Field, compact?: boolean, fallback?: number
 }) {
   const id = useId()
-  const value = plan[field]
+  const value = plan[field] ?? fallback ?? plan.volatility
   const [min, upper] = limits(plan)[field]
   const max = compact && field === 'retirement' ? Math.min(upper, plan.end - 1) : upper
   const isRate = rateFields.includes(field)
@@ -74,7 +74,7 @@ export function Amount({ plan, update, field, compact = false }: Settings & {
 export default function Controls({ plan, update, investment, openPortfolio, detach }: Settings & {
   investment?: Investment, openPortfolio: () => void, detach: () => void
 }) {
-  const input = (field: Field) => <Amount key={field} field={field} plan={plan} update={update} />
+  const input = (field: Field) => <Amount key={field} field={field} plan={plan} update={update} fallback={field === 'retiredVolatility' ? investment?.volatility : undefined} />
   return <div className="panel controls" id="conditions">
     <div className="section-title">
       <h2><SlidersHorizontal size={19} />설계 조건</h2>
@@ -106,8 +106,9 @@ export default function Controls({ plan, update, investment, openPortfolio, deta
       {!investment && input('growth')}
       {input('retiredGrowth')}
       {!investment && input('volatility')}
+      {input('retiredVolatility')}
       {input('inflation')}
-      <p>연간 명목 수익률과 로그수익률 변동성 가정입니다.</p>
+      <p>수익률은 산술 기대·명목 기준입니다. 은퇴 후 변동성 미입력 시 연결 포트폴리오 또는 은퇴 전 값을 사용합니다.</p>
     </details>
     <p>모든 금액은 현재 구매력 기준으로 입력하세요. 매월 저축액과 생활비, 연금은 물가에 따라 바뀝니다.</p>
   </div>

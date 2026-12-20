@@ -15,9 +15,10 @@ type Summary = {
   missing_valuations: string[]
   valued_by_type_krw: Record<string, number>
   buckets: { id: string, name: string, valued_krw: number, progress: number | null, due: string, past_due: boolean }[]
-  deposit_maturities: { id: string, maturity: string, gross_krw: number, net_krw: number | null }[]
+  deposit_maturities: { id: string, maturity: string, gross_krw: number, interest_krw: number, net_krw: number | null }[]
   concentrated: { id: string, name: string, ratio: number }[]
   concentration_applicable: boolean
+  next_debt_payments?: { id: string, name: string, maturity: string | null, interest_krw: number, principal_paid_krw: number, balance_after_krw: number, negative_amortization: boolean, past_due: boolean }[]
 }
 type Saved = { revision: string | null, workspace: Workbook | null, summary: Summary | null }
 type Field = {
@@ -104,7 +105,7 @@ function fields(pane: Pane, book: Workbook): Field[] {
       amount('monthly_payment_krw', '월 상환액 (원)'), dateField('maturity', '만기일', true)]
     case 'deposits': return [
       { name: 'asset_id', label: '기록한 예금성 자산', options: optionsFrom(book.assets.filter(row => row.type === 'deposit' && row.currency === 'KRW')) },
-      dateField('opens', '가입일'), dateField('matures', '만기일'), amount('annual_rate_bps', '약정 연 금리 (bp, 100bp = 1%)'),
+      dateField('opens', '가입일'), dateField('matures', '만기일'), { name: 'opening_contribution_included', label: '기록 원금의 초회 납입', options: [['true', '이미 원금에 포함 (기본)'], ['false', '가입일에 첫 회차 별도 추가']] }, amount('annual_rate_bps', '약정 연 금리 (bp, 100bp = 1%)'),
       amount('monthly_contribution_krw', '추가 월 납입액 (정기예금은 0원)'), amount('interest_tax_bps', '직접 확인한 이자 과세율 (bp)', true),
     ]
     case 'journal': return [{ name: 'title', label: '제목' }, { name: 'hypothesis', label: '가설', type: 'textarea' },
@@ -132,10 +133,14 @@ function SummaryView({ summary }: { summary: Summary }) {
       {' · '}{bucket.due}{bucket.past_due && ' · 목표일 경과'}
     </p>)}</>}
     {summary.concentration_applicable && <p>{summary.concentrated.length
-      ? summary.concentrated.map(row => `${row.name} ${(row.ratio * 100).toFixed(1)}%`).join(' · ') + ' 집중도 기준 초과'
+      ? summary.concentrated.map(row => `${row.name} ${(row.ratio * 100).toFixed(1)}%`).join(' · ') + ' 순자산 대비 집중도 기준 초과'
       : '설정한 집중도 기준을 초과한 종목이 없습니다.'}</p>}
+    {summary.next_debt_payments?.map(debt => <p key={debt.id} role={debt.negative_amortization || debt.past_due ? 'status' : undefined}>
+      {debt.name} · 다음 이자 {won(debt.interest_krw)} · 원금 상환 {won(debt.principal_paid_krw)} · 상환 후 잔액 {won(debt.balance_after_krw)}
+      {debt.negative_amortization && ' · 역상각: 상환액이 이자보다 적습니다.'}{debt.past_due && ' · 부채 만기일이 지났습니다.'}
+    </p>)}
     {summary.deposit_maturities.length > 0 && <><h3>예적금 예상 만기</h3>{summary.deposit_maturities.map(deposit => <p key={deposit.id}>
-      {deposit.maturity} · 세전 {won(deposit.gross_krw)} · {deposit.net_krw === null ? '과세율 입력 필요' : '세후 ' + won(deposit.net_krw)}
+      {deposit.maturity} · 예상 이자 {won(deposit.interest_krw)} · 세전 {won(deposit.gross_krw)} · {deposit.net_krw === null ? '과세율 입력 필요' : '세후 ' + won(deposit.net_krw)}
     </p>)}</>}
   </section>
 }
@@ -163,7 +168,7 @@ function BookEditor({ book, change, formChanged, formDirty, published = [], erro
     for (const field of fieldList) {
       const value = String(form.get(field.name) ?? '')
       if (!['fx', 'fx_date', 'fx_source'].includes(field.name)) {
-        item[field.name] = value === '' ? null : field.type === 'number' ? Number(value) : value.trim()
+        item[field.name] = field.name === 'opening_contribution_included' ? value === 'true' : value === '' ? null : field.type === 'number' ? Number(value) : value.trim()
       }
     }
     if (pane !== 'deposits') item.id ??= crypto.randomUUID()
@@ -187,6 +192,7 @@ function BookEditor({ book, change, formChanged, formDirty, published = [], erro
   }
   return <section className="panel hosted-panel">
     <h2>장부 항목</h2>
+    {pane === 'deposits' && <p>원금에는 초회 납입이 포함된 것이 기본입니다. 가입일 평가에서만 별도 초회 추가를 선택할 수 있습니다. 만기일 평가액은 이미 받은 잔액으로 취급하여 이자를 다시 더하지 않습니다.</p>}
     {formError && <p ref={formFeedback} tabIndex={-1} role="alert" className="error">{formError}</p>}
     {pane === 'journal' && <p role="status">저널 잔여 {journalLimit - book.journal.length}/{journalLimit}개{book.journal.length >= journalLimit - 50 && ' · 한도에 가깝습니다. 미저장 초안 기록을 정리하세요.'}</p>}
     <label className="hosted-select">항목 종류<select aria-label="항목 종류" value={pane} onChange={event => { if (discardForm()) { setPane(event.target.value as Pane); setEditing('new') } }}>
@@ -212,7 +218,7 @@ function BookEditor({ book, change, formChanged, formDirty, published = [], erro
     {available ? <form className="hosted-form" key={pane + editing} onSubmit={commit} onChange={() => formChanged(true)}>
       {fieldList.map(field => {
         const value = quoteFields[field.name] ?? row?.[field.name]
-        const fallback = field.type === 'date' && !field.optional ? book.as_of : field.name === 'monthly_contribution_krw' ? 0 : ''
+        const fallback = field.name === 'opening_contribution_included' ? 'true' : field.type === 'date' && !field.optional ? book.as_of : field.name === 'monthly_contribution_krw' ? 0 : ''
         const initial = (value ?? fallback).toString()
         const invalid = errors.some(error => error.path.includes(pane) && error.path.includes(book[pane].indexOf(row!)) && error.path.includes(field.name))
         return <label key={field.name}>{field.label}{field.options ? <select aria-invalid={invalid} name={field.name} aria-label={field.label} defaultValue={initial}

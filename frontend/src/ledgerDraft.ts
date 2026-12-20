@@ -1,5 +1,5 @@
 export type Quote = { krw_per_usd: string, as_of: string, source: string }
-export type Values = Record<string, string | number | null | Quote>
+export type Values = Record<string, string | number | boolean | null | Quote>
 export const ledgerPanes = ['accounts', 'assets', 'buckets', 'liabilities', 'deposits', 'journal'] as const
 export type Pane = typeof ledgerPanes[number]
 export type Workbook = Record<Pane, Values[]> & { version: 1, as_of: string, spending_krw: number | null, concentration_bps: number | null }
