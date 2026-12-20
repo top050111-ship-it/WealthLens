@@ -65,8 +65,9 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
   assert.equal((await persisted).status(), 200)
   await page.getByRole('button', { name: '장부', exact: true }).waitFor()
   const plainDownload = page.waitForEvent('download')
-  page.once('dialog', dialog => dialog.accept())
   await button('장부 파일 내려받기').click()
+  await page.getByLabel('장부 계정 암호').fill('synthetic browser login phrase')
+  await button('재인증하고 내려받기').click()
   const plain = await plainDownload
   const exported = await readFile(await plain.path())
   assert.equal(exported.length, 7_869_065)

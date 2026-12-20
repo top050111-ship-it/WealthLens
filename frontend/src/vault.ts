@@ -1,21 +1,25 @@
 import { modelVersion, validPlan, type Plan } from './model'
 import { validSavedPortfolio, type SavedPortfolio } from './portfolio'
-import { sessionExpired } from './hostedState'
+import { ApiError } from './apiError'
+import { requestJson } from './http'
+import { commonPassword } from './passwordPolicy'
 
 export type Profile = {
   revision: string, updatedAt: number, ciphertext: string | null, portfolioCiphertext?: string | null
 }
 
 export async function requestProfile(method = 'GET', body?: object): Promise<Profile | null> {
-  const response = await fetch('/api/profile', {
-    method, mode: 'same-origin', referrerPolicy: 'same-origin', redirect: 'error', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'X-WealthLens': 'profile' },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  if (response.status === 401) { sessionExpired(); throw new Error('signin') }
-  if (response.status === 409) throw new Error('changed')
-  if (!response.ok) throw new Error('unavailable')
-  return (await response.json()).profile
+  try {
+    const value = await requestJson('/api/profile', method, body, 'profile')
+    if (!value || typeof value !== 'object' || !('profile' in value)) throw new ApiError(502, '보관함 응답 형식을 확인할 수 없습니다.')
+    const profile = (value as { profile: Profile | null }).profile
+    if (profile !== null && (!profile || typeof profile.revision !== 'string' || typeof profile.updatedAt !== 'number' || !Number.isFinite(profile.updatedAt) || (profile.portfolioCiphertext !== undefined && profile.portfolioCiphertext !== null && typeof profile.portfolioCiphertext !== 'string') || !(profile.ciphertext === null || typeof profile.ciphertext === 'string'))) throw new ApiError(502, '보관함 응답 형식을 확인할 수 없습니다.')
+    return profile
+  } catch (reason) {
+    if (reason instanceof ApiError && reason.status === 401) throw new Error('signin')
+    if (reason instanceof ApiError && reason.status === 409) throw new Error('changed')
+    throw reason
+  }
 }
 
 const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
@@ -36,6 +40,7 @@ async function deriveKey(passphrase: string, salt: Uint8Array<ArrayBuffer>) {
 
 async function encrypt(value: object, passphrase: string, domain: string, blockBytes: number) {
   if (passphrase.trim().length < 12) throw new Error('invalid')
+  if (commonPassword(passphrase)) throw new Error('weak')
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const key = await deriveKey(passphrase, salt)

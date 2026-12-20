@@ -28,3 +28,7 @@ test('the separate portfolio envelope fits 100 long Korean names and requires it
   await expect(decryptPortfolio(blob, crypto.randomUUID())).rejects.toThrow()
   await expect(encryptPortfolio({ ...saved, portfolio: { ...saved.portfolio, cashKrw: -1 } }, phrase)).rejects.toThrow()
 })
+
+test('new vault encryption rejects a common passphrase', async () => {
+  await expect(encryptPlan(example, 'passwordpassword')).rejects.toThrow('weak')
+})

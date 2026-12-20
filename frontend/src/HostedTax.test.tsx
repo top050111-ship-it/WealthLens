@@ -8,12 +8,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 async function setup(status: 'needs_rule' | 'estimated' | 'unavailable') {
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.endsWith('/tax/rules')) return status === 'unavailable' ? Response.json({ detail: '합성 규칙 조회 실패' }, { status: 503 }) : Response.json(catalog)
-    if (url.endsWith('/workspace')) return Response.json({ workspace: { accounts: [{ id: 'isa', name: '합성 ISA', type: 'isa', opened: '2023-01-01', isa_variant: 'reduced' }] } })
+    if (url.endsWith('/workspace')) return Response.json({ revision: null, summary: null, workspace: { version: 1, as_of: '2026-12-20', assets: [], buckets: [], deposits: [], liabilities: [], journal: [], accounts: [{ id: 'isa', name: '합성 ISA', type: 'isa', opened: '2023-01-01', isa_variant: 'reduced' }] } })
     return Response.json(status === 'needs_rule' ? { status, year: 2026, reason: 'year_unavailable' } : { status: 'estimated', rule: { id: 'synthetic', version: '1', verified_at: '2026-01-01', official_source: 'https://www.law.go.kr/', legal_basis: '합성 규칙' }, remaining_contribution_krw: 500, excess: { annual_contribution_krw: 100 }, estimated_tax_krw: 30 })
   })
   const user = userEvent.setup(); render(<HostedTax />)
   await user.type(screen.getByLabelText('세제 기준일'), '2026-12-20')
-  await user.selectOptions(await screen.findByLabelText('저장한 ISA 계좌'), 'isa')
+  await screen.findByRole('option', { name: '합성 ISA' })
+  await user.selectOptions(screen.getByLabelText('저장한 ISA 계좌'), 'isa')
   await waitFor(() => expect((screen.getByLabelText('개설일') as HTMLInputElement).value).toBe('2023-01-01'))
   for (const input of screen.getAllByRole('spinbutton')) await user.type(input, '0')
   return user
@@ -29,7 +30,7 @@ test.each(['needs_rule', 'estimated'] as const)('renders %s with disclaimer and 
   expect(screen.queryByText('예상 세액 30원')).toBeNull()
 })
 test('503 catalog error provides retry and the tax disclaimer', async () => {
-  vi.stubGlobal('fetch', async (url: string) => url.endsWith('/tax/rules') ? Response.json({ detail: '합성 카탈로그 오류' }, { status: 503 }) : Response.json({ workspace: null }))
+  vi.stubGlobal('fetch', async (url: string) => url.endsWith('/tax/rules') ? Response.json({ detail: '합성 카탈로그 오류' }, { status: 503 }) : Response.json({ revision: null, summary: null, workspace: null }))
   render(<HostedTax />)
   expect((await screen.findByRole('alert')).textContent).toContain('합성 카탈로그 오류')
   expect(screen.getByRole('button', { name: '세제 규칙 다시 조회' })).toBeTruthy()

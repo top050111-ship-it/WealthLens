@@ -83,3 +83,11 @@ test('signup requires consent, saves an encrypted plan and restores it only afte
   await screen.findByText('불러옴', {}, { timeout: 3000 })
   expect(age.value).toBe('35')
 }, 12000)
+
+test('malformed vault response provides a retry instead of leaving account loading', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ missingProfile: true }))
+  const user = userEvent.setup(); render(<App />)
+  await user.click(screen.getByRole('button', { name: '내 계정' }))
+  expect(await screen.findByRole('button', { name: '다시 확인하기' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('응답 형식')
+})

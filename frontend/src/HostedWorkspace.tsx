@@ -3,9 +3,11 @@ import App from './App'
 import { downloadJson } from './download'
 import HostedForecast from './HostedForecast'
 import HostedTax from './HostedTax'
+import HostedSessions from './HostedSessions'
+import ReauthDialog from './ReauthDialog'
 import { api, ApiError, errorMessage } from './hostedApi'
 import { decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
-import { HostedState, sessionExpiredEvent, useHostedStatus } from './hostedState'
+import { HostedState, sessionExpiredEvent, sessionStarted, useHostedStatus } from './hostedState'
 import { csvBytesLimit, jsonBytes, ledgerBytesLimit, sizeMessage } from './ledgerBackup'
 
 import { csvChange, itemError, journalLimit, ledgerDiff, ledgerPanes as panes, referencedCount, rowKey, type Pane, type Quote, type Values, type Workbook } from './ledgerDraft'
@@ -242,6 +244,7 @@ function Ledger({ active }: { active: boolean }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [importAccount, setImportAccount] = useState('')
+  const [exporting, setExporting] = useState(false)
   const [replaceCsv, setReplaceCsv] = useState(false)
   const [conflict, setConflict] = useState<Saved>()
   const [fieldErrors, setFieldErrors] = useState<{ path: (string | number)[], reason: string }[]>([])
@@ -434,11 +437,14 @@ function Ledger({ active }: { active: boolean }) {
       <div className="row-actions hosted-actions">
         <button className="primary" disabled={formDirty || oversized} onClick={save}>장부 저장</button>
         <button className="outlined" onClick={() => { if (!dirty || window.confirm('저장되지 않은 변경을 버리고 서버에 저장된 장부로 다시 읽을까요?')) void read() }}>저장본 다시 읽기</button>
-        <button className="outlined" onClick={() => {
-          if (window.confirm('평가액이 포함된 장부를 일반 JSON 파일로 내려받을까요?')) downloadJson('wealthlens-ledger.json', JSON.stringify(book))
-        }}>장부 파일 내려받기</button>
+        <button className="outlined" disabled={formDirty} onClick={() => setExporting(true)}>장부 파일 내려받기</button>
       </div>
     </fieldset> : <button className="outlined" disabled={busy} onClick={read}>{busy ? '불러오는 중…' : '다시 읽기'}</button>}
+    {exporting && book && <ReauthDialog active={active} close={() => setExporting(false)} submit={async password => {
+      const result = await api<{ workspace: Workbook }>('/workspace/export', 'POST', { password, workspace: book })
+      downloadJson(`wealthlens-ledger-${today()}.json`, JSON.stringify(result.workspace))
+      setNotice('파일 내려받기를 요청했습니다. 브라우저 다운로드를 확인하세요.')
+    }} />}
   </main>
 }
 
@@ -447,6 +453,7 @@ const viewTitles: Record<View, string> = { ledger: '장부', forecast: '다자�
 
 export default function HostedWorkspace() {
   const [session, setSession] = useState<Session | null>()
+  const refreshGeneration = useRef(0)
   const [expired, setExpired] = useState(false)
   const [view, setView] = useState<View>('ledger')
   const [visited, setVisited] = useState<Set<View>>(() => new Set(['ledger']))
@@ -486,8 +493,10 @@ export default function HostedWorkspace() {
 
   async function refresh() {
     setError('')
-    try { setSession(await api<Session>('/auth/session')); setClock(Date.now()) }
+    const generation = ++refreshGeneration.current
+    try { const next = await api<Session>('/auth/session'); if (generation !== refreshGeneration.current) return; sessionStarted(); setSession(next); setClock(Date.now()) }
     catch (reason) {
+      if (generation !== refreshGeneration.current) return
       if (reason instanceof ApiError && reason.status === 401) setSession(null)
       else setError(errorMessage(reason))
     }
@@ -499,6 +508,7 @@ export default function HostedWorkspace() {
       await api('/auth/logout', 'POST')
       throw new ApiError(403, '초안을 보존한 원래 계정으로 로그인하세요. 다른 계정에는 복원할 수 없습니다.')
     }
+    refreshGeneration.current++; sessionStarted()
     setSession(next)
     setExpired(false)
     setClock(Date.now())
@@ -506,6 +516,7 @@ export default function HostedWorkspace() {
     if (session) setNotice('다시 로그인했습니다. 원래 화면과 초안을 복원했습니다. 실패했던 작업은 다시 실행하세요.')
   }
   function reset() {
+    refreshGeneration.current++; sessionStarted()
     setSession(null); setExpired(false); setView('ledger'); setVisited(new Set(['ledger']))
     setStatuses({}); setNotice(''); setError('')
   }
@@ -555,11 +566,11 @@ export default function HostedWorkspace() {
       {visited.has('forecast') && <div hidden={!active('forecast')}><HostedForecast active={active('forecast')} /></div>}
       {visited.has('tax') && <div hidden={!active('tax')}><HostedTax active={active('tax')} /></div>}
       {visited.has('retirement') && <div hidden={!active('retirement')}><App hosted active={active('retirement')} /></div>}
-      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><section className="panel hosted-panel">
+      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} /><section className="panel hosted-panel">
         <h1>계정 삭제</h1>
         <p>이 계정의 장부·전망·은퇴 보관함을 영구 삭제합니다. 필요한 파일은 삭제 전에 내려받으세요.</p>
         <form className="hosted-form" onSubmit={deleteAccount}>
-          <label>계정 암호<input name="password" type="password" required autoComplete="current-password" /></label>
+          <label>삭제 확인용 계정 암호<input name="password" type="password" required autoComplete="current-password" /></label>
           <label>확인 문구 DELETE<input name="confirmation" required pattern="DELETE" /></label>
           <button disabled={busy} className="primary delete">계정과 데이터 영구 삭제</button>
         </form>
