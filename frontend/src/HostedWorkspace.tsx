@@ -273,6 +273,7 @@ function Ledger({ active }: { active: boolean }) {
   const rootError = book ? workbookError(book) : ''
 
   function invalidatePreviews() {
+    setMigrationReport(undefined)
     if (restored || imported) setPreviewNotice('입력 변경됨 · 파일 미리보기를 취소했습니다. 파일을 다시 선택해 검증하세요.')
     setRestored(undefined); setImported(undefined)
   }
@@ -336,10 +337,12 @@ function Ledger({ active }: { active: boolean }) {
 
   async function selectFile(file: File | undefined, format: 'csv' | 'json') {
     if (!file || !book) return
+    if (format === 'csv' && book.version === 2) return setError('v2 장부는 CSV 편집을 지원하지 않습니다. JSON 백업을 사용하세요.')
     setError('')
     setNotice('')
     setPreviewNotice('')
     setRestored(undefined)
+    setMigrationReport(undefined)
     setImported(undefined)
     setBusy(true)
     try {
@@ -382,7 +385,7 @@ function Ledger({ active }: { active: boolean }) {
     finally { setBusy(false) }
   }
   async function applyCsv() {
-    if (!book || !imported || !saved) return
+    if (!book || !imported || !saved || book.version === 2) return
     const next = csvChange(book, imported, importAccount, replaceCsv).book
     if (jsonBytes({ revision: saved.revision, workspace: next }) > ledgerBytesLimit) return setError('CSV 적용 후 장부가 저장 크기 상한을 넘습니다.')
     setBusy(true); setError('')
@@ -415,13 +418,14 @@ function Ledger({ active }: { active: boolean }) {
         <h2>장부 파일 가져오기</h2>
         <p>JSON 백업은 계정 서버에서 형식과 연결을 검증합니다. 검증은 저장하지 않으며, 초안에 적용한 뒤 장부 저장을 눌러야 계정에 반영됩니다.</p>
         <p>CSV 기대 헤더: {csvHeader}</p>
+        {book.version === 2 && <p>v2 장부의 CSV 편집은 상세 입력 지원 전까지 비활성화됩니다. JSON 백업은 사용할 수 있습니다.</p>}
         <div className="hosted-form">
-          <label>가져올 CSV의 계좌<select aria-label="가져올 CSV의 계좌" value={importAccount}
+          <label>가져올 CSV의 계좌<select aria-label="가져올 CSV의 계좌" value={importAccount} disabled={book.version === 2}
             onChange={event => { invalidatePreviews(); setImportAccount(event.target.value) }}>
             <option value="">계좌 선택</option>
             {optionsFrom(book.accounts).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          <label>자산 CSV<input type="file" accept=".csv,text/csv" disabled={!importAccount} onChange={event => {
+          <label>자산 CSV<input type="file" accept=".csv,text/csv" disabled={!importAccount || book.version === 2} onChange={event => {
             const file = event.target.files?.[0]
             event.currentTarget.value = ''
             void selectFile(file, 'csv')
