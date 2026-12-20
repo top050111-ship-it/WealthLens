@@ -16,7 +16,9 @@ uv run --locked python -m app.hosted_cli invite example@example.org
 uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8010 --no-proxy-headers --no-access-log --limit-concurrency 16
 ```
 
-브라우저에서 `http://127.0.0.1:8010/`을 열어 **초대 코드 사용**을 누른다. 운영 초대나 복구 코드의 발급 출력은 비밀번호처럼 보호한다. `hosted_cli reset`은 기존 계정의 복구 코드를 만들고, 코드 적용 시 기존 세션을 지운다. `hosted_cli purge-expired`는 만료한 세션·코드·오래된 제한 레코드를 정리한다.
+브라우저에서 `http://127.0.0.1:8010/`을 열어 **초대 코드 사용**을 누른다. 운영 초대나 복구 코드의 발급 출력은 비밀번호처럼 보호한다. `hosted_cli reset`은 기존 계정의 복구 코드를 만들고, 코드 적용 시 기존 세션을 지운다. `hosted_cli purge-expired`는 만료한 세션·코드·오래된 제한 레코드·30일이 지난 장부 이력을 정리한다.
+
+**서버 장부 복구**에서 재인증 후 현재/이전 원본을 내려받거나 이전 기록으로 복원할 수 있다. 덮어쓰기 직전 원본은 서버에 최대 10개, 보관 시각부터 30일간 유지한다(`workspace.py`의 보존 상수). 복원은 현재 리비전이 일치할 때만 새 리비전으로 저장하며 기존 유효 저널은 보존·분기 병합한다. 이력도 평문 JSONB이며 계정 삭제 시 함께 삭제된다. [버전·복구 구조](schema-v2-design.md)를 참고한다.
 
 새 배포의 준비 확인 경로는 `GET /api/v1/ready`다. PostgreSQL에 연결되어 현재 빌드의 스키마 버전이 모두 있는 경우 200을 반환한다. 실제 DB 접속과 별개인 프로세스 상태는 `GET /api/health`로 확인한다.
 

@@ -13,6 +13,11 @@ export function validResponse(url: string, method: string, value: unknown): bool
   if (['/auth/login', '/auth/activate', '/auth/reset'].includes(url)) return object(value) && typeof value.email === 'string'
   if (url === '/auth/sessions') return Array.isArray(value) && value.every(row => object(row) && typeof row.id === 'string' && typeof row.current === 'boolean' && typeof row.expires_at === 'string' && typeof row.created_at === 'string')
   if (url === '/workspace') return saved(value)
+  if (url === '/workspace/restore') return saved(value)
+  if (url === '/workspace/raw') return object(value) && typeof value.revision === 'string' && object(value.workspace)
+  if (url === '/workspace/history') return object(value) && finite(value.max_entries) && finite(value.retention_days) &&
+    (value.current === null || object(value.current) && typeof value.current.revision === 'string' && typeof value.current.supported === 'boolean' && typeof value.current.readable === 'boolean') &&
+    Array.isArray(value.entries) && value.entries.every(row => object(row) && ['revision', 'saved_at', 'archived_at', 'document_hash'].every(key => typeof row[key] === 'string') && typeof row.schema_valid === 'boolean')
   if (url === '/workspace/export') return object(value) && workbook(value.workspace)
   if (url === '/workspace/validate') return object(value) && workbook(value.workspace) && typeof value.journal_conflict === 'boolean' && ('revision' in value)
   if (url === '/workspace/merge-journal') return object(value) && workbook(value.workspace) && saved(value.current) && Array.isArray(value.forks)

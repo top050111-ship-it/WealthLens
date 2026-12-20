@@ -19,10 +19,13 @@ def main():
     if args.command == "migrate":
         migrate(cfg)
     elif args.command == "purge-expired":
+        from .workspace import HISTORY_RETENTION_DAYS
         with cfg.connect() as db:
             db.execute("DELETE FROM wealthlens.sessions WHERE expires_at <= now()")
             db.execute("DELETE FROM wealthlens.access_codes WHERE expires_at <= now()")
             db.execute("DELETE FROM wealthlens.auth_limits WHERE started_at < now() - %s", (timedelta(days=1),))
+            db.execute("DELETE FROM wealthlens.workspace_history WHERE archived_at < now() - %s",
+                       (timedelta(days=HISTORY_RETENTION_DAYS),))
     else:
         try:
             code = issue_code(cfg, args.email, args.command)

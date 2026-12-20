@@ -5,6 +5,7 @@ import HostedForecast from './HostedForecast'
 import HostedTax from './HostedTax'
 import HostedSessions from './HostedSessions'
 import ReauthDialog from './ReauthDialog'
+import WorkspaceRecovery from './WorkspaceRecovery'
 import { api, ApiError, errorMessage } from './hostedApi'
 import { decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
 import { HostedState, sessionExpiredEvent, sessionStarted, useHostedStatus } from './hostedState'
@@ -22,7 +23,7 @@ type Summary = {
   concentration_applicable: boolean
   next_debt_payments?: { id: string, name: string, maturity: string | null, interest_krw: number, principal_paid_krw: number, balance_after_krw: number, negative_amortization: boolean, past_due: boolean }[]
 }
-type Saved = { revision: string | null, workspace: Workbook | null, summary: Summary | null }
+type Saved = { revision: string | null, workspace: Workbook | null, summary: Summary | null, normalized_legacy_text?: boolean }
 type Field = {
   name: string, label: string, type?: 'number' | 'date' | 'url' | 'textarea', optional?: boolean, options?: Options,
 }
@@ -286,7 +287,7 @@ function Ledger({ active }: { active: boolean }) {
       setImported(undefined)
       setConflict(undefined)
       setFieldErrors([])
-      setNotice('')
+      setNotice(next.normalized_legacy_text ? '기존 저장본의 제어문자를 공백으로 정규화했습니다. 서버 원본은 복구 기록에서 내려받을 수 있습니다. 저장하면 정규화한 문서가 반영됩니다.' : '')
     } catch (reason) { failure(reason) }
     finally { setBusy(false) }
   }
@@ -440,6 +441,7 @@ function Ledger({ active }: { active: boolean }) {
         <button className="outlined" disabled={formDirty} onClick={() => setExporting(true)}>장부 파일 내려받기</button>
       </div>
     </fieldset> : <button className="outlined" disabled={busy} onClick={read}>{busy ? '불러오는 중…' : '다시 읽기'}</button>}
+    <WorkspaceRecovery active={active} busy={busy} beforeRestore={() => !dirty || window.confirm('미저장 입력을 버리고 서버 기록으로 복원할까요?')} restored={read} />
     {exporting && book && <ReauthDialog active={active} close={() => setExporting(false)} submit={async password => {
       const result = await api<{ workspace: Workbook }>('/workspace/export', 'POST', { password, workspace: book })
       downloadJson(`wealthlens-ledger-${today()}.json`, JSON.stringify(result.workspace))

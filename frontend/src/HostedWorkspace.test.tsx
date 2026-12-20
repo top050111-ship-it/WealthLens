@@ -78,6 +78,48 @@ test('missing saved summary fields cannot clear an unsaved ledger draft', async 
   expect(unload()).toBe(true)
 })
 
+test('server recovery remains available for unreadable documents and downloads the original after reauthentication', async () => {
+  const original = { version: 99, synthetic: '원문\u0001보존' }
+  override = (url, method) => {
+    if (url.endsWith('/workspace') && method === 'GET') return Response.json({ detail: '복구 필요' }, { status: 409 })
+    if (url.endsWith('/workspace/history')) return Response.json({ current: { revision: 'old', supported: false, readable: false }, entries: [], max_entries: 10, retention_days: 30 })
+    if (url.endsWith('/workspace/raw')) return Response.json({ revision: 'old', workspace: original })
+  }
+  const user = userEvent.setup()
+  const create = vi.fn(() => 'blob:synthetic')
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }))
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  render(<HostedWorkspace />)
+  await screen.findByText('복구 필요')
+  await user.click(button('서버 복구 기록 확인'))
+  await screen.findByText(/호환 버전을 확인할 때까지/)
+  await user.click(button('현재 저장 원본 내려받기'))
+  await user.type(screen.getByLabelText('장부 계정 암호'), 'synthetic-only-password')
+  await user.click(button('재인증하고 내려받기'))
+  await waitFor(() => expect(create).toHaveBeenCalledOnce())
+  expect(JSON.parse(requests.find(row => row.url.endsWith('/workspace/raw'))!.body)).toEqual({ password: 'synthetic-only-password', revision: 'old' })
+})
+
+test('restores server history with the displayed revision and refreshes the ledger', async () => {
+  const user = await start()
+  override = (url, method) => {
+    if (url.endsWith('/workspace/history')) return Response.json({ current: { revision: 'current', supported: true, readable: true }, max_entries: 10, retention_days: 30,
+      entries: [{ revision: 'previous', saved_at: '2026-12-19T00:00:00Z', archived_at: '2026-12-20T00:00:00Z', document_hash: 'a'.repeat(64), schema_valid: true }] })
+    if (url.endsWith('/workspace/restore') && method === 'POST') {
+      saved = { revision: 'restored', workspace: { ...blank(), spending_krw: 456 }, summary: null }
+      return Response.json(saved)
+    }
+  }
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
+  await user.click(button('서버 복구 기록 확인'))
+  await user.click(await screen.findByRole('button', { name: '이 기록으로 복원' }))
+  await user.type(screen.getByLabelText('장부 계정 암호'), 'synthetic-only-password')
+  await user.click(button('재인증하고 복원'))
+  await waitFor(() => expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('456'))
+  expect(JSON.parse(requests.find(row => row.url.endsWith('/workspace/restore'))!.body)).toEqual({ password: 'synthetic-only-password', revision: 'current', source_revision: 'previous' })
+  await waitFor(() => expect(unload()).toBe(false))
+})
+
 test('preserves ledger form, forecast JSON, tax values and results, retirement plan and portfolio across hosted tabs', async () => {
   const user = await start(); expect(unload()).toBe(false)
   await user.type(screen.getByLabelText('이름'), '미저장 합성 계좌')

@@ -1,19 +1,26 @@
 from typing import Annotated
 from uuid import UUID, uuid4
+from datetime import timedelta
+import hashlib
+import json
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import SecretStr, StringConstraints
+from pydantic import BeforeValidator, SecretStr, StringConstraints, ValidationError
 from psycopg.types.json import Jsonb
 
 from .hosted_auth import Config, Input, Owner, limit, passwords, normalize_password, owner_limit, verify_account_password
 from .ledger import Workspace, ledger_summary
+from .ledger_versions import document_schema, read_document, validate_document, UnsupportedDocumentVersion
 
 router = APIRouter(prefix="/api/v1")
+HISTORY_MAX_ENTRIES = 10
+HISTORY_RETENTION_DAYS = 30
+VersionedWorkspace = Annotated[Workspace, BeforeValidator(validate_document)]
 
 
 class Update(Input):
     revision: UUID | None
-    workspace: Workspace
+    workspace: VersionedWorkspace
 
 
 class DeleteAccount(Input):
@@ -24,8 +31,49 @@ class DeleteAccount(Input):
 def with_summary(row):
     if row is None:
         return {"revision": None, "workspace": None, "summary": None}
-    workspace = Workspace.model_validate(row["document"])
-    return {"revision": row["revision"], "workspace": workspace, "summary": ledger_summary(workspace)}
+    try:
+        workspace, normalized = read_document(row["document"])
+    except (ValueError, ValidationError):
+        raise HTTPException(409, "저장본을 읽을 수 없습니다. 서버 복구 기록에서 원본을 내려받거나 직전 유효본을 복원하세요.") from None
+    result = {"revision": row["revision"], "workspace": workspace, "summary": ledger_summary(workspace)}
+    if normalized:
+        result["normalized_legacy_text"] = True
+    return result
+
+
+def published_document(document):
+    try:
+        document_schema(document)
+    except UnsupportedDocumentVersion:
+        raise HTTPException(409, "지원하지 않는 장부 버전은 덮어쓸 수 없습니다. 원본을 내려받으세요.") from None
+    try:
+        return read_document(document)[0]
+    except ValidationError:
+        # A matching revision may replace a damaged known-version document. Archive it first.
+        return None
+
+
+def archive_document(db, owner, row):
+    try:
+        validate_document(row["document"])
+        valid = True
+    except ValueError:
+        valid = False
+    encoded = json.dumps(row["document"], ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
+    db.execute(
+        """INSERT INTO wealthlens.workspace_history
+           (owner_id, revision, saved_at, document, document_hash, schema_valid)
+           VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (owner_id, revision) DO NOTHING""",
+        (owner, row["revision"], row["updated_at"], Jsonb(row["document"]), hashlib.sha256(encoded).hexdigest(), valid),
+    )
+    db.execute(
+        """DELETE FROM wealthlens.workspace_history WHERE owner_id = %s AND revision NOT IN (
+             SELECT revision FROM wealthlens.workspace_history WHERE owner_id = %s
+             ORDER BY archived_at DESC, revision LIMIT %s
+           )""", (owner, owner, HISTORY_MAX_ENTRIES),
+    )
+    db.execute("DELETE FROM wealthlens.workspace_history WHERE owner_id = %s AND archived_at < now() - %s",
+               (owner, timedelta(days=HISTORY_RETENTION_DAYS)))
 
 
 @router.get("/workspace")
@@ -48,14 +96,16 @@ def put_workspace(data: Update, owner: Owner, cfg: Config):
             ).fetchone()
         else:
             current = db.execute(
-                "SELECT document FROM wealthlens.workspaces WHERE owner_id = %s AND revision = %s FOR UPDATE",
+                "SELECT revision, document, updated_at FROM wealthlens.workspaces WHERE owner_id = %s AND revision = %s FOR UPDATE",
                 (owner, data.revision),
             ).fetchone()
             if not current:
                 raise HTTPException(409, "장부를 다시 읽은 후 저장하세요.")
-            published = Workspace.model_validate(current["document"]).model_dump(mode="json")["journal"]
+            previous = published_document(current["document"])
+            published = previous.model_dump(mode="json")["journal"] if previous else []
             if document.obj["journal"][:len(published)] != published:
                 raise HTTPException(409, "기존 저널은 뒤에 새 버전을 추가해 수정하세요.")
+            archive_document(db, owner, current)
             row = db.execute(
                 """UPDATE wealthlens.workspaces SET document = %s, revision = gen_random_uuid(), updated_at = now()
                    WHERE owner_id = %s AND revision = %s RETURNING revision, document""",
@@ -72,7 +122,8 @@ def validate_workspace(data: Update, owner: Owner, cfg: Config):
     owner_limit(cfg, owner, "workspace-validate", 60)
     with cfg.connect() as db:
         current = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
-    published = Workspace.model_validate(current["document"]).model_dump(mode="json")["journal"] if current else []
+    previous = published_document(current["document"]) if current else None
+    published = previous.model_dump(mode="json")["journal"] if previous else []
     document = data.workspace.model_dump(mode="json")
     return {"workspace": document, "revision": current["revision"] if current else None,
             "journal_conflict": document["journal"][:len(published)] != published}
@@ -119,6 +170,8 @@ def merge_workspace_journal(data: Update, owner: Owner, cfg: Config):
     # This is a preview, not a write. PUT still checks the exact revision and prefix.
     with cfg.connect() as db:
         row = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
+    if row:
+        published_document(row["document"])
     current = with_summary(row)
     incoming = data.workspace.model_dump(mode="json")
     published = current["workspace"].model_dump(mode="json")["journal"] if row else []
@@ -126,7 +179,7 @@ def merge_workspace_journal(data: Update, owner: Owner, cfg: Config):
     incoming["as_of"] = max([incoming["as_of"], *(entry["as_of"] for entry in incoming["journal"])])
     from pydantic import ValidationError
     try:
-        merged = Workspace.model_validate(incoming)
+        merged = validate_document(incoming)
     except ValidationError:
         raise HTTPException(422, "병합한 저널은 500개 이하여야 하며 모든 참조·날짜가 유효해야 합니다.") from None
     return {"workspace": merged, "current": current, "forks": forks}
@@ -134,7 +187,7 @@ def merge_workspace_journal(data: Update, owner: Owner, cfg: Config):
 
 class ExportWorkspace(Input):
     password: SecretStr
-    workspace: Workspace
+    workspace: VersionedWorkspace
 
 
 @router.post("/workspace/export")
@@ -142,3 +195,93 @@ def export_workspace(data: ExportWorkspace, owner: Owner, cfg: Config):
     owner_limit(cfg, owner, "workspace-export", 10)
     verify_account_password(cfg, owner, data.password)
     return {"workspace": data.workspace}
+
+
+class RawWorkspace(Input):
+    password: SecretStr
+    revision: UUID | None = None
+
+
+class RestoreWorkspace(Input):
+    password: SecretStr
+    revision: UUID
+    source_revision: UUID
+
+
+@router.get("/workspace/history")
+def workspace_history(owner: Owner, cfg: Config):
+    with cfg.connect() as db:
+        row = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
+        entries = db.execute(
+            """SELECT revision, saved_at, archived_at, document_hash, schema_valid
+               FROM wealthlens.workspace_history WHERE owner_id = %s AND archived_at >= now() - %s
+               ORDER BY archived_at DESC, revision LIMIT %s""",
+            (owner, timedelta(days=HISTORY_RETENTION_DAYS), HISTORY_MAX_ENTRIES),
+        ).fetchall()
+    supported, valid = False, False
+    if row:
+        try:
+            document_schema(row["document"])
+            supported = True
+            read_document(row["document"])
+            valid = True
+        except ValueError:
+            pass
+    return {"current": {"revision": row["revision"], "supported": supported, "readable": valid} if row else None,
+            "entries": entries, "max_entries": HISTORY_MAX_ENTRIES, "retention_days": HISTORY_RETENTION_DAYS}
+
+
+@router.post("/workspace/raw")
+def raw_workspace(data: RawWorkspace, owner: Owner, cfg: Config):
+    owner_limit(cfg, owner, "workspace-raw", 10)
+    verify_account_password(cfg, owner, data.password)
+    with cfg.connect() as db:
+        row = db.execute(
+            "SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s" +
+            (" AND revision = %s" if data.revision else ""),
+            (owner, data.revision) if data.revision else (owner,),
+        ).fetchone()
+        if row is None and data.revision:
+            row = db.execute(
+                """SELECT revision, document FROM wealthlens.workspace_history
+                   WHERE owner_id = %s AND revision = %s AND archived_at >= now() - %s""",
+                (owner, data.revision, timedelta(days=HISTORY_RETENTION_DAYS)),
+            ).fetchone()
+    if row is None:
+        raise HTTPException(404, "원본이 없거나 보존 기간이 지났습니다.")
+    return {"revision": row["revision"], "workspace": row["document"]}
+
+
+@router.post("/workspace/restore")
+def restore_workspace(data: RestoreWorkspace, owner: Owner, cfg: Config):
+    owner_limit(cfg, owner, "workspace-restore", 10)
+    verify_account_password(cfg, owner, data.password)
+    with cfg.connect() as db:
+        source = db.execute(
+            """SELECT document FROM wealthlens.workspace_history
+               WHERE owner_id = %s AND revision = %s AND archived_at >= now() - %s""",
+            (owner, data.source_revision, timedelta(days=HISTORY_RETENTION_DAYS)),
+        ).fetchone()
+        if source is None:
+            raise HTTPException(404, "복원할 기록이 없거나 보존 기간이 지났습니다.")
+        current = db.execute(
+            "SELECT revision, document, updated_at FROM wealthlens.workspaces WHERE owner_id = %s FOR UPDATE", (owner,),
+        ).fetchone()
+        if current is None or current["revision"] != data.revision:
+            raise HTTPException(409, "장부를 다시 읽은 후 복원하세요.")
+        previous = published_document(current["document"])
+        try:
+            restored = read_document(source["document"])[0].model_dump(mode="json")
+            if previous:
+                restored["journal"], _ = merge_journal(previous.model_dump(mode="json")["journal"], restored["journal"])
+                restored["as_of"] = max([restored["as_of"], *(item["as_of"] for item in restored["journal"])])
+            restored = validate_document(restored)
+        except ValueError:
+            raise HTTPException(422, "이 기록은 바로 복원할 수 없습니다. 원본을 내려받아 검증 후 다시 가져오세요.") from None
+        archive_document(db, owner, current)
+        row = db.execute(
+            """UPDATE wealthlens.workspaces SET document = %s, revision = gen_random_uuid(), updated_at = now()
+               WHERE owner_id = %s AND revision = %s RETURNING revision, document""",
+            (Jsonb(restored.model_dump(mode="json")), owner, data.revision),
+        ).fetchone()
+    return with_summary(row)
