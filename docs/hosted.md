@@ -48,6 +48,8 @@ FastAPI와 같은 설정을 사용해 별도 프로세스에서 `uv run --locked
 
 ## 세제 규칙 파일
 
+규칙 격리·활성화·지방소득세 포함 bp·소득 기준은 [세제 운영 규약](tax-engine-ops.md)을 따른다.
+
 `WEALTHLENS_TAX_CATALOG`에 검토를 마친 JSON 파일 경로를 지정하면 **세제 검토** 탭에서 해당 연도의 ISA 납입 한도·의무기간·예상 세액, 연금저축·IRP·DC의 납입 한도와 예상 공제액을 별도로 계산한다. 규칙이 없거나 기준일에 적용되는 버전이 없으면 확인 필요로 표시한다. 실제 운영용 세율을 기본값으로 제공하지 않는다.
 
 파일은 규칙 배열이다. 각 규칙에 `id`, `version`, `kind`, `year`, `effective_from`, `effective_to`, `official_source`, `legal_basis`, `verified_at`를 기록한다. 시행 기간은 같은 과세연도에 있고 해당 유형의 다른 버전과 겹치지 않아야 한다. 공식 HTTPS 정부 원문을 확인한 뒤 금액은 원 단위, 세율은 bp(100bp는 1%)로 기록한다.

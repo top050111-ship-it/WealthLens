@@ -1,6 +1,7 @@
-"""Version-selected tax estimates with an explicit official-source catalog."""
+"""Version-selected tax estimates; catalog values are operator-verified, never built-in tax advice."""
 
 import json
+import logging
 import os
 from datetime import date
 from decimal import Decimal
@@ -8,12 +9,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import Field, HttpUrl, TypeAdapter, model_validator
+from pydantic import Field, HttpUrl, TypeAdapter, ValidationError, model_validator
 
 from .hosted_auth import Input, Owner
 from .ledger import BasisPoints, Money, Text, round_won
 
 router = APIRouter(prefix="/api/v1/tax")
+logger = logging.getLogger("wealthlens.tax")
 
 
 class Rule(Input):
@@ -25,14 +27,16 @@ class Rule(Input):
     official_source: HttpUrl
     legal_basis: Text
     verified_at: date
+    # All tax/credit bps include local income tax. Legacy catalogs use this same documented basis.
+    includes_local_income_tax: Literal[True] = True
 
     @model_validator(mode="after")
     def evidence(self):
         host = self.official_source.host or ""
         if self.official_source.scheme != "https" or not host.endswith(".go.kr"):
             raise ValueError("공식 정부 HTTPS 원문 주소가 필요합니다.")
-        if self.effective_from > self.effective_to or self.verified_at < self.effective_from:
-            raise ValueError("시행 기간과 확인일을 확인하세요.")
+        if self.effective_from > self.effective_to:
+            raise ValueError("시행 기간을 확인하세요.")
         if self.effective_from.year != self.year or self.effective_to.year != self.year:
             raise ValueError("규칙은 한 과세연도 안에서 적용됩니다.")
         return self
@@ -47,6 +51,12 @@ class IsaRule(Rule):
     reduced_exempt_krw: Money
     excess_tax_bps: BasisPoints
 
+    @model_validator(mode="after")
+    def ceilings(self):
+        if self.annual_limit_krw > self.lifetime_limit_krw or self.standard_exempt_krw > self.reduced_exempt_krw:
+            raise ValueError("연간≤총 한도, 일반≤서민형 비과세 한도를 확인하세요.")
+        return self
+
 
 class PensionRule(Rule):
     kind: Literal["pension"]
@@ -54,33 +64,64 @@ class PensionRule(Rule):
     pension_credit_ceiling_krw: Money
     combined_credit_ceiling_krw: Money
     lower_income_threshold_krw: Money
+    # None preserves salary-only legacy catalogs; comprehensive-income estimates need this field.
+    lower_comprehensive_income_threshold_krw: Money | None = None
     lower_income_credit_bps: BasisPoints
     regular_credit_bps: BasisPoints
 
+    @model_validator(mode="after")
+    def ceilings(self):
+        if not self.pension_credit_ceiling_krw <= self.combined_credit_ceiling_krw <= self.contribution_limit_krw:
+            raise ValueError("연금저축≤합산 공제≤납입 한도를 확인하세요.")
+        if self.lower_income_credit_bps < self.regular_credit_bps:
+            raise ValueError("저소득 공제율은 일반 공제율 이상이어야 합니다.")
+        return self
 
+
+RuleAdapter = TypeAdapter(Annotated[IsaRule | PensionRule, Field(discriminator="kind")])
 Catalog = TypeAdapter(list[Annotated[IsaRule | PensionRule, Field(discriminator="kind")]])
 
 
-def read_rules():
+def read_catalog():
     filename = os.environ.get("WEALTHLENS_TAX_CATALOG")
     if not filename:
-        return []
+        return {"status": "missing_catalog", "rules": [], "rejected": 0}
     try:
         with Path(filename).open("rb") as handle:
             content = handle.read(262_145)
         if len(content) > 262_144:
             raise ValueError("too big")
-        rules = Catalog.validate_json(content)
-        versions = {(rule.id, rule.version) for rule in rules}
-        if len(versions) != len(rules):
-            raise ValueError("version already used")
-        ordered = sorted(rules, key=lambda rule: (rule.kind, rule.effective_from))
-        for left, right in zip(ordered, ordered[1:]):
-            if left.kind == right.kind and left.effective_to >= right.effective_from:
-                raise ValueError("overlapping rules")
-        return rules
+        raw = json.loads(content)
+        if not isinstance(raw, list):
+            raise ValueError("catalog must be an array")
     except (OSError, ValueError):
         raise HTTPException(503, "검증된 세제 규칙 파일을 읽을 수 없습니다.") from None
+    rules, rejected = [], 0
+    for index, record in enumerate(raw):
+        try:
+            rules.append(RuleAdapter.validate_python(record))
+        except ValidationError:
+            rejected += 1
+            logger.warning("tax_rule_rejected", extra={"rule_index": index, "reason": "validation"})
+    # Ambiguous overlaps/duplicate versions quarantine every conflicting rule, not an arbitrary winner.
+    invalid = set()
+    for i, left in enumerate(rules):
+        for j in range(i):
+            right = rules[j]
+            if left.verified_at > date.today() or right.verified_at > date.today():
+                continue  # Inactive future verification cannot invalidate a usable rule.
+            duplicate = (left.id, left.version) == (right.id, right.version)
+            overlap = left.kind == right.kind and left.effective_from <= right.effective_to and right.effective_from <= left.effective_to
+            if duplicate or overlap:
+                invalid.update((i, j))
+    if invalid:
+        logger.warning("tax_rules_ambiguous", extra={"rejected_count": len(invalid)})
+    rules = [rule for index, rule in enumerate(rules) if index not in invalid]
+    return {"status": "available" if rules else "no_valid_rules", "rules": rules, "rejected": rejected + len(invalid)}
+
+
+def read_rules():
+    return read_catalog()["rules"]
 
 
 class IsaAssessment(Input):
@@ -103,19 +144,26 @@ class IsaAssessment(Input):
 class PensionAssessment(Input):
     kind: Literal["pension"]
     as_of: date
-    employment_income_krw: Money
+    income_basis: Literal["employment", "comprehensive"] = "employment"
+    employment_income_krw: Money | None = None
+    comprehensive_income_krw: Money | None = None
     pension_paid_krw: Money
     other_eligible_pension_paid_krw: Money
 
 
-def evaluate(request: IsaAssessment | PensionAssessment, rules):
-    rule = next((item for item in rules if item.kind == request.kind
-                 and item.effective_from <= request.as_of <= item.effective_to and item.verified_at <= date.today()), None)
+def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=None):
+    candidates = [item for item in rules if item.kind == request.kind and item.effective_from <= request.as_of <= item.effective_to]
+    rule = next((item for item in candidates if item.verified_at <= date.today()), None)
     if rule is None:
-        return {"status": "needs_rule", "year": request.as_of.year}
+        reason = "future_verification" if candidates else catalog_status if catalog_status in ("missing_catalog", "no_valid_rules") else "year_unavailable"
+        return {"status": "needs_rule", "year": request.as_of.year, "reason": reason}
     provenance = {"id": rule.id, "version": rule.version, "official_source": rule.official_source,
-                  "legal_basis": rule.legal_basis, "verified_at": rule.verified_at, "year": rule.year}
+                  "legal_basis": rule.legal_basis, "verified_at": rule.verified_at, "year": rule.year,
+                  "includes_local_income_tax": rule.includes_local_income_tax}
     if isinstance(request, IsaAssessment) and isinstance(rule, IsaRule):
+        maximum_carry = max(0, rule.lifetime_limit_krw - rule.annual_limit_krw)
+        if request.eligible_carry_krw > maximum_carry:
+            raise HTTPException(422, f"eligible_carry_krw: 확인한 이월 한도는 {maximum_carry:,}원 이하여야 합니다.")
         annual = rule.annual_limit_krw + request.eligible_carry_krw - request.paid_current_krw
         lifetime = rule.lifetime_limit_krw - request.lifetime_paid_krw
         exempt = rule.standard_exempt_krw if request.variant == "standard" else rule.reduced_exempt_krw
@@ -127,24 +175,39 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules):
         except ValueError:
             earliest_exit = request.opened.replace(year=year, day=28)
         tax = round_won(Decimal(max(0, request.eligible_net_gain_krw - exempt)) * rule.excess_tax_bps / 10_000)
+        excess = {"annual_contribution_krw": max(0, -annual), "lifetime_contribution_krw": max(0, -lifetime)}
         return {"status": "estimated", "rule": provenance, "remaining_contribution_krw": max(0, min(annual, lifetime)),
                 "earliest_exit": earliest_exit, "term_met": request.as_of >= earliest_exit,
+                "excess": excess, "limit_exceeded": any(excess.values()),
                 "estimated_tax_krw": tax if request.as_of >= earliest_exit else None}
     if isinstance(request, PensionAssessment) and isinstance(rule, PensionRule):
         paid = request.pension_paid_krw + request.other_eligible_pension_paid_krw
-        eligible = min(min(request.pension_paid_krw, rule.pension_credit_ceiling_krw) +
-                       request.other_eligible_pension_paid_krw, rule.combined_credit_ceiling_krw)
-        rate = rule.lower_income_credit_bps if request.employment_income_krw <= rule.lower_income_threshold_krw else rule.regular_credit_bps
+        eligible = min(min(request.pension_paid_krw, rule.pension_credit_ceiling_krw) + request.other_eligible_pension_paid_krw,
+                       rule.combined_credit_ceiling_krw)
+        income = request.employment_income_krw if request.income_basis == "employment" else request.comprehensive_income_krw
+        threshold = rule.lower_income_threshold_krw if request.income_basis == "employment" else rule.lower_comprehensive_income_threshold_krw
+        if threshold is None:
+            return {"status": "needs_rule", "year": request.as_of.year, "reason": "income_threshold_missing"}
+        rate = None if not income else rule.lower_income_credit_bps if income <= threshold else rule.regular_credit_bps
+        excess = {"contribution_krw": max(0, paid - rule.contribution_limit_krw),
+                  "pension_credit_krw": max(0, request.pension_paid_krw - rule.pension_credit_ceiling_krw),
+                  "combined_credit_krw": max(0, min(request.pension_paid_krw, rule.pension_credit_ceiling_krw) + request.other_eligible_pension_paid_krw - rule.combined_credit_ceiling_krw)}
         return {"status": "estimated", "rule": provenance, "remaining_contribution_krw": max(0, rule.contribution_limit_krw - paid),
-                "eligible_credit_base_krw": eligible, "estimated_credit_krw": round_won(Decimal(eligible) * rate / 10_000)}
+                "eligible_credit_base_krw": eligible, "estimated_credit_krw": None if rate is None else round_won(Decimal(eligible) * rate / 10_000),
+                "income_required": rate is None, "excess": excess, "limit_exceeded": any(excess.values())}
     raise ValueError("Tax rule and request types differ")
 
 
 @router.get("/rules")
 def available_rules(_owner: Owner):
-    return [rule for rule in read_rules() if rule.verified_at <= date.today()]
+    catalog = read_catalog()
+    active = [rule for rule in catalog["rules"] if rule.verified_at <= date.today()]
+    return {"status": catalog["status"], "years": sorted({rule.year for rule in active}), "rejected_count": catalog["rejected"],
+            "rules": [{"kind": rule.kind, "year": rule.year, "version": rule.version} for rule in active],
+            "future_verified_years": sorted({rule.year for rule in catalog["rules"] if rule.verified_at > date.today()})}
 
 
 @router.post("/evaluate")
 def assess(data: Annotated[IsaAssessment | PensionAssessment, Field(discriminator="kind")], _owner: Owner):
-    return evaluate(data, read_rules())
+    catalog = read_catalog()
+    return evaluate(data, catalog["rules"], catalog["status"])

@@ -47,6 +47,7 @@ export function itemError(book: Workbook, pane: Pane, item: Values, editing?: Va
     if (typeof value === 'string' && /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value)) return `${field}: 제어문자는 사용할 수 없습니다.`
     if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0 || value > (field.endsWith('_bps') ? 10000 : field === 'version' ? 200 : 100_000_000_000))) return `${field}: 입력 상한을 확인하세요.`
   }
+  if (pane === 'accounts' && item.isa_variant && item.type !== 'isa') return 'isa_variant: ISA 계좌에서만 가입 유형을 지정하세요.'
   if (pane === 'accounts' && (String(item.opened) > book.as_of || (item.maturity && String(item.maturity) <= String(item.opened)))) return 'opened/maturity: 개설일·만기일·기준일 관계를 확인하세요.'
   if (pane === 'assets') {
     const account = book.accounts.find(row => row.id === item.account_id)

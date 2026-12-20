@@ -9,7 +9,7 @@ def maximal_workbook(character="한"):
     return {
         "version": 1, "as_of": "9999-12-31", "spending_krw": 100_000_000_000, "concentration_bps": 10000,
         "accounts": [{"id": uid(i), "name": character * 120, "institution": character * 120,
-                      "type": "youth_savings", "opened": "2026-01-01", "maturity": "9999-12-31"} for i in range(100)],
+                      "type": "youth_savings", "isa_variant": None, "opened": "2026-01-01", "maturity": "9999-12-31"} for i in range(100)],
         "buckets": [{"id": uid(i), "name": character * 120, "target_krw": 100_000_000_000,
                      "due": "9999-12-31"} for i in range(100)],
         "assets": [{"id": uid(i), "account_id": uid(i % 100), "bucket_id": uid(i % 100), "name": character * 120,
@@ -37,6 +37,8 @@ def conservative_bound():
     """
     from json import dumps
     book = maximal_workbook("\x01")
+    for account in book["accounts"]:
+        account["isa_variant"] = "standard"
     for asset in book["assets"]:
         asset.update(csv_code="A" * 40, type="alternative", currency="USD", quote=book["assets"][-1]["quote"])
     for entry in book["journal"]:
