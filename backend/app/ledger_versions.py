@@ -3,8 +3,9 @@ from copy import deepcopy
 import re
 
 from .ledger import Workspace
+from .ledger_v2 import WorkspaceV2
 
-SCHEMAS = {1: Workspace}
+SCHEMAS = {1: Workspace, 2: WorkspaceV2}
 
 
 class UnsupportedDocumentVersion(ValueError):

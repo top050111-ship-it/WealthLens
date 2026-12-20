@@ -233,6 +233,23 @@ test('B1 editing inputs invalidates a validated backup preview', async () => {
   expect(screen.getByText(/입력 변경됨/)).toBeTruthy()
 })
 
+test('P1 v2 migration is previewed before write and disables legacy editing', async () => {
+  const user = await start()
+  override = url => url.endsWith('/workspace/migrate') ? Response.json({ revision: null, workspace: { ...blank(), version: 2 }, report: { confirmed: 0, inferred: 0, needs_review: 0, defaults: '미확인 값은 null', losses: [], net_worth_delta_krw: 0 } }) : undefined
+  await user.click(button('v2 변환 미리보기'))
+  await screen.findByText(/v1 → v2/)
+  expect(requests.filter(row => row.method === 'PUT')).toHaveLength(0)
+  await user.click(button('백업을 초안에 적용'))
+  await screen.findByText('장부 v2 · 항목 편집 잠금')
+  expect(screen.queryByLabelText('이름')).toBeNull()
+  expect((screen.getByLabelText('가져올 CSV의 계좌') as HTMLSelectElement).disabled).toBe(true)
+  expect((screen.getByLabelText('자산 CSV') as HTMLInputElement).disabled).toBe(true)
+  expect((screen.getByLabelText('장부 JSON 백업') as HTMLInputElement).disabled).toBe(false)
+  await user.click(button('장부 저장'))
+  await screen.findByText('장부를 저장했습니다.')
+  expect(JSON.parse(requests.find(row => row.method === 'PUT')!.body).workspace.version).toBe(2)
+})
+
 test('B5 successful save removes the backup undo action', async () => {
   const user = await start()
   await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile({ ...blank(), spending_krw: 456 }))
@@ -369,13 +386,14 @@ test('expiration closes the portfolio dialog and reopens its unsaved form only a
 
 test('409 recovery previews latest changes and re-applies without discarding draft', async () => {
   const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
+  const asOf = (screen.getByLabelText('기준일') as HTMLInputElement).value
   override = (url, method) => {
     if (url.endsWith('/workspace') && method === 'PUT') return Response.json({ detail: '합성 충돌' }, { status: 409 })
-    if (url.endsWith('/workspace') && method === 'GET') return Response.json({ revision: 'latest', workspace: { ...blank(), spending_krw: 999 }, summary: null })
+    if (url.endsWith('/workspace') && method === 'GET') return Response.json({ revision: 'latest', workspace: { ...blank(), as_of: asOf, spending_krw: 999 }, summary: null })
   }
   await user.click(button('장부 저장')); await screen.findByRole('region', { name: '장부 충돌 복구' })
   expect(screen.getByText(/루트 설정 · 신규 0 · 변경 1 · 제거 0/)).toBeTruthy()
-  expect(screen.getByText(/최신본 설정 · 기준일 2026-12-20 · 월 생활비 999원/)).toBeTruthy()
+  expect(screen.getByText(new RegExp('최신본 설정 · 기준일 ' + asOf + ' · 월 생활비 999원'))).toBeTruthy()
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
   await user.click(button('최신본 위에 내 초안 재적용'))
   await screen.findByText(/복원 분기 0개를 병합/)

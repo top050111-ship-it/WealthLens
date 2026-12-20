@@ -2,7 +2,7 @@ export type Quote = { krw_per_usd: string, as_of: string, source: string }
 export type Values = Record<string, string | number | boolean | null | Quote>
 export const ledgerPanes = ['accounts', 'assets', 'buckets', 'liabilities', 'deposits', 'journal'] as const
 export type Pane = typeof ledgerPanes[number]
-export type Workbook = Record<Pane, Values[]> & { version: 1, as_of: string, spending_krw: number | null, concentration_bps: number | null }
+export type Workbook = Record<Pane, Values[]> & { version: 1 | 2, as_of: string, spending_krw: number | null, concentration_bps: number | null }
 export const journalLimit = 500
 export const paneLimits: Record<Pane, number> = { accounts: 100, buckets: 100, assets: 200, liabilities: 100, deposits: 100, journal: journalLimit }
 export function workbookError(book: Workbook) {
