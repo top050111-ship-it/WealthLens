@@ -28,7 +28,8 @@ type Field = {
   name: string, label: string, type?: 'number' | 'date' | 'url' | 'textarea', optional?: boolean, options?: Options,
 }
 type Options = [string, string][]
-const titles: Record<Pane, string> = {
+const titles: Record<Pane | 'settings', string> = {
+  settings: '루트 설정',
   accounts: '계좌', assets: '자산', buckets: '버킷', liabilities: '부채', deposits: '예적금 계약', journal: '가설 저널',
 }
 const accountTypes: Options = [
@@ -151,6 +152,7 @@ function SummaryView({ summary }: { summary: Summary }) {
 function BookEditor({ book, change, formChanged, formDirty, published = [], errors = [] }: { book: Workbook, change: (book: Workbook) => void, formChanged: (dirty: boolean) => void, formDirty: boolean, published?: Values[], errors?: { path: (string | number)[], reason: string }[] }) {
   const [pane, setPane] = useState<Pane>('accounts')
   const [editing, setEditing] = useState('new')
+  const [formEpoch, setFormEpoch] = useState(0)
   const [formError, setFormError] = useState('')
   const formFeedback = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (formError) { formFeedback.current?.focus(); formFeedback.current?.scrollIntoView?.({ block: 'center' }) } }, [formError])
@@ -162,6 +164,8 @@ function BookEditor({ book, change, formChanged, formDirty, published = [], erro
   function discardForm() {
     if (formDirty && !window.confirm('편집 중인 항목의 입력을 버릴까요?')) return false
     formChanged(false)
+    setFormError('')
+    setFormEpoch(epoch => epoch + 1)
     return true
   }
   function commit(event: React.FormEvent<HTMLFormElement>) {
@@ -190,6 +194,7 @@ function BookEditor({ book, change, formChanged, formDirty, published = [], erro
     else next.push(item)
     change({ ...book, [pane]: next })
     setEditing('new')
+    setFormEpoch(epoch => epoch + 1)
     formChanged(false)
     event.currentTarget.reset()
   }
@@ -218,7 +223,7 @@ function BookEditor({ book, change, formChanged, formDirty, published = [], erro
         </div>
       </li>
     })}</ul>
-    {available ? <form className="hosted-form" key={pane + editing} onSubmit={commit} onChange={() => formChanged(true)}>
+    {available ? <form className="hosted-form" key={pane + editing + ':' + formEpoch} onSubmit={commit} onChange={() => formChanged(true)}>
       {fieldList.map(field => {
         const value = quoteFields[field.name] ?? row?.[field.name]
         const fallback = field.name === 'opening_contribution_included' ? 'true' : field.type === 'date' && !field.optional ? book.as_of : field.name === 'monthly_contribution_krw' ? 0 : ''
@@ -432,7 +437,11 @@ function Ledger({ active }: { active: boolean }) {
       {conflict && <section className="panel hosted-panel" aria-label="장부 충돌 복구">
         <h2>최신 저장본과 내 초안의 차이</h2>
         <p>내 초안은 그대로 보존했습니다. 먼저 파일로 내보내고, 최신본 위에 재적용할지 확인하세요. 동일 항목은 내 초안의 값으로 교체합니다.</p>
-        {conflict.workspace && <ul>{ledgerDiff(conflict.workspace, book).map(row => <li key={row.pane}>{titles[row.pane]} · 신규 {row.added} · 변경 {row.changed} · 제거 {row.removed}</li>)}</ul>}
+        {conflict.workspace && <>
+          <p>최신본 설정 · 기준일 {conflict.workspace.as_of} · 월 생활비 {conflict.workspace.spending_krw === null ? '미입력' : won(conflict.workspace.spending_krw)} · 집중도 {conflict.workspace.concentration_bps === null ? '미입력' : conflict.workspace.concentration_bps + 'bp'}</p>
+          <p>저널 차이는 최신 이력 보존과 분기 복제를 포함한 병합 결과 기준입니다.</p>
+          <ul>{ledgerDiff(conflict.workspace, book).map(row => <li key={row.pane}>{titles[row.pane]} · 신규 {row.added} · 변경 {row.changed} · 제거 {row.removed}</li>)}</ul>
+        </>}
         <button disabled={formDirty} onClick={() => { if (window.confirm('차이를 확인했으며 최신 저장본 위에 내 초안을 재적용할까요? 기존 저널은 보존합니다.')) void applyDraft(book, true) }}>최신본 위에 내 초안 재적용</button>
       </section>}
       <div className="row-actions hosted-actions">

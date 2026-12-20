@@ -12,13 +12,30 @@ const same = (a: unknown, b: unknown): boolean => {
   return keys.length === Object.keys(b).length && keys.every(key => same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
 }
 export function ledgerDiff(base: Workbook, next: Workbook) {
-  return ledgerPanes.map(pane => {
+  const rows: { pane: Pane | 'settings', added: number, removed: number, changed: number }[] = ledgerPanes.map(pane => {
+    if (pane === 'journal') {
+      const groups = (entries: Values[]) => {
+        const result = new Map<string, Values[]>()
+        for (const entry of entries) result.set(String(entry.id), [...(result.get(String(entry.id)) ?? []), entry])
+        return result
+      }
+      const stored = groups(base.journal)
+      let added = 0
+      for (const [id, entries] of groups(next.journal)) {
+        const published = stored.get(id) ?? []
+        const common = Math.min(published.length, entries.length)
+        added += same(published.slice(0, common), entries.slice(0, common)) ? Math.max(0, entries.length - published.length) : entries.length
+      }
+      return { pane, added, changed: 0, removed: 0 }
+    }
     const old = new Map(base[pane].map(row => [rowKey(pane, row), row]))
     const incoming = new Map(next[pane].map(row => [rowKey(pane, row), row]))
     return { pane, added: next[pane].filter(row => !old.has(rowKey(pane, row))).length,
       removed: base[pane].filter(row => !incoming.has(rowKey(pane, row))).length,
       changed: next[pane].filter(row => old.has(rowKey(pane, row)) && !same(row, old.get(rowKey(pane, row)))).length }
   })
+  rows.push({ pane: 'settings', added: 0, removed: 0, changed: (['as_of', 'spending_krw', 'concentration_bps'] as const).filter(key => !same(base[key], next[key])).length })
+  return rows
 }
 export function csvChange(book: Workbook, rows: Values[], account: string, replace = false) {
   const incoming = new Set(rows.map(row => row.id))

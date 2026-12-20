@@ -8,7 +8,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 async function setup(status: 'needs_rule' | 'estimated' | 'unavailable') {
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.endsWith('/tax/rules')) return status === 'unavailable' ? Response.json({ detail: '합성 규칙 조회 실패' }, { status: 503 }) : Response.json(catalog)
-    if (url.endsWith('/workspace')) return Response.json({ revision: null, summary: null, workspace: { version: 1, as_of: '2026-12-20', assets: [], buckets: [], deposits: [], liabilities: [], journal: [], accounts: [{ id: 'isa', name: '합성 ISA', type: 'isa', opened: '2023-01-01', isa_variant: 'reduced' }] } })
+    if (url.endsWith('/workspace')) return Response.json({ revision: null, summary: null, workspace: { version: 1, as_of: '2026-12-20', spending_krw: null, concentration_bps: null, assets: [], buckets: [], deposits: [], liabilities: [], journal: [], accounts: [{ id: 'isa', name: '합성 ISA', institution: '합성 기관', type: 'isa', opened: '2023-01-01', isa_variant: 'reduced' }] } })
     return Response.json(status === 'needs_rule' ? { status, year: 2026, reason: 'year_unavailable' } : { status: 'estimated', rule: { id: 'synthetic', version: '1', verified_at: '2026-01-01', official_source: 'https://www.law.go.kr/', legal_basis: '합성 규칙' }, remaining_contribution_krw: 500, excess: { annual_contribution_krw: 100 }, estimated_tax_krw: 30 })
   })
   const user = userEvent.setup(); render(<HostedTax />)

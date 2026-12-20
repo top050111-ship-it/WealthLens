@@ -292,10 +292,43 @@ test('409 recovery previews latest changes and re-applies without discarding dra
     if (url.endsWith('/workspace') && method === 'GET') return Response.json({ revision: 'latest', workspace: { ...blank(), spending_krw: 999 }, summary: null })
   }
   await user.click(button('장부 저장')); await screen.findByRole('region', { name: '장부 충돌 복구' })
+  expect(screen.getByText(/루트 설정 · 신규 0 · 변경 1 · 제거 0/)).toBeTruthy()
+  expect(screen.getByText(/최신본 설정 · 기준일 2026-12-20 · 월 생활비 999원/)).toBeTruthy()
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
   await user.click(button('최신본 위에 내 초안 재적용'))
   await screen.findByText(/복원 분기 0개를 병합/)
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+  expect(unload()).toBe(true)
+})
+
+test.each(['same-row', 'new-and-remove', 'journal'] as const)('discard remounts form and clears dirty state: %s', async variant => {
+  const account = { id: 'first', name: '원래 합성 계좌', institution: '합성 기관', type: 'general', opened: '2020-01-01', maturity: null }
+  const entry = { id: 'entry', version: 1, title: '원래 합성 저널', hypothesis: '합성 가설', revisit_condition: '합성 조건', as_of: '2026-12-20', conclusion: 'open' }
+  saved = { revision: 'r', summary: null, workspace: { ...blank(), accounts: [account], journal: [entry] } }
+  const user = await start()
+  if (variant === 'journal') await user.selectOptions(screen.getByLabelText('항목 종류'), 'journal')
+  const label = variant === 'journal' ? '제목' : '이름'
+  const edit = variant === 'journal' ? '후속 기록' : '수정'
+  if (variant !== 'new-and-remove') await user.click(button(edit))
+  await user.type(screen.getByLabelText(label), '버릴 입력')
+  expect(unload()).toBe(true)
+  await user.click(button(variant === 'new-and-remove' ? '제거' : edit))
+  expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(variant === 'new-and-remove' ? '' : variant === 'journal' ? entry.title : account.name)
+  if (variant !== 'new-and-remove') await waitFor(() => expect(unload()).toBe(false))
+  else {
+    expect(unload()).toBe(true) // removal itself is still an unsaved document change
+    expect((button('장부 저장') as HTMLButtonElement).disabled).toBe(false)
+  }
+})
+
+test.each([null, { id: 42 }, { id: 'row', name: ['invalid'] }])('rejects malformed nested ledger rows without losing draft: %j', async row => {
+  const user = await start()
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '789')
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT'
+    ? Response.json({ revision: 'r', workspace: { ...blank(), accounts: [row] }, summary: null }) : undefined
+  await user.click(button('장부 저장'))
+  expect((await screen.findByRole('alert')).textContent).toContain('응답 형식')
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('789')
   expect(unload()).toBe(true)
 })
 

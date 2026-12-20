@@ -30,3 +30,14 @@ test('conflict preview identifies changes even when counts stay the same', () =>
   const base = book(), next: Workbook = { ...base, assets: [{ ...base.assets[0], minor_value: 70 }, { id: 'new' }] }
   expect(ledgerDiff(base, next).find(row => row.pane === 'assets')).toMatchObject({ added: 1, removed: 2, changed: 1 })
 })
+test('root-only changes are included in conflict diff', () => {
+  const base = book(), next = { ...base, as_of: '2026-12-19', spending_krw: 123, concentration_bps: 456 }
+  expect(ledgerDiff(base, next).reduce((n, row) => n + row.changed, 0)).toBe(3)
+})
+test('journal conflict diff previews preservation plus a full divergent branch', () => {
+  const entry = { id: 'journal', version: 1, title: '합성' }
+  const base = { ...book(), journal: [entry, { ...entry, version: 2 }] }
+  const next = { ...book(), journal: [{ ...entry, title: '갈라진 합성' }] }
+  expect(ledgerDiff(base, next).find(row => row.pane === 'journal')).toMatchObject({ added: 1, changed: 0, removed: 0 })
+  expect(ledgerDiff(base, { ...next, journal: [] }).find(row => row.pane === 'journal')).toMatchObject({ added: 0, changed: 0, removed: 0 })
+})
