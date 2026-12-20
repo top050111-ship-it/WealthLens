@@ -247,3 +247,12 @@ def test_unknown_bases_are_null_gains_may_be_losses_and_v2_is_not_remigrated():
         WorkspaceV2.model_validate(document)
     with pytest.raises(ValueError):
         migrate_v1_to_v2(converted)
+
+
+def test_deposit_valuation_may_include_interest_beyond_paid_principal():
+    converted, _ = migrate_v1_to_v2(workbook())
+    document = converted.model_dump(mode="json")
+    document["deposits"][0].update(
+        principal_krw=9_999_999, accumulated_contributions_krw=9_999_999
+    )
+    assert WorkspaceV2.model_validate(document).assets[2].minor_value == 10_000_000

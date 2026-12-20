@@ -213,9 +213,22 @@ class WorkspaceV2(Workspace):
                     raise ValueError("연결 자산 참조를 확인하세요.")
         for contract in self.deposits:
             asset = assets[contract.asset_id]
-            if (
-                contract.accumulated_contributions_krw is not None
-                and contract.accumulated_contributions_krw != asset.minor_value
+            due = (
+                sum(day <= asset.valuation_date for day in contract.payment_dates())
+                + int(contract.opening_contribution_included)
+            ) * contract.monthly_contribution_krw
+            if any(
+                value is not None and value < due
+                for value in (
+                    contract.principal_krw,
+                    contract.accumulated_contributions_krw,
+                )
             ):
-                raise ValueError("누적 납입액과 기록 원금이 다릅니다.")
+                raise ValueError("원금·누적 납입액이 약정 납입액보다 적습니다.")
+            if (
+                contract.principal_krw is not None
+                and contract.accumulated_contributions_krw is not None
+                and contract.principal_krw < contract.accumulated_contributions_krw
+            ):
+                raise ValueError("원금이 누적 납입액보다 적습니다.")
         return self
