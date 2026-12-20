@@ -15,7 +15,7 @@ def maximal_workbook(character="한"):
         "assets": [{"id": uid(i), "account_id": uid(i % 100), "bucket_id": uid(i % 100), "name": character * 120,
                     "type": "deposit" if i < 100 else "alternative", "currency": "KRW" if i < 100 else "USD",
                     "minor_value": 100_000_000_000, "valuation_date": "2026-01-01",
-                    "quote": None if i < 100 else {"krw_per_usd": "999999.9999", "as_of": "2026-01-01", "source": url}}
+                    "csv_code": None, "quote": None if i < 100 else {"krw_per_usd": "999999.9999", "as_of": "2026-01-01", "source": url}}
                    for i in range(200)],
         "liabilities": [{"id": uid(i), "name": character * 120, "balance_krw": 100_000_000_000,
                          "annual_rate_bps": 10000, "monthly_payment_krw": 100_000_000_000,
@@ -23,9 +23,9 @@ def maximal_workbook(character="한"):
         "deposits": [{"asset_id": uid(i), "opens": "2026-01-01", "matures": "2027-01-01",
                       "annual_rate_bps": 10000, "monthly_contribution_krw": 100_000_000_000,
                       "interest_tax_bps": 10000} for i in range(100)],
-        "journal": [{"id": uid(i), "version": 1, "title": character * 120, "hypothesis": character * 2000,
+        "journal": [{"id": uid(i), "restored_from": None, "version": 1, "title": character * 120, "hypothesis": character * 2000,
                      "revisit_condition": character * 2000, "evidence": url, "as_of": "9999-12-31",
-                     "conclusion": "insufficient"} for i in range(100)],
+                     "conclusion": "insufficient"} for i in range(500)],
     }
 
 
@@ -38,9 +38,10 @@ def conservative_bound():
     from json import dumps
     book = maximal_workbook("\x01")
     for asset in book["assets"]:
-        asset.update(type="alternative", currency="USD", quote=book["assets"][-1]["quote"])
+        asset.update(csv_code="A" * 40, type="alternative", currency="USD", quote=book["assets"][-1]["quote"])
     for entry in book["journal"]:
         entry["version"] = 200
+        entry["restored_from"] = str(UUID(int=1))
     # Every variable-length value has its longest representation; UUIDs, dates,
     # enum values, decimal strings and keys are bounded ASCII.
     return len(dumps({"revision": str(UUID(int=1)), "workspace": book}, ensure_ascii=False,

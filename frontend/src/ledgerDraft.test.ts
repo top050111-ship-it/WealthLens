@@ -1,0 +1,32 @@
+import { expect, test } from 'vitest'
+import { csvChange, itemError, journalLimit, ledgerDiff, referencedCount, rowKey, type Workbook } from './ledgerDraft'
+const book = (): Workbook => ({ version: 1, as_of: '2026-12-20', spending_krw: null, concentration_bps: null,
+  accounts: [{ id: 'a', opened: '2020-01-01' }], buckets: [], deposits: [], liabilities: [], journal: [],
+  assets: [{ id: 'dollar', account_id: 'a', csv_code: 'USD', type: 'equity', currency: 'USD', valuation_date: '2026-12-20',
+    minor_value: 50, bucket_id: null, quote: { krw_per_usd: '1400', as_of: '2026-12-19', source: 'https://example.org/' } },
+    { id: 'gone', account_id: 'a', csv_code: 'GONE' }, { id: 'manual', account_id: 'a' }] })
+test('CSV merge preserves quotes; managed replacement reports and removes absent rows, retaining manual assets', () => {
+  const base = book(), rows = [{ ...base.assets[0], minor_value: 70, quote: null }]
+  const merged = csvChange(base, rows, 'a')
+  expect(merged.book.assets[0].quote).toEqual(base.assets[0].quote)
+  expect(merged.absent).toBe(1); expect(merged.replaced).toBe(1)
+  expect(merged.book.assets).toHaveLength(3)
+  const replaced = csvChange(base, rows, 'a', true)
+  expect(replaced.book.assets.map(row => row.id)).toEqual(['dollar', 'manual'])
+  expect(csvChange(base, [{ ...rows[0], currency: 'KRW' }], 'a').lostQuotes).toBe(1)
+})
+test('stable identity, reference guards and field validations protect edits', () => {
+  const base = book()
+  expect(rowKey('assets', base.assets[0])).toBe('dollar')
+  expect(referencedCount(base, 'accounts', base.accounts[0])).toBe(3)
+  base.deposits = [{ asset_id: 'dollar' }]
+  expect(itemError(base, 'assets', { ...base.assets[0], type: 'cash' }, base.assets[0])).toContain('type')
+  expect(itemError(base, 'deposits', { asset_id: 'dollar' })).toContain('이미')
+  expect(itemError(base, 'liabilities', { balance_krw: 100_000_000_001 })).toContain('상한')
+  expect(itemError(base, 'accounts', { opened: '2027-01-01' })).toContain('opened')
+  expect(journalLimit).toBe(500)
+})
+test('conflict preview identifies changes even when counts stay the same', () => {
+  const base = book(), next: Workbook = { ...base, assets: [{ ...base.assets[0], minor_value: 70 }, { id: 'new' }] }
+  expect(ledgerDiff(base, next).find(row => row.pane === 'assets')).toMatchObject({ added: 1, removed: 2, changed: 1 })
+})

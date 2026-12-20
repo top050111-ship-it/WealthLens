@@ -18,3 +18,19 @@ test('CSV fails as a unit for duplicate codes, future dates and malformed values
   await expect(parseLedgerCsv(csv.replace(',500,', ',-500,'), 'account', '2024-12-19')).rejects.toThrow('평가액')
   await expect(parseLedgerCsv(header + '\nAA,"열린 따옴표', 'account', '2024-12-19')).rejects.toThrow('따옴표')
 })
+
+test('strictly decodes UTF-8 BOM, CP949 and UTF-16 BOM and rejects replacement/NUL', async () => {
+  const { decodeLedgerCsv } = await import('./ledgerCsv')
+  const data = new TextEncoder().encode('\uFEFF' + csv)
+  expect(decodeLedgerCsv(data.buffer)).toBe(csv)
+  // CP949 bytes for 합성.
+  expect(decodeLedgerCsv(new Uint8Array([0xc7, 0xd5, 0xbc, 0xba]).buffer)).toBe('합성')
+  for (const little of [true, false]) {
+    const buffer = new ArrayBuffer(2 + csv.length * 2), view = new DataView(buffer)
+    view.setUint16(0, 0xfeff, little)
+    for (let i = 0; i < csv.length; i++) view.setUint16(2 + i * 2, csv.charCodeAt(i), little)
+    expect(decodeLedgerCsv(buffer)).toBe(csv)
+  }
+  expect(() => decodeLedgerCsv(new TextEncoder().encode('손상\uFFFD').buffer)).toThrow('손상')
+  expect(() => decodeLedgerCsv(new Uint8Array([0]).buffer)).toThrow('NUL')
+})

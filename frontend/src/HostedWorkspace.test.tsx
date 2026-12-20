@@ -4,10 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import HostedWorkspace from './HostedWorkspace'
 import HostedForecast from './HostedForecast'
+import type { Workbook } from './ledgerDraft'
 import { ledgerBytesLimit } from './ledgerBackup'
 
 const session = { email: 'synthetic@example.org', owner_id: 'synthetic-owner', expires_at: '2099-01-01T00:00:00Z' }
-const blank = () => ({ version: 1, as_of: '2026-12-20', spending_krw: null, concentration_bps: null,
+const blank = (): Workbook => ({ version: 1, as_of: '2026-12-20', spending_krw: null, concentration_bps: null,
   accounts: [], assets: [], buckets: [], liabilities: [], deposits: [], journal: [] })
 let saved: { revision: string | null, workspace: ReturnType<typeof blank> | null, summary: null }
 let override: (url: string, method: string, body: string) => Response | Promise<Response> | undefined
@@ -32,6 +33,7 @@ beforeEach(() => {
       if (method === 'PUT') saved = { revision: 'saved', workspace: JSON.parse(body).workspace, summary: null }
       return Response.json(saved)
     }
+    if (url.endsWith('/workspace/merge-journal')) return Response.json({ workspace: JSON.parse(body).workspace, current: saved, forks: [] })
     if (url.endsWith('/workspace/validate')) return Response.json({ workspace: JSON.parse(body).workspace, journal_conflict: true, revision: null })
     if (url.endsWith('/forecasts')) return Response.json(method === 'GET' ? [] : { id: 'job', state: 'queued', result: null })
     if (url.endsWith('/forecasts/job')) return Response.json({ id: 'job', state: 'queued', result: null })
@@ -165,7 +167,7 @@ test('oversized backup reports current and allowed bytes before network validati
   const user = await start(), file = backupFile(blank())
   Object.defineProperty(file, 'size', { value: ledgerBytesLimit + 1 })
   await user.upload(screen.getByLabelText('장부 JSON 백업'), file)
-  expect((await screen.findByRole('alert')).textContent).toContain('4,194,305B / 허용 4,194,304B')
+  expect((await screen.findByRole('alert')).textContent).toContain('16,777,217B / 허용 16,777,216B')
   expect(requests.some(request => request.url.endsWith('/workspace/validate'))).toBe(false)
 })
 
@@ -223,4 +225,40 @@ test('expiration closes the portfolio dialog and reopens its unsaved form only a
   await user.type(screen.getByLabelText('계정 암호'), 'synthetic-only-password'); await user.click(button('로그인'))
   await screen.findByRole('dialog')
   expect((screen.getByLabelText('보유 현금 (원)') as HTMLInputElement).value).toBe('987')
+})
+
+test('409 recovery previews latest changes and re-applies without discarding draft', async () => {
+  const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
+  override = (url, method) => {
+    if (url.endsWith('/workspace') && method === 'PUT') return Response.json({ detail: '합성 충돌' }, { status: 409 })
+    if (url.endsWith('/workspace') && method === 'GET') return Response.json({ revision: 'latest', workspace: { ...blank(), spending_krw: 999 }, summary: null })
+  }
+  await user.click(button('장부 저장')); await screen.findByRole('region', { name: '장부 충돌 복구' })
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+  await user.click(button('최신본 위에 내 초안 재적용'))
+  await screen.findByText(/복원 분기 0개를 병합/)
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+  expect(unload()).toBe(true)
+})
+
+test('journal shows capacity and permits removing only an unpublished latest draft', async () => {
+  const user = await start(); await user.selectOptions(screen.getByLabelText('항목 종류'), 'journal')
+  expect(screen.getByText('저널 잔여 500/500개')).toBeTruthy()
+  await user.type(screen.getByLabelText('제목'), '합성 초안')
+  await user.type(screen.getByLabelText('가설'), '합성 가설'); await user.type(screen.getByLabelText('재검토 조건'), '합성 조건')
+  await user.selectOptions(screen.getByLabelText('판단'), 'open'); await user.click(button('초안에 추가'))
+  expect(screen.getByText('저널 잔여 499/500개')).toBeTruthy()
+  await user.click(button('제거')); expect(screen.getByText('저널 잔여 500/500개')).toBeTruthy()
+})
+
+test('replacing the workbook resets an untouched edit, preventing an old row from overwriting a new one', async () => {
+  const account = (id: string, name: string) => ({ id, name, institution: '합성 기관', type: 'general', opened: '2020-01-01', maturity: null })
+  saved = { revision: 'old', summary: null, workspace: { ...blank(), accounts: [account('first', '기존 첫 계좌'), account('second', '기존 둘째 계좌')] } }
+  const user = await start(); await user.click(screen.getAllByRole('button', { name: '수정' })[0])
+  expect((screen.getByLabelText('이름') as HTMLInputElement).value).toBe('기존 첫 계좌')
+  await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile({ ...blank(), accounts: [account('replacement', '가져온 새 계좌')] }))
+  await user.click(await screen.findByRole('button', { name: '백업을 초안에 적용' }))
+  await waitFor(() => expect((screen.getByLabelText('이름') as HTMLInputElement).value).toBe(''))
+  expect(screen.getByText('가져온 새 계좌', { selector: 'strong' })).toBeTruthy()
+  expect(screen.queryByText('기존 첫 계좌', { selector: 'strong' })).toBeNull()
 })
