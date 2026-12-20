@@ -7,9 +7,10 @@ import type { Plan } from './model'
 
 type Page = 'loading' | 'signup' | 'signin' | 'account' | 'save' | 'open' | 'delete' | 'done' | 'retry' | 'backup'
 
-export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted = false }: {
-  plan: Plan, savedPortfolio: SavedPortfolio, intent: 'account' | 'save', onClose: () => void, onLoad: (plan: Plan, savedPortfolio: SavedPortfolio) => void
+export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted = false, active = true, busyChanged, onSaved, onDeleted, confirmReplace }: {
+  plan: Plan, savedPortfolio: SavedPortfolio, intent: 'account' | 'save', onClose: () => void, onLoad: (plan: Plan, savedPortfolio: SavedPortfolio, persisted?: boolean) => void
   hosted?: boolean
+  active?: boolean, busyChanged?: (busy: boolean) => void, onSaved?: () => void, onDeleted?: () => void, confirmReplace?: () => boolean
 }) {
   const hasHoldings = totalKrw(savedPortfolio.portfolio) > 0
   const dialog = useRef<HTMLDialogElement>(null)
@@ -46,10 +47,12 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
 
   useEffect(() => {
     const element = dialog.current!
-    element.showModal()
-    void refresh()
+    if (active) { element.showModal(); void refresh() }
+    else element.close()
     return () => element.close()
-  }, [])
+  }, [active])
+  useEffect(() => { busyChanged?.(busy) }, [busy, busyChanged])
+  useEffect(() => () => busyChanged?.(false), [busyChanged])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -63,6 +66,7 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
         setNotice('가입이 완료됐습니다.')
         change(intent)
       } else if (page === 'backup') {
+        if (confirmReplace && !confirmReplace()) return
         const file = form.get('backup')
         if (!(file instanceof File) || !file.size) return setError('암호화된 WealthLens 백업 파일을 선택하세요.')
         try {
@@ -74,7 +78,11 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
       } else if (page === 'delete' && profile) {
         await requestProfile('DELETE', { revision: profile.revision })
         setProfile(null)
-        onLoadReset()
+        if (hosted) {
+          onDeleted?.()
+          setNotice('보관함의 저장본을 삭제했습니다. 화면의 초안은 유지했습니다.')
+          change('signup')
+        } else onLoadReset()
       } else if ((page === 'save' || page === 'open') && profile) {
         const phrase = String(form.get('phrase'))
         if (phrase.trim().length < 12) return setError('공백을 제외하고 12자 이상의 암호 문구를 입력하세요.')
@@ -88,9 +96,10 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
             return setError('잠금을 해제할 수 없습니다. 암호 문구와 계획 버전을 확인하세요.')
           }
           if (page === 'open') {
+            if (confirmReplace && !confirmReplace()) return
             const latest = await requestProfile()
             if (latest?.revision !== profile.revision) return handleError(new Error('changed'))
-            onLoad(saved, holdings)
+            onLoad(saved, holdings, true)
             return
           }
         } else if (phrase !== form.get('confirm')) {
@@ -100,6 +109,7 @@ export function Account({ plan, savedPortfolio, intent, onClose, onLoad, hosted 
           encryptPlan(plan, phrase), hasHoldings ? encryptPortfolio(savedPortfolio, phrase) : null,
         ])
         setProfile(await requestProfile('PUT', { ciphertext, portfolioCiphertext, revision: profile.revision }))
+        onSaved?.()
         setNotice('은퇴 계획을 암호화해 저장했습니다.')
         change('done')
       }

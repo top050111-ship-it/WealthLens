@@ -213,9 +213,12 @@ def reset(data: Redeem, request: Request, response: Response, cfg: Config):
 
 
 @router.get("/session")
-def session(owner: Owner, cfg: Config):
+def session(request: Request, owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        row = db.execute("SELECT email FROM wealthlens.accounts WHERE id = %s", (owner,)).fetchone()
+        row = db.execute("""SELECT a.id AS owner_id, a.email, s.expires_at FROM wealthlens.accounts a
+                            JOIN wealthlens.sessions s ON s.owner_id = a.id
+                            WHERE a.id = %s AND s.digest = %s AND s.expires_at > now()""",
+                         (owner, session_key(request, cfg))).fetchone()
     if not row:
         raise HTTPException(401, "로그인이 필요합니다.")
     return row

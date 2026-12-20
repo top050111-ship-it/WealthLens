@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, HttpUrl, StringConstraints, model_validator
+from pydantic import Field, HttpUrl, StringConstraints, ValidationError, model_validator
 
 from .hosted_auth import Input
 
@@ -157,24 +157,31 @@ class Workspace(Input):
 
     @model_validator(mode="after")
     def check_references(self):
+        # Preserve locations for backup dry-run errors; never include a submitted value.
+        for field in ("accounts", "buckets", "assets", "liabilities"):
+            seen = set()
+            for index, item in enumerate(getattr(self, field)):
+                if item.id in seen:
+                    invalid_reference((field, index, "id"), "같은 유형에 중복된 ID가 있습니다.")
+                seen.add(item.id)
         accounts = keyed(self.accounts)
         buckets = keyed(self.buckets)
         assets = keyed(self.assets)
         keyed(self.liabilities)
         if any(account.opened > self.as_of for account in self.accounts):
             raise ValueError("계좌 개설일은 장부 기준일 이하여야 합니다.")
-        for asset in self.assets:
+        for index, asset in enumerate(self.assets):
             account = accounts.get(asset.account_id)
             if not account or not account.opened <= asset.valuation_date <= self.as_of:
-                raise ValueError("보유 자산의 계좌와 평가일을 확인하세요.")
+                invalid_reference(("assets", index, "account_id" if not account else "valuation_date"), "보유 자산의 계좌와 평가일을 확인하세요.")
             if asset.bucket_id is not None and asset.bucket_id not in buckets:
-                raise ValueError("보유 자산이 연결된 버킷을 확인하세요.")
+                invalid_reference(("assets", index, "bucket_id"), "보유 자산이 연결된 버킷을 확인하세요.")
         deposit_ids = set()
-        for deposit in self.deposits:
+        for index, deposit in enumerate(self.deposits):
             asset = assets.get(deposit.asset_id)
             if (not asset or asset.type != "deposit" or asset.currency != "KRW"
                     or deposit.asset_id in deposit_ids or not deposit.opens <= asset.valuation_date <= deposit.matures):
-                raise ValueError("예적금 계약과 원화 자산의 연결 및 기준일을 확인하세요.")
+                invalid_reference(("deposits", index, "asset_id"), "예적금 계약과 원화 자산의 연결 및 기준일을 확인하세요.")
             deposit_ids.add(deposit.asset_id)
             recorded = sum(day <= asset.valuation_date for day in deposit.payment_dates())
             if recorded * deposit.monthly_contribution_krw > asset.minor_value:
@@ -195,6 +202,12 @@ def keyed(items):
     if len(result) != len(items):
         raise ValueError("같은 유형에 중복된 ID가 있습니다.")
     return result
+
+
+def invalid_reference(location, reason):
+    raise ValidationError.from_exception_data("Workspace", [
+        {"type": "value_error", "loc": location, "input": None, "ctx": {"error": ValueError(reason)}}
+    ])
 
 
 def round_won(amount: Decimal):

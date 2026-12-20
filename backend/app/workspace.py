@@ -65,6 +65,17 @@ def put_workspace(data: Update, owner: Owner, cfg: Config):
     return with_summary(row)
 
 
+@router.post("/workspace/validate")
+def validate_workspace(data: Update, owner: Owner, cfg: Config):
+    """Validate a backup without writing; journal compatibility uses the owner's latest saved document."""
+    with cfg.connect() as db:
+        current = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
+    published = current["document"].get("journal", []) if current else []
+    document = data.workspace.model_dump(mode="json")
+    return {"workspace": document, "revision": current["revision"] if current else None,
+            "journal_conflict": document["journal"][:len(published)] != published}
+
+
 @router.delete("/account", status_code=204)
 def delete_account(data: DeleteAccount, request: Request, owner: Owner, cfg: Config):
     limit(cfg, request, "delete", str(owner))

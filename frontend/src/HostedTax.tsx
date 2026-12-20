@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, errorMessage } from './hostedApi'
+import { useHostedStatus } from './hostedState'
 
 type Estimate = {
   status: 'needs_rule' | 'estimated', year?: number,
@@ -20,6 +21,8 @@ export default function HostedTax() {
   const [result, setResult] = useState<Estimate>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  useHostedStatus('tax', dirty, busy)
   async function assess(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -37,13 +40,15 @@ export default function HostedTax() {
   }
   return <main className="shell hosted-shell">
     <h1>계좌 세제 검토</h1>
+    {dirty && <p role="status">세제 검토 · 임시 입력과 결과는 이 창에서만 보관됩니다.</p>}
     <section className="panel hosted-panel">
       <p>관리자가 확인한 적용 연도와 법령 버전으로 한도와 예상액을 계산합니다. 과세 대상 범위와 납입액은 확인한 값으로 입력하세요.</p>
       <div className="row-actions hosted-actions">
         <button className="outlined" aria-pressed={kind === 'isa'} disabled={busy} onClick={() => { setKind('isa'); setResult(undefined) }}>ISA</button>
         <button className="outlined" aria-pressed={kind === 'pension'} disabled={busy} onClick={() => { setKind('pension'); setResult(undefined) }}>연금저축·IRP·DC</button>
       </div>
-      <form className="hosted-form" onSubmit={assess} key={kind}>
+      <form className="hosted-form" onSubmit={assess} key={kind} onChange={() => setDirty(true)}>
+        <fieldset className="hosted-book" disabled={busy}>
         <label>세제 기준일<input name="as_of" type="date" required /></label>
         {kind === 'isa' && <>
           <label>개설일<input name="opened" type="date" required /></label>
@@ -52,6 +57,7 @@ export default function HostedTax() {
         {inputs[kind].map(([field, label]) => <label key={field}>{label} (원)<input type="number"
           name={field} required min={field === 'eligible_net_gain_krw' ? -100_000_000_000 : 0} max={100_000_000_000} /></label>)}
         <button className="primary" disabled={busy}>세제 예상액 계산</button>
+        </fieldset>
       </form>
       {error && <p role="alert" className="error">{error}</p>}
       {result?.status === 'needs_rule' && <p role="status">{result.year}년에 사용할 검증된 규칙이 없습니다.</p>}
