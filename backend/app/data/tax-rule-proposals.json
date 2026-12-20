@@ -1,0 +1,104 @@
+[
+  {
+    "id": "living-starts",
+    "version": "2026-12-20-draft1",
+    "policy": "spending_statistics",
+    "year": 2024,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://institute.nps.or.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {
+      "couple_adequate_krw": 2981000,
+      "single_adequate_krw": 1976000,
+      "couple_minimum_krw": 2166000,
+      "single_minimum_krw": 1392000,
+      "seoul_couple_adequate_krw": 3296000,
+      "survivor_ratio_bps": 6600
+    },
+    "notes": "2024년 조사값으로 제시된 미확인 초안. 공식 원문에서 수치를 대조하지 못했습니다. 현재 물가로 자동 환산하지 않은 출발점 제안이며 명시 선택·사용자 조정 전제로만 복사합니다. 확정 통계·제도 아님."
+  },
+  {
+    "id": "smile-assumptions",
+    "version": "2026-12-20-draft1",
+    "policy": "spending_statistics",
+    "year": 2014,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.financialplanningassociation.org/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {
+      "slow_age": 75,
+      "late_age": 85,
+      "slow_change_bps": -100,
+      "late_change_bps": 0,
+      "study_average_change_bps": -96,
+      "medical_spread_bps": 150,
+      "emergency_min_months": 3,
+      "emergency_max_months": 6,
+      "retirement_bucket_min_months": 12,
+      "retirement_bucket_max_months": 24
+    },
+    "notes": "Blanchett(2014)로 제시된 평균 감소율 원문 수치 미확인. 한국 지출과 다른 연구이며 단계·변화율·의료 상승 차이·버퍼는 사용자 가정 예시이지 권유가 아닙니다. 명시 선택 시에만 복사."
+  },
+  {
+    "id": "life-table-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "spending_statistics",
+    "year": 2024,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://mods.go.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "기대수명·건강/유병기간·60/65세 기대여명 수치의 2024년 원문 표 대조 미완료. 평균만으로 개인·부부의 장수를 보장하지 않으며 오래 사는 쪽을 계획합니다. 생존 가중은 P4 자리."
+  },
+  {
+    "id": "care-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "care_costs",
+    "year": 2026,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.nhis.or.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "등급별 한도·감경·비급여·본인부담상한 원문 미확인. 사용자 본인부담·비급여 직접 입력만 계산하며 제도 금액을 자동 추정하지 않습니다."
+  },
+  {
+    "id": "housing-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "housing_costs",
+    "year": 2026,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.mohw.go.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "전월세 법정 전환율·시장 전환율·양도/취득세 미확인. 사용자 기회비용 또는 연결 대출 이자, 직접 입력 주거비만 계산합니다. 세후 차액 확정 금지."
+  },
+  {
+    "id": "gift-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "gift_tax",
+    "year": 2026,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.nts.go.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "증여 공제·혼인/출산 추가 공제·기간 합산 원문 미확인. 세액 추정 없음. 목돈 이벤트만 반영."
+  },
+  {
+    "id": "estate-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "estate_tax",
+    "year": 2026,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.nts.go.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "상속 공제·세율·개정안 원문 미확인. 유산은 P4 종료 목표 제약이며 상속세는 needs_rule, 납부 유동성 자리만 제공."
+  }
+]
