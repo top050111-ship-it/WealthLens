@@ -54,3 +54,12 @@ describe('retirement cash flows', () => {
     }
   })
 })
+
+test('retirement volatility override is optional for legacy plans and rejects non-finite investments', () => {
+  expect(validPlan(example)).toBe(true)
+  expect(validPlan({ ...example, retiredVolatility: 15 })).toBe(true)
+  expect(validPlan({ ...example, retiredVolatility: NaN })).toBe(false)
+  const retirement = { ...example, age: 59, retirement: 60, end: 65, volatility: 0 }
+  expect(forecast({ ...retirement, retiredVolatility: 20 }).points.at(-1)?.p10).not.toEqual(forecast(retirement).points.at(-1)?.p10)
+  for (const investment of [{ initialKrw: NaN, growth: 5, volatility: 20 }, { initialKrw: 100, growth: Infinity, volatility: 20 }, { initialKrw: 100, growth: 5, volatility: NaN }]) expect(() => forecast(example, investment)).toThrow('유한')
+})

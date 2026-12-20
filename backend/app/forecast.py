@@ -6,18 +6,23 @@ from random import Random
 from time import monotonic
 from typing import Annotated, Literal
 
+import numpy as np
+
 from pydantic import Field, model_validator
 
 from .hosted_auth import Input
-from .ledger import Money, Text
+from .ledger import BasisPoints, Money, Text
 
-ENGINE_VERSION = 1
+ENGINE_VERSION = 2
+# Bound pure-Python work; a 5M cell performance regression must finish within the 40s worker deadline.
+MAX_WORK = 5_000_000
 Correlation = Annotated[int, Field(strict=True, ge=-10_000, le=10_000)]
 Month = Annotated[int, Field(strict=True, ge=1, le=720)]
 
 
 class InvestmentClass(Input):
     label: Text
+    target_weight_bps: BasisPoints | None = None
     initial_krw: Money
     monthly_saving_krw: Money
     annual_return_bps: Annotated[int, Field(strict=True, ge=-9500, le=10_000)]
@@ -28,6 +33,7 @@ class CashFlow(Input):
     label: Text
     starts: Month
     ends: Month
+    allocation_bps: list[BasisPoints] | None = Field(default=None, max_length=8)
     amount_krw: Annotated[int, Field(strict=True, ge=-100_000_000_000, le=100_000_000_000)]
 
 
@@ -51,39 +57,48 @@ class Forecast(Input):
     @model_validator(mode="after")
     def check(self):
         size, months = len(self.assets), self.years * 12
+        if self.paths * months * size > MAX_WORK:
+            raise ValueError(f"경로×월×자산군은 {MAX_WORK:,} 이하여야 합니다. 기간·경로·자산군을 줄이세요.")
+        targets = [asset.target_weight_bps for asset in self.assets]
+        if any(value is not None for value in targets) and (any(value is None for value in targets) or sum(value or 0 for value in targets) != 10000):
+            raise ValueError("목표 비중은 모든 자산군에 입력하고 합계가 10000bp여야 합니다.")
+        for flow in self.cashflows:
+            if flow.allocation_bps is not None and (flow.amount_krw < 0 or len(flow.allocation_bps) != size or sum(flow.allocation_bps) != 10000):
+                raise ValueError("양수 현금흐름 배분은 자산군 순서의 비중이며 합계가 10000bp여야 합니다.")
         if len(self.correlations_bps) != size or any(len(row) != size for row in self.correlations_bps):
             raise ValueError("상관 행렬 크기는 자산군 수와 같아야 합니다.")
         if len({asset.label for asset in self.assets}) != size:
             raise ValueError("자산군 이름은 서로 달라야 합니다.")
         if self.goal.month > months or any(not row.starts <= row.ends <= months for row in self.cashflows):
             raise ValueError("목표와 현금흐름은 전망 기간 안에 있어야 합니다.")
-        if self.rebalance == "annual" and not any(asset.initial_krw for asset in self.assets):
+        if self.rebalance == "annual" and not any(asset.initial_krw for asset in self.assets) and all(value is None for value in targets):
             raise ValueError("연말 리밸런싱에는 초기 배분이 필요합니다.")
         factor(self.correlations_bps)
         return self
 
 
+def correlation_factor(matrix: list[list[int]]):
+    """Allow only bp quantization-scale negative eigenvalues, clip and restore unit shock variance."""
+    raw = np.asarray(matrix, dtype=float) / 10000
+    size = len(raw)
+    if raw.shape != (size, size) or not np.array_equal(raw, raw.T):
+        raise ValueError("상관 행렬은 대칭이어야 합니다.")
+    if not np.all(np.diag(raw) == 1):
+        raise ValueError("상관 행렬의 대각선은 10000bp여야 합니다.")
+    eigenvalues, eigenvectors = np.linalg.eigh(raw)
+    # Each rounded off-diagonal has <=0.5bp error. The symmetric row-sum
+    # bound limits the resulting eigenvalue perturbation to (n-1)*0.5bp.
+    tolerance = (size - 1) * 0.00005 + 1e-10
+    if eigenvalues[0] < -tolerance:
+        raise ValueError("상관 행렬은 양의 준정부호여야 합니다.")
+    root = eigenvectors * np.sqrt(np.maximum(eigenvalues, 0))
+    root /= np.linalg.norm(root, axis=1)[:, None]
+    return root.tolist(), {"correlation_adjusted": bool(eigenvalues[0] < -1e-10),
+                           "max_correlation_adjustment": float(np.max(np.abs(root @ root.T - raw)))}
+
+
 def factor(matrix: list[list[int]]) -> list[list[float]]:
-    """Factor a symmetric, positive semidefinite correlation matrix, including singular cases."""
-    size = len(matrix)
-    tolerance = 1e-10
-    result = [[0.0] * size for _ in matrix]
-    for i in range(size):
-        if matrix[i][i] != 10_000:
-            raise ValueError("상관 행렬의 대각선은 10000bp여야 합니다.")
-        for j in range(i + 1):
-            if matrix[i][j] != matrix[j][i]:
-                raise ValueError("상관 행렬은 대칭이어야 합니다.")
-            residual = matrix[i][j] / 10_000 - sum(result[i][k] * result[j][k] for k in range(j))
-            if i == j:
-                if residual < -tolerance:
-                    raise ValueError("상관 행렬은 양의 준정부호여야 합니다.")
-                result[i][i] = sqrt(max(0, residual)) if residual > tolerance else 0.0
-            elif result[j][j]:
-                result[i][j] = residual / result[j][j]
-            elif abs(residual) > tolerance:
-                raise ValueError("상관 행렬은 양의 준정부호여야 합니다.")
-    return result
+    return correlation_factor(matrix)[0]
 
 
 class ForecastInterrupted(Exception):
@@ -95,39 +110,49 @@ def run_forecast(plan: Forecast, active: Callable[[], bool] = lambda: True):
     years, size = plan.years, len(plan.assets)
     starting = [asset.initial_krw for asset in plan.assets]
     initial = sum(starting)
-    allocation = [value / initial for value in starting] if initial else []
-    cholesky = factor(plan.correlations_bps)
+    allocation = [asset.target_weight_bps / 10000 for asset in plan.assets] if plan.assets[0].target_weight_bps is not None else ([value / initial for value in starting] if initial else [])
+    cholesky, correlation_info = correlation_factor(plan.correlations_bps)
     volatilities = [asset.annual_volatility_bps / 10_000 / sqrt(12) for asset in plan.assets]
     inflation = log1p(plan.inflation_bps / 10_000) / 12
     monthly_drifts = [log1p(asset.annual_return_bps / 10_000) / 12 - inflation - sigma ** 2 / 2
                       for asset, sigma in zip(plan.assets, volatilities)]
     contributions = [asset.monthly_saving_krw for asset in plan.assets]
-    net = [0] * (years * 12 + 1)
+    deposits = [[0.0] * size for _ in range(years * 12 + 1)]
+    withdrawals = [0] * (years * 12 + 1)
     for event in plan.cashflows:
+        weights = [weight / 10000 for weight in event.allocation_bps] if event.allocation_bps is not None else [1.0] + [0.0] * (size - 1)
         for month in range(event.starts, event.ends + 1):
-            net[month] += event.amount_krw
+            if event.amount_krw >= 0:
+                for i, weight in enumerate(weights):
+                    deposits[month][i] += event.amount_krw * weight
+            else:
+                withdrawals[month] -= event.amount_krw
     observations = [[] for _ in range(years + 1)]
     observations[0] = [float(initial)] * plan.paths
     goal_observations = []
     fully_funded = 0
     deadline = monotonic() + 40
+    last_check = monotonic() - 1
     for path in range(plan.paths):
-        if path % 25 == 0 and (monotonic() > deadline or not active()):
-            raise ForecastInterrupted
+        now = monotonic()
+        if now > deadline:
+            raise ForecastInterrupted("deadline")
+        if now - last_check >= .25:
+            if not active():
+                raise ForecastInterrupted("cancelled")
+            last_check = now
         balance = [float(value) for value in starting]
         funded = True
         for month in range(1, years * 12 + 1):
             independent = [rng.gauss(0, 1) for _ in range(size)]
             for i, row in enumerate(cholesky):
-                shock = sum(row[j] * independent[j] for j in range(i + 1))
-                balance[i] = balance[i] * exp(monthly_drifts[i] + volatilities[i] * shock) + contributions[i]
-            if net[month] >= 0:
-                balance[0] += net[month]
-            else:
+                shock = sum(row[j] * independent[j] for j in range(size))
+                balance[i] = balance[i] * exp(monthly_drifts[i] + volatilities[i] * shock) + contributions[i] + deposits[month][i]
+            if withdrawals[month]:
                 available = sum(balance)
-                if -net[month] > available + 1e-8:
+                if withdrawals[month] > available + 1e-8:
                     funded = False
-                remaining_fraction = max(0, available + net[month]) / available if available else 0
+                remaining_fraction = max(0, available - withdrawals[month]) / available if available else 0
                 balance = [value * remaining_fraction for value in balance]
             total = sum(balance)
             if month == plan.goal.month:
@@ -156,5 +181,6 @@ def run_forecast(plan: Forecast, active: Callable[[], bool] = lambda: True):
         "goal": {"month": plan.goal.month, "target_krw": plan.goal.target_krw,
                  "reached_paths": sum(value >= plan.goal.target_krw for value in goal_observations),
                  **percentiles(goal_observations)},
-        "fully_funded_paths": fully_funded,
+        "fully_funded_paths": fully_funded, **correlation_info,
+        "allocation_basis": "explicit" if plan.assets[0].target_weight_bps is not None else "initial",
     }

@@ -36,7 +36,7 @@ type Edit = 'new' | 'settings' | Holding
 function Rate({ label, name, value, range }: {
   label: string, name: string, value: number, range: readonly [number, number]
 }) {
-  return <label>{label} (%)<input required name={name} type="number" min={range[0]} max={range[1]}
+  return <label>{label}{name === 'growth' && ' (산술 기대·명목)'} (%)<input aria-label={label + ' (%)'} required name={name} type="number" min={range[0]} max={range[1]}
     step="0.1" defaultValue={value} /></label>
 }
 

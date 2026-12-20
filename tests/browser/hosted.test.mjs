@@ -55,7 +55,7 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
   // Maximum-cardinality Korean ledger: validate, save, export the actual browser
   // backup, re-import it, and save again against the same journal history.
   const maximum = Buffer.from(JSON.stringify(maximalWorkbook()))
-  assert.equal(maximum.length, 7_863_365)
+  assert.equal(maximum.length, 7_867_165)
   await page.getByLabel('장부 JSON 백업').setInputFiles({ name: 'synthetic-max.json', mimeType: 'application/json', buffer: maximum })
   await page.getByText(/기준일 9999-12-31 · 계좌 100개 · 자산 200개/).waitFor()
   page.once('dialog', dialog => dialog.accept())
@@ -69,7 +69,7 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
   await button('장부 파일 내려받기').click()
   const plain = await plainDownload
   const exported = await readFile(await plain.path())
-  assert.equal(exported.length, 7_863_365)
+  assert.equal(exported.length, 7_867_165)
   assert.equal(exported.includes(10), false) // Compact JSON, no indentation/newlines.
   assert.deepEqual(JSON.parse(exported), maximalWorkbook())
   await page.getByLabel('장부 JSON 백업').setInputFiles({ name: 'synthetic-export.json', mimeType: 'application/json', buffer: exported })

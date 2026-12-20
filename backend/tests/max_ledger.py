@@ -21,7 +21,7 @@ def maximal_workbook(character="한"):
                          "annual_rate_bps": 10000, "monthly_payment_krw": 100_000_000_000,
                          "maturity": "9999-12-31"} for i in range(100)],
         "deposits": [{"asset_id": uid(i), "opens": "2026-01-01", "matures": "2027-01-01",
-                      "annual_rate_bps": 10000, "monthly_contribution_krw": 100_000_000_000,
+                      "opening_contribution_included": False, "annual_rate_bps": 10000, "monthly_contribution_krw": 100_000_000_000,
                       "interest_tax_bps": 10000} for i in range(100)],
         "journal": [{"id": uid(i), "restored_from": None, "version": 1, "title": character * 120, "hypothesis": character * 2000,
                      "revisit_condition": character * 2000, "evidence": url, "as_of": "9999-12-31",

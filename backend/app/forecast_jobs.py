@@ -14,7 +14,7 @@ from .hosted_auth import Config, Owner, digest
 from .hosted_db import HostedConfig, hosted_config
 
 router = APIRouter(prefix="/api/v1/forecasts")
-columns = "id, state, submitted_at, result"
+columns = "id, state, submitted_at, input, result, failure_reason, attempt_count, finished_at"
 
 
 @router.post("", status_code=202)
@@ -26,7 +26,9 @@ def submit(data: Forecast, owner: Owner, cfg: Config):
         existing = db.execute(f"SELECT {columns} FROM wealthlens.forecasts WHERE owner_id = %s AND input_key = %s",
                               (owner, key)).fetchone()
         if existing and existing["state"] not in ("failed", "cancelled"):
-            return existing
+            return {**existing, "cached": existing["state"] == "completed"}
+        if existing and (existing["failure_reason"] in ("deadline", "validation") or (existing["attempt_count"] >= 3 and existing["state"] != "cancelled")):
+            raise HTTPException(409, "같은 입력은 다시 실패할 수 있어 격리했습니다. 입력을 변경하거나 관리자에게 문의하세요.")
         counts = db.execute(
             """SELECT count(*) AS total, count(*) FILTER (WHERE state IN ('queued','running')) AS pending
                FROM wealthlens.forecasts WHERE owner_id = %s""", (owner,)
@@ -36,17 +38,18 @@ def submit(data: Forecast, owner: Owner, cfg: Config):
         row = db.execute(
             f"""INSERT INTO wealthlens.forecasts (owner_id, input_key, input) VALUES (%s, %s, %s)
                ON CONFLICT (owner_id, input_key) DO UPDATE SET state = 'queued', submitted_at = now(),
-                 attempt = NULL, lease_until = NULL, result = NULL RETURNING {columns}""",
+                 attempt_count = CASE WHEN forecasts.state = 'cancelled' THEN 0 ELSE forecasts.attempt_count END,
+                 attempt = NULL, lease_until = NULL, result = NULL, failure_reason = NULL, finished_at = NULL RETURNING {columns}""",
             (owner, key, Jsonb(document)),
         ).fetchone()
-    return row
+    return {**row, "cached": False}
 
 
 @router.get("")
 def list_jobs(owner: Owner, cfg: Config):
     with cfg.connect() as db:
         return db.execute(
-            """SELECT id, state, submitted_at FROM wealthlens.forecasts
+            """SELECT id, state, submitted_at, failure_reason, attempt_count FROM wealthlens.forecasts
                WHERE owner_id = %s ORDER BY submitted_at DESC LIMIT 40""", (owner,)
         ).fetchall()
 
@@ -65,7 +68,7 @@ def get_job(job_id: UUID, owner: Owner, cfg: Config):
 def cancel(job_id: UUID, owner: Owner, cfg: Config):
     with cfg.connect() as db:
         row = db.execute(
-            f"""UPDATE wealthlens.forecasts SET state = 'cancelled', attempt = NULL, lease_until = NULL
+            f"""UPDATE wealthlens.forecasts SET state = 'cancelled', failure_reason = 'cancelled', finished_at = now(), attempt = NULL, lease_until = NULL
                 WHERE id = %s AND owner_id = %s AND state IN ('queued','running') RETURNING {columns}""",
             (job_id, owner),
         ).fetchone()
@@ -86,34 +89,47 @@ def delete(job_id: UUID, owner: Owner, cfg: Config):
 
 def run_next(cfg: HostedConfig):
     with cfg.connect() as db:
+        db.execute("""UPDATE wealthlens.forecasts SET state = 'failed', failure_reason = 'worker_lost',
+                      finished_at = now(), attempt = NULL, lease_until = NULL
+                      WHERE state = 'running' AND lease_until <= now() AND attempt_count >= 3""")
         pending = db.execute(
             """UPDATE wealthlens.forecasts SET state = 'running', attempt = gen_random_uuid(),
+               attempt_count = attempt_count + 1, failure_reason = NULL,
                lease_until = now() + interval '2 minutes' WHERE id = (
-                 SELECT id FROM wealthlens.forecasts WHERE state = 'queued'
-                   OR (state = 'running' AND lease_until <= now())
+                 SELECT id FROM wealthlens.forecasts WHERE (state = 'queued'
+                   OR (state = 'running' AND lease_until <= now())) AND attempt_count < 3
                  ORDER BY submitted_at LIMIT 1 FOR UPDATE SKIP LOCKED
                ) RETURNING id, input, attempt"""
         ).fetchone()
     if not pending:
         return False
 
-    def active():
-        with cfg.connect() as db:
+    # Reuse one autocommit connection; cancellation checks do not hold a long transaction.
+    with cfg.connect() as db:
+        db.autocommit = True
+
+        def active():
             return db.execute(
                 """SELECT id FROM wealthlens.forecasts
                    WHERE id = %s AND attempt = %s AND state = 'running' AND lease_until > now()""",
                 (pending["id"], pending["attempt"]),
             ).fetchone() is not None
 
-    try:
-        result = run_forecast(Forecast.model_validate(pending["input"]), active)
-    except (ForecastInterrupted, ArithmeticError, ValueError):
-        result = None
-    with cfg.connect() as db:
+        result, reason = None, None
+        try:
+            plan = Forecast.model_validate(pending["input"])
+            result = run_forecast(plan, active)
+        except ForecastInterrupted as error:
+            reason = str(error) if str(error) in ("deadline", "cancelled") else "cancelled"
+        except ValueError:
+            reason = "validation"
+        except Exception:
+            reason = "error"
         db.execute(
-            """UPDATE wealthlens.forecasts SET state = %s, result = %s, attempt = NULL, lease_until = NULL
+            """UPDATE wealthlens.forecasts SET state = %s, result = %s, failure_reason = %s,
+               finished_at = now(), attempt = NULL, lease_until = NULL
                WHERE id = %s AND attempt = %s AND state = 'running'""",
-            ("completed" if result else "failed", Jsonb(result) if result else None, pending["id"], pending["attempt"]),
+            ("completed" if result else "failed", Jsonb(result) if result else None, reason, pending["id"], pending["attempt"]),
         )
     return True
 

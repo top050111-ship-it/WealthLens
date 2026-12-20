@@ -14,7 +14,7 @@ export function maximalWorkbook(character = '한') {
       csv_code: null, quote: i < 100 ? null : { krw_per_usd: '999999.9999', as_of: day, source: url } })),
     liabilities: rows(100, i => ({ id: id(i), name: character.repeat(120), balance_krw: money, annual_rate_bps: 10000,
       monthly_payment_krw: money, maturity: '9999-12-31' })),
-    deposits: rows(100, i => ({ asset_id: id(i), opens: day, matures: '2027-01-01', annual_rate_bps: 10000,
+    deposits: rows(100, i => ({ asset_id: id(i), opens: day, matures: '2027-01-01', opening_contribution_included: false, annual_rate_bps: 10000,
       monthly_contribution_krw: money, interest_tax_bps: 10000 })),
     journal: rows(500, i => ({ id: id(i), restored_from: null, version: 1, title: character.repeat(120), hypothesis: character.repeat(2000),
       revisit_condition: character.repeat(2000), evidence: url, as_of: '9999-12-31', conclusion: 'insufficient' })),

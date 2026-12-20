@@ -262,3 +262,13 @@ test('replacing the workbook resets an untouched edit, preventing an old row fro
   expect(screen.getByText('가져온 새 계좌', { selector: 'strong' })).toBeTruthy()
   expect(screen.queryByText('기존 첫 계좌', { selector: 'strong' })).toBeNull()
 })
+
+test('summary displays debt interest, negative amortization and past maturity warnings', async () => {
+  override = (url, method) => url.endsWith('/workspace') && method === 'GET' ? Response.json({ revision: 'r', workspace: blank(), summary: {
+    known_assets_krw: 0, total_debt_krw: 100, net_worth_krw: -100, cash_months: null, missing_valuations: [], valued_by_type_krw: {}, buckets: [], deposit_maturities: [], concentrated: [], concentration_applicable: false,
+    next_debt_payments: [{ id: 'debt', name: '합성 대출', maturity: '2020-01-01', interest_krw: 10, principal_paid_krw: 0, balance_after_krw: 105, negative_amortization: true, past_due: true }],
+  } }) : undefined
+  await start()
+  expect(screen.getByText(/역상각: 상환액이 이자보다 적습니다/)).toBeTruthy()
+  expect(screen.getByText(/부채 만기일이 지났습니다/)).toBeTruthy()
+})
