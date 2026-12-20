@@ -92,6 +92,7 @@ def limit(cfg: HostedConfig, request: Request, action: str, identity: str | None
         db.execute("DELETE FROM wealthlens.auth_limits WHERE started_at < now() - interval '15 minutes'")
         allowed = True
         retry_after = 1
+        charged = []
         for key, maximum in keys:
             row = db.execute(
                 """INSERT INTO wealthlens.auth_limits (key, attempts) VALUES (%s, 1)
@@ -103,12 +104,25 @@ def limit(cfg: HostedConfig, request: Request, action: str, identity: str | None
                    RETURNING attempts, started_at""",
                 (key,),
             ).fetchone()
+            charged.append((key, row["started_at"]))
             if row["attempts"] > maximum:
                 allowed = False
                 retry_after = max(1, ceil((row["started_at"] + timedelta(minutes=15) - datetime.now(timezone.utc)).total_seconds()))
                 break
     if not allowed:
         raise HTTPException(429, "잠시 뒤 다시 시도하세요.", headers={"Retry-After": str(retry_after)})
+    return charged
+
+
+def refund_attempt(db, charge):
+    key, started_at = charge
+    row = db.execute("SELECT attempts FROM wealthlens.auth_limits WHERE key = %s AND started_at = %s FOR UPDATE",
+                     (key, started_at)).fetchone()
+    if row:
+        if row["attempts"] == 1:
+            db.execute("DELETE FROM wealthlens.auth_limits WHERE key = %s", (key,))
+        else:
+            db.execute("UPDATE wealthlens.auth_limits SET attempts = attempts - 1 WHERE key = %s", (key,))
 
 
 def session_key(request: Request, cfg: HostedConfig) -> bytes | None:
@@ -175,7 +189,7 @@ def login(data: Login, request: Request, response: Response, cfg: Config):
         email = normalized_email(data.email)
     except ValueError:
         raise HTTPException(422, "유효한 이메일을 입력하세요.") from None
-    limit(cfg, request, "login", email)
+    charged = limit(cfg, request, "login", email)
     raw_password = data.password.get_secret_value()
     password = normalize_password(raw_password)
     if len(password) > 128:
@@ -205,6 +219,7 @@ def login(data: Login, request: Request, response: Response, cfg: Config):
         open_session(db, account["id"], request, response, cfg)
         network = request.client.host if request.client else "unknown"
         db.execute("DELETE FROM wealthlens.auth_limits WHERE key = %s", (digest(f"pair:login:{network}:{email}"),))
+        refund_attempt(db, charged[0])
     return {"email": email}
 
 

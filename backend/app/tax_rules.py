@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, HttpUrl, TypeAdapter, ValidationError, model_validator
 
-from .hosted_auth import Config, Input, Owner, owner_limit
+from .hosted_auth import Config, Input, Owner
 from .ledger import BasisPoints, Money, Text, round_won
 
 router = APIRouter(prefix="/api/v1/tax")
@@ -219,6 +219,5 @@ def available_rules(_owner: Owner):
 
 @router.post("/evaluate")
 def assess(data: Annotated[IsaAssessment | PensionAssessment, Field(discriminator="kind")], _owner: Owner, cfg: Config):
-    owner_limit(cfg, _owner, "tax-evaluate", 60)
     catalog = read_catalog()
     return evaluate(data, catalog["rules"], catalog["status"])

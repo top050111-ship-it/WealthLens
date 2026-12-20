@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BeforeValidator, SecretStr, StringConstraints, ValidationError
 from psycopg.types.json import Jsonb
 
-from .hosted_auth import Config, Input, Owner, limit, passwords, normalize_password, owner_limit, verify_account_password
+from .hosted_auth import Config, Input, Owner, limit, passwords, normalize_password, verify_account_password
 from .ledger import Workspace, ledger_summary
 from .ledger_versions import document_schema, read_document, validate_document, UnsupportedDocumentVersion
 
@@ -85,7 +85,6 @@ def read_workspace(owner: Owner, cfg: Config):
 
 @router.put("/workspace")
 def put_workspace(data: Update, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "workspace-write")
     document = Jsonb(data.workspace.model_dump(mode="json"))
     with cfg.connect() as db:
         if data.revision is None:
@@ -119,7 +118,6 @@ def put_workspace(data: Update, owner: Owner, cfg: Config):
 @router.post("/workspace/validate")
 def validate_workspace(data: Update, owner: Owner, cfg: Config):
     """Validate a backup without writing; journal compatibility uses the owner's latest saved document."""
-    owner_limit(cfg, owner, "workspace-validate", 60)
     with cfg.connect() as db:
         current = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
     previous = published_document(current["document"]) if current else None
@@ -166,7 +164,6 @@ def merge_journal(published: list, incoming: list):
 
 @router.post("/workspace/merge-journal")
 def merge_workspace_journal(data: Update, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "workspace-merge", 30)
     # This is a preview, not a write. PUT still checks the exact revision and prefix.
     with cfg.connect() as db:
         row = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
@@ -192,7 +189,6 @@ class ExportWorkspace(Input):
 
 @router.post("/workspace/export")
 def export_workspace(data: ExportWorkspace, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "workspace-export", 10)
     verify_account_password(cfg, owner, data.password)
     return {"workspace": data.workspace}
 
@@ -233,7 +229,6 @@ def workspace_history(owner: Owner, cfg: Config):
 
 @router.post("/workspace/raw")
 def raw_workspace(data: RawWorkspace, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "workspace-raw", 10)
     verify_account_password(cfg, owner, data.password)
     with cfg.connect() as db:
         row = db.execute(
@@ -254,7 +249,6 @@ def raw_workspace(data: RawWorkspace, owner: Owner, cfg: Config):
 
 @router.post("/workspace/restore")
 def restore_workspace(data: RestoreWorkspace, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "workspace-restore", 10)
     verify_account_password(cfg, owner, data.password)
     with cfg.connect() as db:
         source = db.execute(
