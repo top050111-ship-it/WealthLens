@@ -11,6 +11,7 @@ from .ledger import (
     Account,
     AccountType,
     Asset,
+    AssetType,
     BasisPoints,
     Bucket,
     Deposit,
@@ -59,7 +60,10 @@ class ContributionBasis(Input):
     credited_principal_krw: Money | None = None
     uncredited_principal_krw: Money | None = None
     retirement_principal_krw: Money | None = None
-    estimated_gains_krw: Money | None = None
+    estimated_gains_krw: (
+        Annotated[int, Field(strict=True, ge=-100_000_000_000, le=100_000_000_000)]
+        | None
+    ) = None
 
 
 class AccountV2(Account):
@@ -137,7 +141,7 @@ class AssetV2(Asset):
     classification_confidence: Literal["confirmed", "inferred", "needs_review"] = (
         "needs_review"
     )
-    legacy_type: Asset.__annotations__["type"] | None = None
+    legacy_type: AssetType | None = None
     linked_liability_id: UUID | None = None
     details: AssetDetails = Field(default_factory=AssetDetails)
 

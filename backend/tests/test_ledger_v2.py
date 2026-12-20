@@ -229,3 +229,21 @@ def test_maximum_server_preview_and_v2_roundtrip(hosted_database):
     )
     assert result.status_code == 200, result.text[:400]
     assert client.get("/api/v1/workspace").json()["workspace"] == converted
+
+
+def test_unknown_bases_are_null_gains_may_be_losses_and_v2_is_not_remigrated():
+    converted, _ = migrate_v1_to_v2(workbook())
+    assert converted.accounts[0].contribution_basis.credited_principal_krw is None
+    document = converted.model_dump(mode="json")
+    document["accounts"][0]["contribution_basis"]["estimated_gains_krw"] = -100
+    assert (
+        WorkspaceV2.model_validate(document)
+        .accounts[0]
+        .contribution_basis.estimated_gains_krw
+        == -100
+    )
+    document["accounts"][0]["contribution_basis"]["credited_principal_krw"] = -1
+    with pytest.raises(ValidationError):
+        WorkspaceV2.model_validate(document)
+    with pytest.raises(ValueError):
+        migrate_v1_to_v2(converted)

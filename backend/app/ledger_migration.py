@@ -8,6 +8,8 @@ from .ledger_v2 import WorkspaceV2
 
 def migrate_v1_to_v2(original):
     source = Workspace.model_validate(deepcopy(original))
+    if source.version != 1:
+        raise ValueError("v1 문서만 변환할 수 있습니다.")
     data = source.model_dump(mode="json")
     data["version"] = 2
     for account in data["accounts"]:
