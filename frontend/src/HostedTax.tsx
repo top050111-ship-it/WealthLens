@@ -10,7 +10,7 @@ type Estimate = {
   eligible_credit_base_krw?: number, estimated_credit_krw?: number | null, income_required?: boolean,
   excess?: Record<string, number>, limit_exceeded?: boolean,
 }
-type Catalog = { status: string, years: number[], rejected_count: number, rules: { kind: string, year: number, version: string }[], future_verified_years: number[] }
+type Catalog = { status: string, years: number[], rejected_count: number, rules: { kind: string, year: number, version: string }[], future_verified_years: number[], warnings?: { activation_date: string, reason: string }[] }
 type Account = { id: string, name: string, type: string, opened: string, isa_variant: string | null }
 const inputs = {
   isa: [['paid_current_krw', '올해 납입액'], ['lifetime_paid_krw', '전체 납입액'], ['eligible_carry_krw', '확인한 이월 한도'], ['eligible_net_gain_krw', '과세 대상 손익 통산액']],
@@ -67,6 +67,7 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
     {catalog && <p role="status">{catalog.status === 'missing_catalog' ? reasons.missing_catalog : `사용 가능한 연도: ${catalog.rules.filter(rule => rule.kind === kind).map(rule => rule.year).join(', ') || '없음'}`}
       {catalog.future_verified_years.length > 0 && ` · 확인일이 미래인 연도: ${catalog.future_verified_years.join(', ')}`}
       {catalog.rejected_count > 0 && ` · 무효·중복 규칙 ${catalog.rejected_count}개 격리 (관리자 확인 필요)`}</p>}
+    {catalog?.warnings?.length ? <p role="alert">미래 확인일 규칙 충돌 {catalog.warnings.length}건 · 활성화 시 관련 규칙 격리 예정: {[...new Set(catalog.warnings.map(row => row.activation_date))].join(', ')} · 관리자 확인이 필요합니다.</p> : null}
     <section className="panel hosted-panel">
       <p>관리자가 확인한 적용 연도와 법령 버전으로 한도와 예상액을 계산합니다. 과세 대상 범위와 납입액은 확인한 값으로 입력하세요. 세율·공제율 bp에는 지방소득세가 포함됩니다.</p>
       <div className="row-actions hosted-actions">

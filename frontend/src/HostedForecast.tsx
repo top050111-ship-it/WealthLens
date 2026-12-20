@@ -83,6 +83,7 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
   const [job, setJob] = useState<Job>()
   const [comparison, setComparison] = useState<Job>()
   const [error, setError] = useState('')
+  const [pollError, setPollError] = useState('')
   const [busy, setBusy] = useState(false)
   const listGeneration = useRef(0)
   const operation = useRef(0)
@@ -110,19 +111,22 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
   useEffect(() => {
     if (!active || !visible || !currentId || (currentState !== 'queued' && currentState !== 'running')) return
     let cancelled = false
+    let inFlight = false
     const interval = setInterval(async () => {
-      if (!foreground.current || operationBusy.current) return
+      if (!foreground.current || operationBusy.current || inFlight) return
+      inFlight = true
       const generation = operation.current
       setClock(Date.now())
       try {
         const next = await api<Job>('/forecasts/' + currentId)
         if (!cancelled && generation === operation.current) {
+          setPollError('')
           setJob(previous => previous?.id === next.id ? { ...next, cached: previous.cached } : previous)
           if (next.state !== currentState) void list()
         }
       } catch (reason) {
-        if (!cancelled && generation === operation.current) { setError(errorMessage(reason)); clearInterval(interval) }
-      }
+        if (!cancelled && generation === operation.current) setPollError(errorMessage(reason))
+      } finally { inFlight = false }
     }, 1500)
     return () => { cancelled = true; clearInterval(interval) }
   }, [active, visible, currentId, currentState])
@@ -153,7 +157,7 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
   async function select(id: string, compare = false) {
     await perform(async () => {
       const selection = await api<Job>('/forecasts/' + id)
-      if (compare) setComparison(selection); else setJob(selection)
+      if (compare) setComparison(selection); else { setJob(selection); setPollError('') }
     })
   }
   async function cancel() {
@@ -197,12 +201,14 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
     <section className="panel hosted-panel">
       <h2>전망 결과</h2>
       {job ? <>
+        {pollError && <p role="alert">전망 조회 실패 · {pollError} · 자동으로 다시 조회합니다. 수동 새로고침도 사용할 수 있습니다.</p>}
         <p>작업 {job.id} · 제출 {job.submitted_at ? new Date(job.submitted_at).toLocaleString('ko-KR') : '시각 확인 필요'} · {job.cached ? '캐시 결과 재사용' : '저장 작업'}
           {job.input && ` · ${job.input.assets.length}자산군 · ${job.input.years}년 · ${job.input.paths}경로`}</p>
         {job.input && signature(input) !== signature(job.input) && <p role="status">입력이 바뀌었습니다. 아래 결과는 선택 작업의 이전 입력 기준입니다. 민감도는 선택 작업의 원본 입력으로 계산합니다.</p>}
         {job.state === 'queued' && clock - Date.parse(job.submitted_at) > 60000 && <p role="status">대기가 길어지고 있습니다. 전망 워커의 실행 상태를 확인하세요.</p>}
         <ResultView job={job} comparison={comparison} />
         <div className="row-actions hosted-actions">
+          <button onClick={() => select(job.id)}>선택 작업 새로고침</button>
           {(job.state === 'running' || job.state === 'queued') && <button onClick={cancel}>작업 취소</button>}
           <button onClick={remove}>선택한 작업 삭제</button>
         </div>

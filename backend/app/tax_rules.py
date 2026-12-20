@@ -86,7 +86,7 @@ Catalog = TypeAdapter(list[Annotated[IsaRule | PensionRule, Field(discriminator=
 def read_catalog():
     filename = os.environ.get("WEALTHLENS_TAX_CATALOG")
     if not filename:
-        return {"status": "missing_catalog", "rules": [], "rejected": 0}
+        return {"status": "missing_catalog", "rules": [], "rejected": 0, "warnings": []}
     try:
         stat = Path(filename).stat()
     except OSError:
@@ -115,19 +115,25 @@ def cached_catalog(filename, modified, size, today):
             logger.warning("tax_rule_rejected", extra={"rule_index": index, "reason": "validation"})
     # Ambiguous overlaps/duplicate versions quarantine every conflicting rule, not an arbitrary winner.
     invalid = set()
+    warnings = []
     for i, left in enumerate(rules):
         for j in range(i):
             right = rules[j]
-            if left.verified_at > date.today() or right.verified_at > date.today():
-                continue  # Inactive future verification cannot invalidate a usable rule.
             duplicate = (left.id, left.version) == (right.id, right.version)
             overlap = left.kind == right.kind and left.effective_from <= right.effective_to and right.effective_from <= left.effective_to
+            if left.verified_at > today or right.verified_at > today:
+                if duplicate or overlap:
+                    warnings.append({"left_rule_index": j, "right_rule_index": i,
+                                     "activation_date": max(left.verified_at, right.verified_at).isoformat(),
+                                     "reason": "duplicate" if duplicate else "overlap"})
+                    logger.warning("tax_rules_pending_conflict", extra={"rule_index": i, "reason": "duplicate" if duplicate else "overlap"})
+                continue  # Warn now; quarantine only when both rules are active.
             if duplicate or overlap:
                 invalid.update((i, j))
     if invalid:
         logger.warning("tax_rules_ambiguous", extra={"rejected_count": len(invalid)})
     rules = [rule for index, rule in enumerate(rules) if index not in invalid]
-    return {"status": "available" if rules else "no_valid_rules", "rules": rules, "rejected": rejected + len(invalid)}
+    return {"status": "available" if rules else "no_valid_rules", "rules": rules, "rejected": rejected + len(invalid), "warnings": warnings}
 
 
 def read_rules():
@@ -223,6 +229,7 @@ def available_rules(_owner: Owner):
     catalog = read_catalog()
     active = [rule for rule in catalog["rules"] if rule.verified_at <= date.today()]
     return {"status": catalog["status"], "years": sorted({rule.year for rule in active}), "rejected_count": catalog["rejected"],
+            "warnings": catalog["warnings"],
             "rules": [{"kind": rule.kind, "year": rule.year, "version": rule.version} for rule in active],
             "future_verified_years": sorted({rule.year for rule in catalog["rules"] if rule.verified_at > date.today()})}
 

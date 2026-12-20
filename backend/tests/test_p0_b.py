@@ -1,0 +1,35 @@
+import json
+from datetime import date
+
+from test_hosted import WRITE, activate
+from test_tax_rules import synthetic_isa
+
+
+def test_b3_deadline_conflict_explains_delete_and_resubmit(hosted_database):
+    from app.forecast_jobs import run_next
+    from app.forecast import ForecastInterrupted
+    from test_forecast import example
+    from unittest.mock import patch
+    client = activate(hosted_database, 'b3@example.org')
+    data = example()
+    assert client.post('/api/v1/forecasts', headers=WRITE, json=data).status_code == 202
+    with patch('app.forecast_jobs.run_forecast', side_effect=ForecastInterrupted('deadline')):
+        assert run_next(hosted_database)
+    response = client.post('/api/v1/forecasts', headers=WRITE, json=data)
+    assert response.status_code == 409 and '작업 삭제 후 재제출' in response.json()['detail']
+
+
+def test_b4_future_conflicts_warn_before_activation_and_quarantine_on_activation(tmp_path, monkeypatch, caplog):
+    import app.tax_rules as tax
+    current = synthetic_isa().model_dump(mode='json')
+    future = synthetic_isa(id='synthetic-future', verified_at=date(9999, 1, 1)).model_dump(mode='json')
+    path = tmp_path / 'synthetic-pending.json'
+    path.write_text(json.dumps([current, future]))
+    monkeypatch.setenv('WEALTHLENS_TAX_CATALOG', str(path))
+    catalog = tax.read_catalog()
+    assert catalog['rejected'] == 0
+    warning, = tax.available_rules(None)['warnings']
+    assert warning['activation_date'] == '9999-01-01' and warning['reason'] == 'overlap'
+    assert 'tax_rules_pending_conflict' in caplog.text
+    activated = tax.cached_catalog(str(path), path.stat().st_mtime_ns, path.stat().st_size, date(9999, 1, 1))
+    assert activated['rejected'] == 2 and activated['rules'] == []

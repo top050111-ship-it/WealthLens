@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import HostedWorkspace from './HostedWorkspace'
@@ -219,6 +219,31 @@ test('validated backup previews all counts, date and journal warning, and undo r
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('456')
   await user.click(button('백업 적용 되돌리기'))
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+})
+
+test('B1 editing inputs invalidates a validated backup preview', async () => {
+  const user = await start()
+  await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile(blank()))
+  await screen.findByRole('button', { name: '백업을 초안에 적용' })
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '1')
+  expect(screen.queryByRole('button', { name: '백업을 초안에 적용' })).toBeNull()
+  expect(screen.getByText(/입력 변경됨/)).toBeTruthy()
+})
+
+test('B2 failed forecast polling retries and provides manual refresh', async () => {
+  const user = userEvent.setup(); const view = render(<HostedForecast />)
+  await user.click(button('전망 실행'))
+  await waitFor(() => expect((button('전망 실행') as HTMLButtonElement).disabled).toBe(false))
+  override = url => url.endsWith('/forecasts/job') ? Response.json({ detail: 'synthetic poll failure' }, { status: 500 }) : undefined
+  vi.useFakeTimers(); view.rerender(<HostedForecast active={false} />); view.rerender(<HostedForecast />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
+  expect(screen.getByText(/자동으로 다시 조회/)).toBeTruthy()
+  expect(button('선택 작업 새로고침')).toBeTruthy()
+  override = () => undefined
+  const count = requests.length
+  await act(async () => { await vi.advanceTimersByTimeAsync(1600) })
+  expect(requests.length).toBeGreaterThan(count)
+  expect(screen.queryByText(/자동으로 다시 조회/)).toBeNull()
 })
 
 test('oversized backup reports current and allowed bytes before network validation', async () => {

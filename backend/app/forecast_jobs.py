@@ -29,7 +29,7 @@ def submit(data: Forecast, owner: Owner, cfg: Config):
         if existing and existing["state"] not in ("failed", "cancelled"):
             return {**existing, "cached": existing["state"] == "completed"}
         if existing and (existing["failure_reason"] in ("deadline", "validation") or (existing["attempt_count"] >= 3 and existing["state"] != "cancelled")):
-            raise HTTPException(409, "같은 입력은 다시 실패할 수 있어 격리했습니다. 입력을 변경하거나 관리자에게 문의하세요.")
+            raise HTTPException(409, "같은 입력은 다시 실패할 수 있어 격리했습니다. 입력을 변경하거나 작업 삭제 후 재제출하세요.")
         counts = db.execute(
             """SELECT count(*) AS total, count(*) FILTER (WHERE state IN ('queued','running')) AS pending
                FROM wealthlens.forecasts WHERE owner_id = %s""", (owner,)

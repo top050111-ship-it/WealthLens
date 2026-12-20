@@ -267,6 +267,12 @@ function Ledger({ active }: { active: boolean }) {
   const requestBytes = book && saved ? jsonBytes({ revision: saved.revision, workspace: book }) : 0
   const oversized = requestBytes > ledgerBytesLimit
 
+  function invalidatePreviews() {
+    if (restored || imported) setNotice('입력 변경됨 · 파일 미리보기를 취소했습니다. 파일을 다시 선택해 검증하세요.')
+    setRestored(undefined); setImported(undefined)
+  }
+  function changeBook(value: Workbook) { invalidatePreviews(); setBook(value) }
+
 
   function failure(reason: unknown) {
     setError(errorMessage(reason))
@@ -382,13 +388,13 @@ function Ledger({ active }: { active: boolean }) {
     {saved?.summary && <SummaryView summary={saved.summary} />}
     {book ? <fieldset className="hosted-book" disabled={busy}>
       <div className="panel hosted-panel hosted-settings">
-        <label>기준일<input type="date" value={book.as_of} onChange={event => setBook({ ...book, as_of: event.target.value })} /></label>
+        <label>기준일<input type="date" value={book.as_of} onChange={event => changeBook({ ...book, as_of: event.target.value })} /></label>
         <label>월 생활비 (원)<input type="number" min={0} value={book.spending_krw ?? ''}
-          onChange={event => setBook({ ...book, spending_krw: event.target.value ? event.target.valueAsNumber : null })} /></label>
+          onChange={event => changeBook({ ...book, spending_krw: event.target.value ? event.target.valueAsNumber : null })} /></label>
         <label>집중 비중 기준 (bp)<input type="number" min={0} max={10000} value={book.concentration_bps ?? ''}
-          onChange={event => setBook({ ...book, concentration_bps: event.target.value ? event.target.valueAsNumber : null })} /></label>
+          onChange={event => changeBook({ ...book, concentration_bps: event.target.value ? event.target.valueAsNumber : null })} /></label>
       </div>
-      <BookEditor key={editorKey} book={book} change={setBook} formChanged={setFormDirty} formDirty={formDirty} published={saved?.workspace?.journal} errors={fieldErrors} />
+      <BookEditor key={editorKey} book={book} change={changeBook} formChanged={dirty => { if (dirty) invalidatePreviews(); setFormDirty(dirty) }} formDirty={formDirty} published={saved?.workspace?.journal} errors={fieldErrors} />
       <section className="panel hosted-panel">
         <h2>장부 파일 가져오기</h2>
         <p>JSON 백업은 계정 서버에서 형식과 연결을 검증합니다. 검증은 저장하지 않으며, 초안에 적용한 뒤 장부 저장을 눌러야 계정에 반영됩니다.</p>
