@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.hosted_auth import digest, passwords
 from app.hosted_db import validate_dsn
 from app.main import app
-from test_hosted import ORIGIN, PASSWORD, VAULT_WRITE, WRITE, activate, hosted_database, workbook
+from test_hosted import ORIGIN, PASSWORD, VAULT_WRITE, WRITE, activate, workbook
 
 
 def test_production_docs_disabled_and_security_headers(hosted_database):

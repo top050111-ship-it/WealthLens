@@ -67,6 +67,17 @@ async function fillTax(user: ReturnType<typeof userEvent.setup>) {
   for (const input of screen.getAllByRole('spinbutton')) await user.type(input, '0')
 }
 
+test('missing saved summary fields cannot clear an unsaved ledger draft', async () => {
+  const user = await start()
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '456')
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT'
+    ? Response.json({ revision: 'synthetic', workspace: { ...blank(), spending_krw: 456 }, summary: {} }) : undefined
+  await user.click(button('장부 저장'))
+  expect((await screen.findByRole('alert')).textContent).toContain('응답 형식')
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('456')
+  expect(unload()).toBe(true)
+})
+
 test('preserves ledger form, forecast JSON, tax values and results, retirement plan and portfolio across hosted tabs', async () => {
   const user = await start(); expect(unload()).toBe(false)
   await user.type(screen.getByLabelText('이름'), '미저장 합성 계좌')

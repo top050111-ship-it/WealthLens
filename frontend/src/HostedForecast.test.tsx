@@ -45,3 +45,29 @@ test('late list responses cannot replace the list refreshed after an operation',
   await act(async () => { finish(Response.json([])) })
   expect(screen.getByRole('button', { name: '열기' })).toBeTruthy()
 })
+
+test('422 submission errors show the field path and preserve forecast input', async () => {
+  vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => Response.json(options.method === 'POST'
+    ? { detail: '합성 상관 검증 실패', errors: [{ path: ['body', 'correlations_bps'], reason: '행렬 확인 필요' }] }
+    : [], { status: options.method === 'POST' ? 422 : 200 }))
+  render(<HostedForecast />)
+  const input = screen.getByLabelText('자산군·상관·현금흐름 JSON') as HTMLTextAreaElement
+  const before = input.value
+  fireEvent.click(screen.getByRole('button', { name: '전망 실행' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('body.correlations_bps')
+  expect(input.value).toBe(before)
+  expect(screen.queryByRole('table', { name: '다자산 전망 분포' })).toBeNull()
+})
+
+test('a missing completed-result field cannot replace the selected forecast', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/forecasts')) return Response.json([job])
+    const broken = structuredClone(job) as Partial<typeof job>
+    delete broken.result
+    return Response.json(broken)
+  })
+  render(<HostedForecast />)
+  fireEvent.click(await screen.findByRole('button', { name: '열기' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('응답 형식')
+  expect(screen.queryByRole('table', { name: '다자산 전망 분포' })).toBeNull()
+})

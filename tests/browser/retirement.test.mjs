@@ -7,22 +7,31 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
-import worker from '../../frontend/dist/server/index.js'
+// The runtime import exercises the built artifact; its interface follows the Worker source.
+const { default: worker } = /** @type {{ default: typeof import('../../frontend/worker/index.mjs').default }} */ (
+  await import(new URL('../../frontend/dist/server/index.js', import.meta.url).href)
+)
 
 // Exercise the built Worker, its CSP and browser Origin checks over loopback.
 // Only the Sites identity and D1 binding are provided by this test fixture.
+/** @param {import('node:test').TestContext} t */
 async function fixture(t) {
   const db = new DatabaseSync(':memory:')
   db.exec(readFileSync(new URL('../../frontend/drizzle/0000_profiles.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../../frontend/drizzle/0001_portfolio.sql', import.meta.url), 'utf8'))
   const DB = {
+    /** @param {string} sql */
     prepare(sql) {
       const statement = db.prepare(sql)
-      return { bind: (...values) => ({ first: () => statement.get(...values) ?? null }) }
+      return { bind: (/** @type {import('../../frontend/worker/types').SqlValue[]} */ ...values) => ({ first: () => statement.get(...values) ?? null }) }
     },
   }
   const server = createServer(async (req, res) => {
-    const headers = new Headers(req.headers)
+    const headers = new Headers()
+    for (const [name, value] of Object.entries(req.headers)) {
+      if (Array.isArray(value)) value.forEach(item => headers.append(name, item))
+      else if (value !== undefined) headers.set(name, value)
+    }
     headers.set('oai-authenticated-user-id', 'synthetic-browser-test')
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -35,7 +44,9 @@ async function fixture(t) {
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const origin = 'http://127.0.0.1:' + server.address().port
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const origin = 'http://127.0.0.1:' + address.port
   t.after(() => {
     server.close()
     db.close()
@@ -49,6 +60,7 @@ test('desktop projection and mobile encrypted plan round trip', { timeout: 60000
     executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
   })
   t.after(() => browser.close())
+  /** @type {string[]} */
   const errors = []
   for (const width of [1280, 360]) {
     const page = await browser.newPage({ viewport: { width, height: 800 } })
@@ -100,8 +112,10 @@ test('EquityLens preview, holdings projections, encrypted restore and detach', {
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 360, height: 800 } })
   page.setDefaultTimeout(10000)
-  const button = name => page.getByRole('button', { name, exact: true })
+  const button = (/** @type {string} */ name) => page.getByRole('button', { name, exact: true })
+  /** @type {string[]} */
   const errors = []
+  /** @type {import("playwright-core").Request[]} */
   const requests = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('request', request => {
@@ -110,7 +124,7 @@ test('EquityLens preview, holdings projections, encrypted restore and detach', {
   })
   await page.goto(url)
   await button('내 포트폴리오').click()
-  const upload = data => page.locator('input[type=file]').setInputFiles({
+  const upload = (/** @type {unknown} */ data) => page.locator('input[type=file]').setInputFiles({
     name: 'latest_portfolio.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)),
   })
   const as_of = '2026-01-15T16:00:00+09:00'
@@ -154,7 +168,7 @@ test('EquityLens preview, holdings projections, encrypted restore and detach', {
   assert.notEqual(await table.textContent(), principalOnly)
   const median = await table.getByRole('row').last().getByRole('cell').nth(2).textContent()
   // Optional documentation screenshots come only from this in-memory synthetic scenario.
-  async function capture(name) {
+  async function capture(/** @type {string} */ name) {
     if (process.env.WEALTHLENS_PROOF !== '1') return
     await page.evaluate(() => document.fonts.ready)
     const path = fileURLToPath(new URL('../../docs/images/' + name + '.png', import.meta.url))
@@ -164,7 +178,7 @@ test('EquityLens preview, holdings projections, encrypted restore and detach', {
     await page.setViewportSize({ width, height: 850 })
     await capture('portfolio-' + width)
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-    assert.ok(await table.evaluate(element => element.scrollWidth <= element.parentElement.clientWidth + 1))
+    assert.ok(await table.evaluate(element => element.scrollWidth <= (element.parentElement?.clientWidth ?? 0) + 1))
   }
   assert.equal(requests.length, 0)
   await button('은퇴 설계에 반영').click()
@@ -172,7 +186,7 @@ test('EquityLens preview, holdings projections, encrypted restore and detach', {
   await projected.waitFor()
   assert.equal(await projected.textContent(), median)
   assert.ok(await page.locator('.gridline span').evaluateAll(labels =>
-    labels.every(label => label.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(label).lineHeight)))))
+    labels.every(label => ('offsetHeight' in label ? label.offsetHeight : label.getBoundingClientRect().height) <= Math.ceil(parseFloat(getComputedStyle(label).lineHeight)))))
   await capture('retirement')
   await button('시나리오 비교').click()
   await button('설계에 적용').first().waitFor()
@@ -187,7 +201,9 @@ test('EquityLens preview, holdings projections, encrypted restore and detach', {
   await page.getByLabel('암호 문구 확인').fill(phrase)
   await button('암호화해 저장하기').click()
   await page.getByText('저장 완료', { exact: true }).waitFor()
-  const saved = requests.find(request => request.method() === 'PUT').postData()
+  const saved = requests.find(request => request.method() === 'PUT')?.postData()
+  assert.equal(typeof saved, 'string')
+  assert.ok(saved)
   assert.doesNotMatch(saved, /raw-only-marker|SYNTH|valueKrw|holdings|correlation/)
   assert.ok(!saved.includes(phrase))
   assert.match(JSON.parse(saved).portfolioCiphertext, /^v1\./)
@@ -214,8 +230,11 @@ test('historical risk preview preserves holdings, retirement results and the sav
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   page.setDefaultTimeout(10000)
+  /** @type {string[]} */
   const errors = []
+  /** @type {import("playwright-core").Request[]} */
   const requests = []
+  /** @type {import("playwright-core").Request[]} */
   const previewRequests = []
   const marker = 'wealthlens-risk-a'
   let watchingPreview = false
@@ -225,9 +244,9 @@ test('historical risk preview preserves holdings, retirement results and the sav
     requests.push(request)
     if (watchingPreview) previewRequests.push(request)
   })
-  const button = name => page.getByRole('button', { name, exact: true })
+  const button = (/** @type {string} */ name) => page.getByRole('button', { name, exact: true })
   const panel = page.getByRole('region', { name: '과거 위험 미리보기' })
-  const upload = content => panel.getByLabel('월별 총수익률 파일', { exact: true }).setInputFiles({
+  const upload = (/** @type {string} */ content) => panel.getByLabel('월별 총수익률 파일', { exact: true }).setInputFiles({
     name: 'monthly-returns.json', mimeType: 'application/json', buffer: Buffer.from(content),
   })
   const history = JSON.parse(readFileSync(new URL('../../frontend/fixtures/synthetic-monthly-returns-v1.json', import.meta.url), 'utf8'))
@@ -283,7 +302,7 @@ test('historical risk preview preserves holdings, retirement results and the sav
   await panel.getByText('변동성 커버리지 85.00%', { exact: true }).waitFor()
   const corr = panel.getByRole('table', { name: '종목 쌍별 과거 상관관계' })
   await corr.getByText('0.555', { exact: true }).waitFor()
-  assert.match(await corr.textContent(), /2021-01 ~ 2023-12 · 36개월/)
+  assert.match(await corr.textContent() ?? '', /2021-01 ~ 2023-12 · 36개월/)
   await panel.getByLabel('비교 기준 종목').selectOption('SYNTH-B')
   await corr.getByRole('rowheader', { name: 'SYNTH-A' }).waitFor()
   await corr.getByText('0.555', { exact: true }).waitFor()

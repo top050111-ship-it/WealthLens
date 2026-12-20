@@ -1,6 +1,7 @@
 // Synthetic v1 maximum-cardinality fixture. See backend/tests/max_ledger.py for the byte-bound proof.
 export function maximalWorkbook(character = '한') {
-  const id = n => `00000000-0000-0000-0000-${(n + 1).toString(16).padStart(12, '0')}`
+  const id = (/** @type {number} */ n) => `00000000-0000-0000-0000-${(n + 1).toString(16).padStart(12, '0')}`
+  /** @template T @param {number} count @param {(index: number) => T} make */
   const rows = (count, make) => Array.from({ length: count }, (_, index) => make(index))
   const money = 100_000_000_000, day = '2026-01-01'
   const url = 'https://example.org/' + 'x'.repeat(2083 - 'https://example.org/'.length)

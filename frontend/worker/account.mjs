@@ -1,5 +1,6 @@
 // This handler runs only behind Sites dispatch, which supplies the authenticated
 // identity and owns session creation, verification and sign-out.
+/** @param {unknown} data @param {number} [status] */
 const json = (data, status = 200) => Response.json(data, {
   status, headers: {
     'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
@@ -8,6 +9,7 @@ const json = (data, status = 200) => Response.json(data, {
   },
 })
 
+/** @param {Request} request */
 async function body(request) {
   const reader = request.body?.getReader()
   if (!reader) return null
@@ -36,11 +38,13 @@ const columns = 'revision, encrypted_plan AS ciphertext, encrypted_portfolio AS 
 const conflict = () => json({ error: 'refresh' }, 409)
 const invalid = () => json({ error: 'invalid' }, 400)
 
+/** @param {unknown} value @param {number} max */
 function envelope(value, max) {
   return typeof value === 'string' && value.length <= max &&
     /^v1\.[A-Za-z0-9+/]{22}==\.[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]{64,}={0,2}$/.test(value)
 }
 
+/** @param {Request} request @param {import('./types').Database} db */
 export async function account(request, db) {
   const owner = request.headers.get('oai-authenticated-user-id')
   if (!owner) return json({ error: 'sign_in' }, 401)

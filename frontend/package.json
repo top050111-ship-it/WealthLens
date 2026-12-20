@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite --strictPort",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
     "build": "vite build && node scripts/build-worker.mjs",
     "preview": "vite preview --host 127.0.0.1 --strictPort"
   },

@@ -7,18 +7,22 @@ import { account } from './account.mjs'
 const origin = 'https://wealthlens.test'
 const ciphertext = 'v1.' + 'a'.repeat(22) + '==.' + 'b'.repeat(16) + '.' + 'c'.repeat(64)
 
+/** @param {(database: DatabaseSync) => void} [beforeMigration] */
 function fixture(beforeMigration = () => {}) {
   const database = new DatabaseSync(':memory:')
   database.exec(readFileSync(new URL('../drizzle/0000_profiles.sql', import.meta.url), 'utf8'))
   beforeMigration(database)
   database.exec(readFileSync(new URL('../drizzle/0001_portfolio.sql', import.meta.url), 'utf8'))
   const db = {
+    /** @param {string} sql */
     prepare(sql) {
       const stmt = database.prepare(sql)
-      return { bind: (...values) => ({ first: () => stmt.get(...values) ?? null }) }
+      return { bind: (/** @type {import('./types').SqlValue[]} */ ...values) => ({ first: () => stmt.get(...values) ?? null }) }
     },
   }
+  /** @param {string | null} owner @param {string} [method] @param {unknown} [data] @param {Record<string, string>} [override] */
   return async (owner, method = 'GET', data, override) => {
+    /** @type {Record<string, string>} */
     const headers = { 'content-type': 'application/json', 'x-wealthlens': 'profile', origin, ...override }
     if (owner) headers['oai-authenticated-user-id'] = owner
     return account(new Request(origin + '/api/profile', { method, headers, body: JSON.stringify(data) }), db)
@@ -71,7 +75,7 @@ test('additive migration, atomic owner updates and compatibility with plans from
   const call = fixture(database => {
     database.prepare('INSERT INTO profiles VALUES (?, ?, ?, 1, 1)').run('a', revision, ciphertext)
   })
-  const read = async owner => (await (await call(owner)).json()).profile
+  const read = async (/** @type {string} */ owner) => (await (await call(owner)).json()).profile
   assert.deepEqual(await read('a'), { revision, ciphertext, updatedAt: 1, portfolioCiphertext: null })
   for (const portfolioCiphertext of [{ symbol: 'SYNTH' }, 'plain', ciphertext + 'b'.repeat(55000)]) {
     assert.equal((await call('a', 'PUT', { revision, ciphertext, portfolioCiphertext })).status, 400)

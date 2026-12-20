@@ -23,17 +23,34 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - name: Install browser test dependencies for complete type checking
+        working-directory: tests/browser
+        run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
+      - run: npm audit --audit-level=low
+      - name: Audit browser test dependencies
+        working-directory: tests/browser
+        run: npm audit --audit-level=low
+      - name: Missing Sites deployment configuration must fail
+        shell: bash
+        run: |
+          if [ -f .openai/hosting.json ]; then exit 1; fi
+          if WEALTHLENS_SITES_DEPLOY=1 node scripts/build-worker.mjs > "$RUNNER_TEMP/sites-guard.log" 2>&1; then
+            echo 'Sites deployment unexpectedly succeeded without hosting.json'
+            exit 1
+          fi
+          grep -F 'Sites deployment requires' "$RUNNER_TEMP/sites-guard.log"
       - name: Check desktop projections and mobile encrypted save and restore
         working-directory: tests/browser
         run: |
-          npm ci --ignore-scripts
-          node --test retirement.test.mjs
+          node --test retirement.test.mjs guards.test.mjs
 
   backend:
     runs-on: ubuntu-24.04
+    env:
+      WEALTHLENS_REQUIRE_INTEGRATION: '1'
     services:
       postgres:
         image: postgres:17-bookworm
@@ -59,7 +76,59 @@ jobs:
           python-version: '3.12'
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - run: uv run --locked ruff check app tests ../tests/run_hosted_e2e.py
+      - name: Audit locked Python dependencies
+        run: |
+          uv export --locked --format requirements-txt --no-emit-project --output-file "$RUNNER_TEMP/audit-requirements.txt"
+          uv run --locked pip-audit --no-deps --disable-pip -r "$RUNNER_TEMP/audit-requirements.txt"
       - run: uv run --locked python -m pytest
+        env:
+          WEALTHLENS_TEST_DATABASE_URL: postgresql://postgres:synthetic-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+
+  hosted-e2e:
+    runs-on: ubuntu-24.04
+    env:
+      WEALTHLENS_REQUIRE_INTEGRATION: '1'
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            tests/browser/package-lock.json
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.13.9'
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Build the real hosted UI and install browser dependencies
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+          npm --prefix tests/browser ci --ignore-scripts
+      - name: Run disposable PostgreSQL, API, worker and invitation browser flow
+        working-directory: backend
+        run: uv run --locked python ../tests/run_hosted_e2e.py
         env:
           WEALTHLENS_TEST_DATABASE_URL: postgresql://postgres:synthetic-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
 

@@ -68,8 +68,8 @@ def put_workspace(data: Update, owner: Owner, cfg: Config):
 
 @router.post("/workspace/validate")
 def validate_workspace(data: Update, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "workspace-validate", 60)
     """Validate a backup without writing; journal compatibility uses the owner's latest saved document."""
+    owner_limit(cfg, owner, "workspace-validate", 60)
     with cfg.connect() as db:
         current = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
     published = Workspace.model_validate(current["document"]).model_dump(mode="json")["journal"] if current else []

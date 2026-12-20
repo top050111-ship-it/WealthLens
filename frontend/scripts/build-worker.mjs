@@ -1,12 +1,15 @@
-import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, readdir } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { build } from 'vite'
+import { copyHostingConfig } from './hosting-config.mjs'
 
+/** @type {Record<string, string>} */
 const mime = {
   '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8', '.woff2': 'font/woff2',
 }
 const files = ['index.html', ...(await readdir('dist/assets')).map(name => 'assets/' + name)]
+/** @type {[string, [string, string]][]} */
 const assets = []
 for (const file of files) {
   const type = mime[extname(file)]
@@ -29,8 +32,6 @@ await build({
 })
 await cp('drizzle', 'dist/drizzle', { recursive: true })
 await mkdir('dist/.openai', { recursive: true })
-try {
-  await cp('.openai/hosting.json', 'dist/.openai/hosting.json')
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error
+if (!await copyHostingConfig('.openai/hosting.json', 'dist/.openai/hosting.json', process.env.WEALTHLENS_SITES_DEPLOY === '1')) {
+  console.info('Local/hosted build: Sites hosting.json is absent; no Sites deployment configuration was emitted.')
 }
