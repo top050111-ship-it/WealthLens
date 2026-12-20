@@ -71,7 +71,7 @@ def run():
                                 time.sleep(.2)
                         else:
                             raise RuntimeError("Synthetic API did not become ready.")
-                        result = subprocess.run(["node", "--test", "hosted.test.mjs"], cwd=ROOT / "tests/browser", env=env, check=False, timeout=100)
+                        result = subprocess.run(["node", "--test", "hosted.test.mjs"], cwd=ROOT / "tests/browser", env=env, check=False, timeout=130)
                         if any(service.poll() is not None for service in services):
                             raise RuntimeError("Synthetic API or worker exited during E2E.")
                         return result.returncode

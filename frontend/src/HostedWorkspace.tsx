@@ -6,6 +6,7 @@ import HostedTax from './HostedTax'
 import HostedSessions from './HostedSessions'
 import ReauthDialog from './ReauthDialog'
 import WorkspaceRecovery from './WorkspaceRecovery'
+import V2Editor from './V2Editor'
 import { api, ApiError, errorMessage } from './hostedApi'
 import { csvHeader, decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
 import { HostedState, sessionExpiredEvent, sessionStarted, useHostedStatus } from './hostedState'
@@ -311,6 +312,18 @@ function Ledger({ active }: { active: boolean }) {
   }
   useEffect(() => { if (active && !book) void read() }, [active])
 
+  useEffect(() => {
+    const copy = (event: Event) => {
+      const next = structuredClone((event as CustomEvent<Workbook>).detail)
+      if ((dirty || book?.assets.length || book?.accounts.length) && !window.confirm('현재 장부 초안을 간편 입력 초안으로 바꿀까요? 서버 원본은 저장 전까지 유지됩니다.')) return
+      if (saved?.workspace?.journal.length) next.journal = structuredClone(saved.workspace.journal)
+      changeBook(next); setFormDirty(false); setEditorKey(key => key + 1)
+      setNotice('간편 입력을 장부 초안에 복사했습니다. 장부 저장 전에는 서버에 반영되지 않습니다.')
+    }
+    window.addEventListener('wealthlens:copy-ledger-draft', copy)
+    return () => window.removeEventListener('wealthlens:copy-ledger-draft', copy)
+  }, [dirty, saved, book])
+
   async function save() {
     if (!book || !saved || formDirty || oversized || rootError) return
     setBusy(true)
@@ -323,6 +336,7 @@ function Ledger({ active }: { active: boolean }) {
       setBaseline(JSON.stringify(next.workspace))
       setConflict(undefined)
       setFieldErrors([])
+      window.dispatchEvent(new Event('wealthlens:workspace-saved'))
       setNotice('장부를 저장했습니다.')
       setPreviewNotice('')
       setUndoBook(undefined)
@@ -404,7 +418,7 @@ function Ledger({ active }: { active: boolean }) {
     {previewNotice && <p role="status">{previewNotice}</p>}
     {saved?.summary && book?.version !== 2 && <SummaryView summary={saved.summary} />}
     {book ? <fieldset className="hosted-book" disabled={busy}>
-      {book.version === 2 ? <section className="panel hosted-panel"><h2>장부 v2 · 항목 편집 잠금</h2><p>새 필드를 보존하기 위해 상세 입력 지원 전에는 항목 편집을 차단합니다. 원본 다운로드·백업 저장·복구는 사용할 수 있습니다. 가정·유동성 계산은 후속 단계입니다.</p></section> : <>
+      {book.version === 2 ? <V2Editor key={editorKey} book={book} change={changeBook} formChanged={setFormDirty}/> : <>
       <div className="panel hosted-panel hosted-settings">
         <label>기준일<input type="date" value={book.as_of} onChange={event => changeBook({ ...book, as_of: event.target.value })} /></label>
         <label>월 생활비 (원)<input type="number" min={0} value={book.spending_krw ?? ''}
@@ -418,7 +432,7 @@ function Ledger({ active }: { active: boolean }) {
         <h2>장부 파일 가져오기</h2>
         <p>JSON 백업은 계정 서버에서 형식과 연결을 검증합니다. 검증은 저장하지 않으며, 초안에 적용한 뒤 장부 저장을 눌러야 계정에 반영됩니다.</p>
         <p>CSV 기대 헤더: {csvHeader}</p>
-        {book.version === 2 && <p>v2 장부의 CSV 편집은 상세 입력 지원 전까지 비활성화됩니다. JSON 백업은 사용할 수 있습니다.</p>}
+        {book.version === 2 && <p>v2 장부의 기존 CSV 편집은 새 필드 보존을 위해 비활성화됩니다. 상세 입력·JSON 백업을 사용하세요.</p>}
         <div className="hosted-form">
           <label>가져올 CSV의 계좌<select aria-label="가져올 CSV의 계좌" value={importAccount} disabled={book.version === 2}
             onChange={event => { invalidatePreviews(); setImportAccount(event.target.value) }}>

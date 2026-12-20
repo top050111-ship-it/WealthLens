@@ -1,6 +1,7 @@
 """Version two stores economic classification separately from legacy type and wrapper."""
 
 from datetime import date
+from calendar import monthrange
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -187,6 +188,19 @@ class DepositV2(Deposit):
     interest_payment: Literal["maturity", "monthly", "other", "unknown"] = "unknown"
     tax_method: Literal["catalog", "user_entered", "unknown"] = "unknown"
     early_termination_rate_bps: BasisPoints | None = None
+
+    def payment_dates(self):
+        if self.payment_day is None:
+            yield from super().payment_dates()
+            return
+        end_month = self.matures.year * 12 + self.matures.month - 1
+        for index in range(self.opens.year * 12 + self.opens.month, end_month + 1):
+            year, month = divmod(index, 12)
+            day = min(self.payment_day, monthrange(year, month + 1)[1])
+            payment = date(year, month + 1, day)
+            if payment >= self.matures:
+                break
+            yield payment
 
 
 class WorkspaceV2(Workspace):

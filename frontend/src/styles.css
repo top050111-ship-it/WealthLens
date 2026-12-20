@@ -365,3 +365,20 @@ footer { padding: 32px 0 45px; justify-content: center; }
 .error { white-space: pre-line; }
 .invalid-row, [aria-invalid="true"] { outline: 2px solid #b42318; outline-offset: 2px; }
 .hosted-records strong { overflow-wrap: anywhere; min-width: 0; }
+
+/* P1 forms retain readable labels and scroll wide matrices within mobile panels. */
+.p1-panel { min-width: 0; overflow-wrap: anywhere; }
+.p1-panel fieldset { min-width: 0; max-width: 100%; margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; }
+.p1-panel label { display: grid; gap: 4px; margin-block: 8px; }
+.p1-panel :is(input, select, textarea) { max-width: 100%; min-width: 0; font: inherit; }
+.p1-panel .hosted-form > fieldset { grid-column: 1 / -1; }
+.p1-panel .table-wrap { max-width: 100%; }
+.p1-panel .table-wrap input { width: 110px; }
+.p1-panel .table-wrap th, .p1-panel .table-wrap td { min-width: 110px; }
+.p1-panel .row-actions { flex-wrap: wrap; }
+.p1-panel .row-actions button { max-width: 100%; }
+.hosted-shell { grid-template-columns: minmax(0, 1fr); }
+.hosted-shell > * { min-width: 0; }
+.hosted-book { grid-template-columns: minmax(0, 1fr); }
+.hosted-book > *, .hosted-panel { min-width: 0; }
+.hosted-panel { overflow-wrap: anywhere; }

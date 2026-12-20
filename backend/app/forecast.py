@@ -12,6 +12,8 @@ from pydantic import Field, model_validator
 
 from .hosted_auth import Input
 from .ledger import BasisPoints, Money, Text
+from datetime import date
+from uuid import UUID
 from .assumptions import AssumptionSet
 
 ENGINE_VERSION = 2
@@ -43,9 +45,44 @@ class Goal(Input):
     target_krw: Money
 
 
+class ExcludedAsset(Input):
+    asset_id: UUID
+    value_krw: (
+        Annotated[int, Field(strict=True, ge=0, le=10_000_000_000_000_000)] | None
+    )
+    reasons: list[Text] = Field(max_length=12)
+
+
+class InputContext(Input):
+    input_mode: Literal["quick", "detailed"]
+    ledger_revision: UUID | None
+    ledger_as_of: date
+    ledger_is_draft: bool = True
+    excluded: list[ExcludedAsset] = Field(max_length=2800)
+    debt_reserve_krw: Annotated[int, Field(strict=True, ge=0, le=10_000_000_000_000)]
+    net_worth_krw: (
+        Annotated[
+            int, Field(strict=True, ge=-10_000_000_000_000, le=10_000_000_000_000_000)
+        ]
+        | None
+    )
+    liquid_financial_assets_krw: Annotated[
+        int, Field(strict=True, ge=0, le=10_000_000_000_000_000)
+    ]
+    retirement_spendable_assets_krw: Annotated[
+        int, Field(strict=True, ge=0, le=10_000_000_000_000)
+    ]
+    warnings: list[Text] = Field(max_length=201)
+    tax_status: Literal["needs_rule"]
+    cost_basis_status: Literal[
+        "known", "cost_basis_missing", "explicit_current_value_assumption"
+    ]
+
+
 class Forecast(Input):
     version: Literal[1]
     assumption_set: AssumptionSet | None = None
+    input_context: InputContext | None = None
     years: Annotated[int, Field(strict=True, ge=1, le=60)]
     paths: Annotated[int, Field(strict=True, ge=1000, le=10000)]
     seed: Annotated[int, Field(strict=True, ge=0, le=4_294_967_295)]
@@ -58,6 +95,19 @@ class Forecast(Input):
 
     @model_validator(mode="after")
     def check(self):
+        if self.assumption_set is not None and (
+            self.inflation_bps > 1000
+            or any(
+                not -2000 <= a.annual_return_bps <= 3000
+                or a.annual_volatility_bps > 8000
+                for a in self.assets
+            )
+        ):
+            raise ValueError(
+                "P1 가정은 기대수익 -20~30%, 변동성 0~80%, 물가 0~10% 범위입니다."
+            )
+        if self.input_context is not None and self.assumption_set is None:
+            raise ValueError("장부 연결 전망에는 가정 세트 복사본이 필요합니다.")
         size, months = len(self.assets), self.years * 12
         if self.paths * months * size > MAX_WORK:
             raise ValueError(f"경로×월×자산군은 {MAX_WORK:,} 이하여야 합니다. 기간·경로·자산군을 줄이세요.")
@@ -180,6 +230,7 @@ def run_forecast(plan: Forecast, active: Callable[[], bool] = lambda: True):
     return {
         "assumption_set_version": plan.assumption_set.version if plan.assumption_set else None,
         "tax_status": "needs_rule", "pretax": True,
+        "input_context": plan.input_context.model_dump(mode="json") if plan.input_context else None,
         "version": ENGINE_VERSION, "seed": plan.seed, "paths": plan.paths, "currency": "KRW", "basis": "real",
         "distribution": [{"year": year, **percentiles(values)} for year, values in enumerate(observations)],
         "goal": {"month": plan.goal.month, "target_krw": plan.goal.target_krw,
