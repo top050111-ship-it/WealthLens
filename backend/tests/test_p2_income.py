@@ -367,6 +367,17 @@ def test_national_break_even_is_explicit_pretax_fixed_policy_scenario():
     assert estimate["status"] == "scenario_estimate"
     assert (estimate["age_years"], estimate["age_months"]) == (76, 8)
     assert estimate["assumptions"]["pretax"] is True
+    s.eligibility = "unknown"
+    assert (
+        national_break_even(
+            s,
+            p.self_person,
+            {"normal_age": 65, "shift_months": -60, "rate_bps": 7000},
+            p,
+        )["status"]
+        == "needs_rule_or_baseline"
+    )
+    s.eligibility = "expected"
     p.freeze_current_policy = False
     assert (
         national_break_even(

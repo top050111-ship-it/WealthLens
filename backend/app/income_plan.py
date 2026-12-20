@@ -637,7 +637,9 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                 "start_year": start_year,
                 "end_year": stop_year,
                 "adjustment": rate,
-                "break_even": national_break_even(stream, person, rate, plan)
+                "break_even": national_break_even(
+                    stream, person, rate if amount is not None else None, plan
+                )
                 if stream.kind == "national"
                 else None,
                 "monthly_input_krw": stream.monthly_krw,
@@ -784,7 +786,10 @@ def save(data: Update, owner: Owner, cfg: Config):
             "SELECT revision,document FROM wealthlens.income_plans WHERE owner_id=%s FOR UPDATE",
             (owner,),
         ).fetchone()
-        if existing and existing["document"].get("version") != 1:
+        if existing and (
+            type(existing["document"].get("version")) is not int
+            or existing["document"].get("version") != 1
+        ):
             raise HTTPException(
                 409,
                 "지원하지 않는 소득원 버전은 덮어쓸 수 없습니다. 원본을 내보내세요.",
@@ -927,6 +932,7 @@ def national_break_even(stream, person, rate, plan):
     }
     if (
         rate is None
+        or stream.eligibility != "expected"
         or stream.amount_basis != "normal_start"
         or not stream.monthly_krw
         or not plan.freeze_current_policy
