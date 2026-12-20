@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types"]
+  },
+  "include": ["worker/**/*.mjs", "worker/**/*.d.mts", "scripts/**/*.mjs", "../tests/browser/**/*.mjs", "../tests/fixtures/**/*.mjs", "../tests/check_api_contracts.mjs"]
+}

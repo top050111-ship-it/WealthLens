@@ -6,15 +6,20 @@ import { chromium } from 'playwright-core'
 
 const origin = process.env.WEALTHLENS_HOSTED_E2E_ORIGIN
 const code = process.env.WEALTHLENS_HOSTED_E2E_CODE
+if ((process.env.WEALTHLENS_REQUIRE_INTEGRATION === '1' || process.env.CI === 'true') && (!origin || !code)) {
+  throw new Error('Hosted integration requires WEALTHLENS_HOSTED_E2E_ORIGIN and WEALTHLENS_HOSTED_E2E_CODE')
+}
 
 test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origin || !code, timeout: 60000 }, async t => {
+  assert.ok(origin && code)
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome' })
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 380, height: 820 } })
+  /** @type {string[]} */
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.setDefaultTimeout(10_000)
-  const button = name => page.getByRole('button', { name, exact: true })
+  const button = (/** @type {string} */ name) => page.getByRole('button', { name, exact: true })
   await page.goto(origin)
   await button('초대 코드 사용').click()
   await page.getByLabel('일회용 코드').fill(code)
@@ -72,7 +77,7 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
   const exported = await readFile(await plain.path())
   assert.equal(exported.length, 7_869_065)
   assert.equal(exported.includes(10), false) // Compact JSON, no indentation/newlines.
-  assert.deepEqual(JSON.parse(exported), maximalWorkbook())
+  assert.deepEqual(JSON.parse(exported.toString('utf8')), maximalWorkbook())
   await page.getByLabel('장부 JSON 백업').setInputFiles({ name: 'synthetic-export.json', mimeType: 'application/json', buffer: exported })
   await button('백업을 초안에 적용').waitFor()
   assert.equal(await page.getByText(/409로 거부됩니다/).count(), 0)

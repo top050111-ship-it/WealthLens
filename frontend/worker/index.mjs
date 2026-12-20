@@ -11,6 +11,7 @@ const headers = {
 }
 
 export default {
+  /** @param {Request} request @param {{ DB: import('./types').Database }} env */
   async fetch(request, env) {
     const path = new URL(request.url).pathname
     try {
