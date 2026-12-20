@@ -36,3 +36,12 @@ test('503 catalog error provides retry and the tax disclaimer', async () => {
   expect(screen.getByRole('button', { name: '세제 규칙 다시 조회' })).toBeTruthy()
   expect(screen.getByText(/의무기간 미충족 해지 시 추징/)).toBeTruthy()
 })
+
+test('missing estimated-rule provenance shows a response error and retains the tax inputs', async () => {
+  const user = await setup('estimated')
+  vi.stubGlobal('fetch', async () => Response.json({ status: 'estimated', remaining_contribution_krw: 500, rule: { id: 'synthetic-only' } }))
+  await user.click(screen.getByRole('button', { name: '세제 예상액 계산' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('응답 형식')
+  expect((screen.getByLabelText('개설일') as HTMLInputElement).value).toBe('2023-01-01')
+  expect(screen.queryByText(/예상 세액 30원/)).toBeNull()
+})
