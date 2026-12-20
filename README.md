@@ -1,6 +1,10 @@
 # WealthLens
 
-WealthLens는 현재 가진 자산으로 언제 은퇴하고 매달 얼마를 쓸 수 있을지 계산하는 웹 앱이다. EquityLens의 보유 내역을 가져오거나 직접 입력한 뒤 월 저축, 연금과 생활비를 바꿔 볼 수 있다.
+WealthLens는 자산 장부와 은퇴·다자산 전망을 검토하는 웹 앱이다. 초대 계정용 FastAPI·PostgreSQL 경로에서 계좌·자산·버킷·부채·예적금·저널, 다자산 전망 작업, 규칙 기반 세제 검토를 제공한다. 기존 Sites·D1 은퇴 시험판도 별도 경로로 유지한다. [호스팅 실행 안내](docs/hosted.md)
+
+장부는 CSV/JSON 미리보기·검증·복원, 리비전 충돌 확인과 저널 병합을 지원한다. 탭을 바꿔도 초안이 유지되며 세션 만료 시 같은 계정으로 재로그인할 수 있다. 세제 계산 엔진과 ISA 계좌 정보 연결은 구현됐으나 **운영 규칙 데이터는 제공하지 않는다**. 규칙이 없으면 확인 필요로 표시한다. [현재 구현 대조](docs/reference/planning-v2-review.md)
+
+**저장 경계:** 장부와 다자산 전망의 입력·결과는 서버 PostgreSQL에 평문 JSONB로 저장한다. 은퇴 계획 보관함만 별도 암호 문구로 브라우저에서 암호화한다. 공개 가입 전에 장부 암호화 방식과 운영 조건을 결정해야 한다. Sites 경로는 외부 인증 헤더를 제거·재설정하는 인증 계층과 Worker 직접 접근 차단을 전제하며 실제 운영 배포에서는 미검증이다. [공개 전 단일 체크리스트](docs/pre-public-checklist.md)
 
 ## EquityLens에서 은퇴 생활비까지
 
@@ -20,15 +24,15 @@ EquityLens가 평가한 종목과 현금 비중을 바탕으로 산술 기대값
 2. 은퇴 시점의 중앙값과 나이별 자산 범위, 생활비를 충당한 경로의 비율, 90% 기준 월 지출 가능액을 확인한다. **시나리오 비교**에서 다른 두 계획의 은퇴 나이와 생활비를 바꾸고 원하는 조건을 적용한다.
 3. **계획 저장**에서 ChatGPT 로그인과 동의 후 WealthLens 프로필을 만든다. 별도의 암호 문구로 계획 한 개를 암호화해 저장한다. **내 계정**에서 불러오기, 로그아웃, 계정 삭제를 할 수 있다. 암호 문구를 잊으면 저장한 계획을 복구할 수 없다.
 
-웹 시험판의 접근 범위는 소유자 전용이다. 인증은 Sites가 담당하며, 저장 시점에 암호화된 계획을 Worker가 사용자별로 D1에 기록한다. 화면을 새로 열면 예시로 시작한다. 시나리오 비교의 임시 조건은 현재 계획에 적용한 뒤 저장할 수 있다.
+기존 Sites 시험판의 접근 범위는 소유자 전용이다. 인증은 Sites가 담당하며, 저장 시점에 암호화된 계획을 Worker가 사용자별로 D1에 기록한다. 호스팅 경로는 관리자가 발급한 초대 코드로만 계정을 활성화하고 같은 출처의 세션 쿠키를 사용한다. 화면을 새로 열면 은퇴 계획은 예시로 시작한다. 시나리오 비교의 임시 조건은 현재 계획에 적용한 뒤 저장할 수 있다.
 
-기존 v1 삭제 후 Phase 0에서 새 저장소로 시작했다. 은퇴 설계는 이번 단계에서 새로 구현했다. 장부·세후 계산과 일반 가입 개방은 후속 과제다. 금융계좌 자동 연동·스크래핑, 주문·매매, 상품 추천은 제품 범위 밖이다.
+기존 v1 삭제 후 Phase 0에서 새 저장소로 시작했다. 현재 장부·세제 검토·다자산 전망 엔진은 구현돼 있다. 세후 전망, 전망과 장부의 자동 연결, 세제 범위 확장과 일반 가입 개방은 후속 과제다. 금융계좌 자동 연동·스크래핑, 주문·매매, 상품 추천은 제품 범위 밖이다.
 
 ## 로컬 실행
 
 Node.js 24, Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/)를 사용한다. DB 연결을 확인할 때는 Docker와 Compose v2가 필요하다.
 
-프런트엔드 작업 경로는 `frontend/`이며 개발 화면은 `http://localhost:5173/`에서 열린다. Vite 개발 모드에서는 계산과 시나리오 비교가 동작한다. 계정과 영구 저장은 인증된 Sites 환경이 필요하다.
+프런트엔드 작업 경로는 `frontend/`이며 개발 화면은 `http://localhost:5173/`에서 열린다. Vite 단독 개발 모드에서는 은퇴 계산과 시나리오 비교가 동작한다. 초대 계정·장부·세제·다자산 전망은 [호스팅 안내](docs/hosted.md)의 같은 출처 FastAPI 실행을 사용한다. Sites 계정 저장은 인증된 Sites 환경이 필요하다.
 
 ```sh
 cd frontend
@@ -47,6 +51,7 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8010
 | --- | --- |
 | `GET http://127.0.0.1:8010/api/health` | API 프로세스 상태. DB 설정과 무관하게 `200 {"status":"ok"}`. |
 | `GET http://127.0.0.1:8010/api/ready` | 로컬 DB에서 `SELECT 1`이 성공하면 `200 {"status":"ready"}`. 설정 누락 또는 연결·쿼리 실패는 `503 {"status":"not_ready"}`. |
+| `GET http://127.0.0.1:8010/api/v1/ready` | 호스팅 설정과 현재 DB 마이그레이션 완료 여부. 운영 문서는 기본 비활성화. |
 
 ### 로컬 PostgreSQL과 함께 실행
 
@@ -77,25 +82,34 @@ DB는 `127.0.0.1`에 바인딩된다. 초기화 범위는 개발용 데이터베
 아래 명령은 저장소 루트에서 실행한다. 테스트에는 합성 입력만 사용한다.
 
 ```sh
+npm --prefix tests/browser ci --ignore-scripts
 (cd frontend && npm ci && npm test && npm run typecheck && npm run build)
-(cd backend && uv run --locked python -m pytest)
+# 먼저 합성 전용 PostgreSQL 관리자 DSN을 WEALTHLENS_TEST_DATABASE_URL에 지정한다.
+(cd backend && WEALTHLENS_REQUIRE_INTEGRATION=1 uv run --locked python -m pytest)
+(cd backend && uv run --locked ruff check app tests ../tests/run_hosted_e2e.py)
+# API·전망 워커·임시 DB·초대 코드까지 자동 준비하고 끝나면 정리한다.
+(cd backend && uv run --locked python ../tests/run_hosted_e2e.py)
+(cd tests/browser && node --test retirement.test.mjs guards.test.mjs)
 # Gitleaks CLI 8.30.1을 설치한 경우
 gitleaks git --redact=100 --no-banner --log-opts='--all' .
 ```
 
-CI는 프런트엔드, 백엔드, 비밀값 스캔을 검증한다. 웹 테스트에는 합성 두 계정의 조회·쓰기·삭제 격리, 동시 저장 충돌, 암호화, 지출 한도와 월말 정산 검증이 포함된다.
+CI는 프런트엔드, PostgreSQL 백엔드, 별도 호스팅 E2E와 비밀값 스캔을 검증한다. Worker·브라우저 테스트까지 TypeScript로 검사하고 Ruff, npm/pip 의존성 감사와 Dependabot을 적용한다. 웹 테스트에는 합성 두 계정 격리, 초안 보존, 저장 충돌·422, 서버 응답 계약, 암호화 저장, 계산 경계와 최대 규모 백업 왕복이 포함된다. [전체 실행과 필수 모드](docs/hosted.md#합성-호스팅-e2e와-ci)
 
 브라우저 회귀 검증은 위 빌드 후 `tests/browser/`에서 `npm ci --ignore-scripts`, `node --test retirement.test.mjs` 순으로 실행한다. Chrome 경로는 기본값 `/usr/bin/google-chrome`이며 `CHROME_BIN`으로 지정할 수 있다. 빌드한 Worker를 루프백에서 실행하고 합성 사용자와 메모리 SQLite로 데스크톱 전망표, 모바일 가입·저장·복원, 파일 교체와 연결 후 세 화면의 금액 일치를 확인한다.
 
-웹 빌드는 `frontend/dist/server/index.js`에 브라우저 자산을 포함한 Worker를 만든다. Sites 전용 소스에는 해당 프로젝트의 `.openai/hosting.json`이 있고 D1 바인딩 이름은 `DB`다. 스키마는 `frontend/drizzle/`의 SQL로 배포한다. Worker는 사용자 ID를 보장하는 Sites 인증 계층 뒤에서만 실행한다.
+웹 빌드는 `frontend/dist/server/index.js`에 브라우저 자산을 포함한 Worker를 만든다. Sites 배포는 해당 프로젝트의 `frontend/.openai/hosting.json`과 D1 `DB` 바인딩이 필요하다. `WEALTHLENS_SITES_DEPLOY=1 npm run build`는 설정 파일이 없으면 실패한다. 로컬·FastAPI 빌드는 해당 파일 없이 가능하다. 스키마는 `frontend/drizzle/`의 SQL로 배포한다. Worker는 사용자 ID를 보장하는 Sites 인증 계층 뒤에서만 실행한다. 이 저장소의 합성 브라우저 검증은 실제 Sites 헤더 경계 검증을 대체하지 않는다.
 
 ## 설계와 참고 문서
 
 - [ADR 0001 · 계정 기반 호스팅과 데이터 격리](docs/adr/ADR-0001-hosted-accounts-security.md)
 - [ADR 0002 · 웹 시험판과 암호화 저장](docs/adr/ADR-0002-private-retirement-planner.md)
+- [ADR 0003 · FastAPI·PostgreSQL 이전과 현재 저장 경계](docs/adr/ADR-0003-postgresql-migration-preparation.md)
 - [EquityLens 파일 연동과 비중 기반 전망](docs/portfolio.md)
 - [은퇴 전망 계산 기준과 한계](docs/calculations.md)
 - [구현 명세와 기획 원본 대조표](docs/reference/README.md)
-- [첨부 기획 패키지 v2와 최신 구현 대조](docs/reference/planning-v2-review.md)
+- [기획 패키지 v2와 현재 장부·세제·전망 구현 대조](docs/reference/planning-v2-review.md)
 - [FastAPI·PostgreSQL 이전용 실행과 계획 복사](docs/hosted.md)
 - [합성 데모의 데이터 경계와 시드 초안](demo/README.md)
+- [공개 전 체크리스트와 결정 게이트](docs/pre-public-checklist.md)
+- [문서 스키마 v2 착수 전 설계 메모](docs/schema-v2-design.md)

@@ -1,19 +1,21 @@
 # 기획 패키지 v2와 WealthLens 구현 대조
 
-기준은 GitHub `main`의 [`2851150`](https://github.com/top050111-ship-it/WealthLens/commit/2851150741a90888d6c0738b4ccd9132f0eac959)이다. PR #1의 개발 기반, #2의 은퇴 시나리오 비교·계정별 저장, #3의 보유 내역 연결을 포함한다. 첨부 전달 안내는 패키지 **v2**, 그 안의 07 본문은 **최종안 v3**로 표기한다. 07과 06은 저장소의 [기존 원본 해시](README.md)와 일치한다. 첨부 04는 기존 해시와 다른 판본이며 이번 검토에는 첨부본을 사용했다. 테스트 기준은 02 §7과 04 §6을 대조했다.
+2026-12-20 수정 묶음의 현재 구현을 반영한다. 이전 비교의 기준 `2851150` 이후 PR #4의 위험 미리보기, #5의 FastAPI·PostgreSQL 장부·전망·세제, #6~#10의 초안/무결성/계산/세제/보안 보완과 이번 CI·문서 정리를 포함한다. 운영 전환이나 일반 가입 승인을 뜻하지 않는다.
 
-| 요구사항 | 현재 구현과 근거 | 상태 | 이번 변경 |
-| --- | --- | --- | --- |
-| Phase 0 로컬 API·DB·CI | [FastAPI](../../backend/app/main.py) liveness/readiness, [Compose](../../compose.dev.yaml) PostgreSQL 루프백 `SELECT 1`, [CI](../../.github/workflows/ci.yml) | 구현 | 기존 pytest와 프런트엔드 경로 재검증 |
-| 07 §7, 06 §2의 FastAPI·PostgreSQL 호스팅 | [ADR 0001](../adr/ADR-0001-hosted-accounts-security.md)은 장기 방향. [ADR 0002](../adr/ADR-0002-private-retirement-planner.md)의 시험판은 소유자 전용 Sites 인증·Worker·D1이며, [D1 스키마](../../frontend/drizzle)는 사용자당 한 슬롯 | 의도적 차이 | 장기 호스팅과 DB 선택은 제품 결정으로 보류 |
-| 06 §1의 자체 가입·Argon2id·쿠키·세션·CSRF 토큰 | Sites가 로그인·세션·로그아웃을 담당하고 앱 가입은 동의 후 프로필 생성이다. [Worker](../../frontend/worker/account.mjs)는 동일 Origin, 전용 헤더, JSON·본문 크기, 갱신·삭제 리비전을 검사한다. 별도 암호 문구는 [계획 보관함](../../frontend/src/vault.ts)에 사용한다. | 의도적 차이 | 자체 인증 도입과 공개 개방 전 운영 조건은 별도 결정 |
-| 06 §1.3의 서버 소유자 조건과 계정 격리 | 인증 계층이 제공한 ID로 조회·변경·삭제의 `owner_id`를 제한한다. [합성 두 계정 테스트](../../frontend/worker/account.test.mjs)는 조회·수정·삭제 격리와 충돌·호환을 검증한다. [브라우저](../../tests/browser/retirement.test.mjs)는 합성 ID와 메모리 SQLite로 저장·복원 경로를 확인한다. | 구현 | 현재 프로필·계획의 격리와 복원 테스트 재실행 |
-| 실제 Sites 세션·D1·백업·파기 | ADR 0002에 인증 계층 가정과 공개 전 검증 항목이 있다. 실제 세션·인증 헤더 재설정, 운영 복원과 파기는 로컬 합성 환경 바깥이다. | 미확인 | 로컬 합성 환경만 사용 |
-| 07 §3·§7의 몬테카를로·시나리오 및 버전 | [모델 v1](../../frontend/src/model.ts)·시드 714091·2,000경로, 월초 성장·월말 저축 또는 연금/지출. [계산 기준](../calculations.md)·[단위 테스트](../../frontend/src/model.test.ts). 시험판은 [브라우저 Worker](../../frontend/src/projection.worker.ts)와 단일 로그정규 포트폴리오 근사를 사용한다. | 일부 구현 | 화면 버전을 코드 상수와 연결하고 연금 개시 문구 정리. 서버 캐시·자산군별 경로·이벤트·프리셋은 후속 |
-| 06 §3~4의 ISA·연금저축·IRP와 버전 관리 | 계산 문서는 세금 제외를 명시한다. [기존 명세 §6](WealthLens_Codex_Spec.md#6-계정보안한국-세제)은 기간·연도·계좌 유형·법적 근거·출처·확인일을 가진 규칙 레코드와 버전 재현을 제안한다. | 미구현 | 법령 원문 대조 및 규칙·세후 계산은 후속 |
-| 07 §3.3의 과거 자료 및 EquityLens 연계 | [평가 스냅샷 연계](../portfolio.md)는 #3에서 구현. EquityLens의 [보고서 계약](https://github.com/top050111-ship-it/equity-lens-local/blob/df37601dbde527012080ba7fcf50179df172fdf6/backend/portfolio_scenarios.py)은 기간·출처와 1·5·10년 집계 통계를 제공한다. | 일부 구현 | [월별 총수익률 위험 미리보기](../historical-risk.md). 과거 경로를 재생하는 스트레스 테스트는 후속 |
-| 07의 장부·버킷·저널·예적금·부채·세제 화면 | [README](../../README.md)의 제공 범위는 금융자산 평가액·보유 비중·은퇴 비교·계정 저장이다. | 미구현 | 해당 모듈은 후속 |
+첨부 전달 안내는 패키지 **v2**, 그 안의 07 본문은 **최종안 v3** 표기다. 07·06은 [기존 원본 해시](README.md)와 일치하며, 첨부 04는 다른 판본을 사용했던 비교다. 아래는 원본 해시 기록을 변경하지 않고 현재 코드와 결정 사항을 구분한다.
 
-장기 호스팅 구조와 공개 가입 조건, 다자산·세후 전망으로의 모델 전환은 소유자 결정 사항이다. 이번 미리보기의 적용 범위는 검증한 입력의 과거 통계와 현재 가정의 비교다.
+| 요구사항 | 현재 구현과 근거 | 상태·남은 범위 |
+| --- | --- | --- |
+| Phase 0 로컬 API·DB·CI | [FastAPI](../../backend/app/main.py) 상태 확인, [Compose](../../compose.dev.yaml) 루프백 PostgreSQL, [CI](../../.github/workflows/ci.yml) 프런트·PG·호스팅 E2E·비밀값/의존성 검사 | 구현. 운영 배포는 미검증 |
+| 07 §7, 06 §2 FastAPI·PostgreSQL | [ADR 0003](../adr/ADR-0003-postgresql-migration-preparation.md), 같은 출처 UI·API, 초대 활성화·세션·장부·보관함. [실행 안내](../hosted.md) | 초대 경로 구현. 기존 Sites/D1 시험판도 유지하며 운영 이전은 별도 |
+| 06 §1 가입·Argon2id·쿠키·세션·CSRF | [인증](../../backend/app/hosted_auth.py), Origin·전용 헤더·JSON 경계, `__Host-` HTTPS 쿠키, 세션 목록/개별 폐기·암호 변경 시 전 폐기·재인증 | 초대 계정 구현. 일반 가입·이메일 인증·TOTP는 게이트 |
+| 06 §1.3 소유자 조건·격리 | 서버가 인증된 `owner_id`를 쿼리에 강제, 리비전 충돌·append-only 저널·참조 검증. [PG 테스트](../../backend/tests/test_hosted.py), [Sites 두 소유자 테스트](../../frontend/worker/account.test.mjs) | 합성 검증. 실제 Sites의 헤더 제거/재설정·직접 도달 차단은 미확인 |
+| 장부·버킷·저널·예적금·부채 | [장부 계약](../../backend/app/ledger.py), [화면](../../frontend/src/HostedWorkspace.tsx), [복원·CSV·무결성](../data-integrity.md). 탭 초안 유지·공통 401·백업 검증·되돌리기·최대 규모 왕복·저널 분기 병합 | 구현. 문서 v1 유지. 서버 장부는 평문 JSONB |
+| 07 §3·§7 은퇴 계산·비교 | [모델](../../frontend/src/model.ts), 2,000경로·시드·월초 성장/월말 현금흐름, [계산 규약](../calculations.md). 별도 은퇴 후 변동성·성공 정의·표본 오차 안내 | 구현. 기존 분위수 정의·암호문 형식 유지 |
+| 자산군·이벤트·목표·캐시 | [다자산 엔진](../../backend/app/forecast.py), [워커](../../backend/app/forecast_jobs.py), 목표/현금흐름 배분·소유자 캐시·작업 상한·PSD 보정·실패 분류. [정확성 규약](../forecast-accuracy.md) | 구현. 입력/결과는 평문 JSONB. 은퇴 계산과 독립·세전 계산 |
+| 06 §3~4 ISA·연금저축·IRP·규칙 버전 | [세제 엔진](../../backend/app/tax_rules.py), 검증일/시행 기간·규칙 격리·지방세 포함 bp·한도 초과·소득 기준, [운영 가이드](../tax-engine-ops.md). 저장한 ISA 계좌의 개설일/유형 연결 | 엔진·UI 구현. 실제 규칙 데이터 없음. 납입액 자동 산출·세후 전망·수령/해지/기타 세제 확장은 별도 |
+| 07 §3.3 EquityLens·과거 자료 | [보유 내역 연결](../portfolio.md), [월별 총수익률 위험 미리보기](../historical-risk.md), 합성 파일·브라우저 검증 | 일부 구현. 실제 공급처·과거 경로 재생 스트레스·프리셋 근거 검토는 후속 |
+| 실제 운영 인증·백업·파기 | [보안 운영 규약](../security-hardening.md), 재인증 내보내기·암호문 백업/브라우저 복원, 합성 PostgreSQL E2E | 도구 구현. 운영 백업/파기·정기 purge·약관·감사 로그는 미확정 |
+| 문서 v2·공개 가입·제품 로드맵 | [스키마 설계 메모](../schema-v2-design.md), [단일 공개 전 목록](../pre-public-checklist.md) | 결정 게이트. 암호화 저장 선택, Sites 신뢰 검증, 전망-장부 연결·팬 차트·스냅샷·예산 등을 이번 수정에 추가하지 않음 |
 
-합성 검증은 FastAPI 모의 DB, Worker와 SQLite의 두 사용자, 루프백 Chromium의 저장·복원 및 계산을 포함한다. 실제 PostgreSQL 컨테이너, Sites 로그인·세션·운영 D1·백업 복원, 실제 수익률 공급처는 이 비교에서 미검증이다.
+현재 검증은 실제 PostgreSQL 17의 폐기 가능한 합성 DB, API·전망 워커·초대 코드의 Chromium E2E와 Sites Worker·메모리 SQLite를 포함한다. 실제 금융 데이터·계정·운영 DB·Sites/D1·인증 프록시는 사용하지 않았다. 장부·전망 클라이언트 암호화 전환 또는 DB 암호화·접근통제·감사 체계 수용은 공개 가입 전에 소유자가 결정해야 한다. Sites 합성 테스트의 신원 헤더 주입은 운영 인증의 증거가 아니다.
