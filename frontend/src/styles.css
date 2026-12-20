@@ -363,3 +363,5 @@ footer { padding: 32px 0 45px; justify-content: center; }
 /* Mounted hosted screens retain drafts; hidden screens must never override this with display:grid. */
 [hidden] { display: none !important; }
 .error { white-space: pre-line; }
+.invalid-row, [aria-invalid="true"] { outline: 2px solid #b42318; outline-offset: 2px; }
+.hosted-records strong { overflow-wrap: anywhere; min-width: 0; }

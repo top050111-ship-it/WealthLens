@@ -1,20 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import App from './App'
 import { downloadJson } from './download'
 import HostedForecast from './HostedForecast'
 import HostedTax from './HostedTax'
 import { api, ApiError, errorMessage } from './hostedApi'
-import { parseLedgerCsv } from './ledgerCsv'
+import { decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
 import { HostedState, sessionExpiredEvent, useHostedStatus } from './hostedState'
 import { csvBytesLimit, jsonBytes, ledgerBytesLimit, sizeMessage } from './ledgerBackup'
 
-type Values = Record<string, string | number | null | Quote>
-type Quote = { krw_per_usd: string, as_of: string, source: string }
-const panes = ['accounts', 'assets', 'buckets', 'liabilities', 'deposits', 'journal'] as const
-type Pane = typeof panes[number]
-type Workbook = Record<Pane, Values[]> & {
-  version: 1, as_of: string, spending_krw: number | null, concentration_bps: number | null,
-}
+import { csvChange, itemError, journalLimit, ledgerDiff, ledgerPanes as panes, referencedCount, rowKey, type Pane, type Quote, type Values, type Workbook } from './ledgerDraft'
+
 type Summary = {
   known_assets_krw: number, total_debt_krw: number, net_worth_krw: number | null, cash_months: number | null
   missing_valuations: string[]
@@ -145,14 +140,16 @@ function SummaryView({ summary }: { summary: Summary }) {
   </section>
 }
 
-function BookEditor({ book, change, formChanged, formDirty }: { book: Workbook, change: (book: Workbook) => void, formChanged: (dirty: boolean) => void, formDirty: boolean }) {
+function BookEditor({ book, change, formChanged, formDirty, published = [], errors = [] }: { book: Workbook, change: (book: Workbook) => void, formChanged: (dirty: boolean) => void, formDirty: boolean, published?: Values[], errors?: { path: (string | number)[], reason: string }[] }) {
   const [pane, setPane] = useState<Pane>('accounts')
-  const [editing, setEditing] = useState<number | 'new'>('new')
+  const [editing, setEditing] = useState('new')
+  const [formError, setFormError] = useState('')
+  const formFeedback = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (formError) { formFeedback.current?.focus(); formFeedback.current?.scrollIntoView?.({ block: 'center' }) } }, [formError])
   const fieldList = fields(pane, book)
-  const row = typeof editing === 'number' ? book[pane][editing] : undefined
+  const row = book[pane].find(item => rowKey(pane, item) === editing)
   const quote = typeof row?.quote === 'object' ? row.quote : null
   const quoteFields: Record<string, string | undefined> = { fx: quote?.krw_per_usd, fx_date: quote?.as_of, fx_source: quote?.source }
-  const selectedAsset = pane === 'deposits' ? 'asset_id' : 'id'
   const available = fieldList.every(field => field.optional || !field.options || field.options.length > 0)
   function discardForm() {
     if (formDirty && !window.confirm('편집 중인 항목의 입력을 버릴까요?')) return false
@@ -175,8 +172,13 @@ function BookEditor({ book, change, formChanged, formDirty }: { book: Workbook, 
       item.quote = rate ? { krw_per_usd: rate, as_of: String(form.get('fx_date')), source: String(form.get('fx_source')) } : null
     }
     if (pane === 'journal') item.version = Number(row?.version ?? 0) + 1
+    const fx = ['fx', 'fx_date', 'fx_source'].map(key => String(form.get(key) ?? '').trim())
+    if (pane === 'assets' && fx.some(Boolean) && (!fx.every(Boolean) || !Number.isFinite(Number(fx[0])) || Number(fx[0]) <= 0 || Number(fx[0]) > 999999.9999 || !/^\d+(\.\d{1,4})?$/.test(fx[0]))) return setFormError('quote: 환율·기준일·출처를 모두 입력하고 환율 범위와 소수 4자리를 확인하세요.')
+    const message = itemError(book, pane, item, row)
+    if (message) return setFormError(message)
+    setFormError('')
     const next = [...book[pane]]
-    if (typeof editing === 'number' && pane !== 'journal') next[editing] = item
+    if (row && pane !== 'journal') next[next.indexOf(row)] = item
     else next.push(item)
     change({ ...book, [pane]: next })
     setEditing('new')
@@ -185,17 +187,21 @@ function BookEditor({ book, change, formChanged, formDirty }: { book: Workbook, 
   }
   return <section className="panel hosted-panel">
     <h2>장부 항목</h2>
+    {formError && <p ref={formFeedback} tabIndex={-1} role="alert" className="error">{formError}</p>}
+    {pane === 'journal' && <p role="status">저널 잔여 {journalLimit - book.journal.length}/{journalLimit}개{book.journal.length >= journalLimit - 50 && ' · 한도에 가깝습니다. 미저장 초안 기록을 정리하세요.'}</p>}
     <label className="hosted-select">항목 종류<select aria-label="항목 종류" value={pane} onChange={event => { if (discardForm()) { setPane(event.target.value as Pane); setEditing('new') } }}>
       {panes.map(key => <option key={key} value={key}>{titles[key]}</option>)}
     </select></label>
     <ul className="hosted-records">{book[pane].map((item, index) => {
       const latest = !book[pane].slice(index + 1).some(other => other.id === item.id)
-      return <li key={String(item[selectedAsset]) + ':' + String(item.version ?? index)}>
+      return <li key={rowKey(pane, item)} className={errors.some(error => error.path.includes(pane) && error.path.includes(index)) ? 'invalid-row' : ''}>
         <strong>{String(item.name ?? item.title ?? book.assets.find(asset => asset.id === item.asset_id)?.name ?? '')}
-          {pane === 'journal' && ` · v${item.version}`}</strong>
+          {pane === 'journal' && ` · v${item.version}${item.restored_from ? ' · 복원 분기' : ''}`}</strong>
         <div className="row-actions">
-          {(pane !== 'journal' || latest) && <button onClick={() => { if (discardForm()) setEditing(index) }}>{pane === 'journal' ? '후속 기록' : '수정'}</button>}
-          {pane !== 'journal' && <button onClick={() => {
+          {(pane !== 'journal' || latest) && <button onClick={() => { if (discardForm()) setEditing(rowKey(pane, item)) }}>{pane === 'journal' ? '후속 기록' : '수정'}</button>}
+          {(pane !== 'journal' || (latest && !published.some(row => rowKey(pane, row) === rowKey(pane, item)))) && <button onClick={() => {
+            const references = referencedCount(book, pane, item)
+            if (references) return setFormError(`연결된 항목 ${references}개가 있어 제거할 수 없습니다. 연결을 먼저 해제하세요.`)
             if (!discardForm()) return
             change({ ...book, [pane]: book[pane].filter((_, position) => position !== index) })
             setEditing('new')
@@ -208,13 +214,14 @@ function BookEditor({ book, change, formChanged, formDirty }: { book: Workbook, 
         const value = quoteFields[field.name] ?? row?.[field.name]
         const fallback = field.type === 'date' && !field.optional ? book.as_of : field.name === 'monthly_contribution_krw' ? 0 : ''
         const initial = (value ?? fallback).toString()
-        return <label key={field.name}>{field.label}{field.options ? <select name={field.name} aria-label={field.label} defaultValue={initial}
+        const invalid = errors.some(error => error.path.includes(pane) && error.path.includes(book[pane].indexOf(row!)) && error.path.includes(field.name))
+        return <label key={field.name}>{field.label}{field.options ? <select aria-invalid={invalid} name={field.name} aria-label={field.label} defaultValue={initial}
           required={!field.optional}>
           <option value="">{field.optional ? '해당 없음' : '선택'}</option>
           {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select> : field.type === 'textarea' ? <textarea name={field.name} defaultValue={initial} required maxLength={2000} />
-          : <input name={field.name} type={field.type ?? 'text'} defaultValue={initial} required={!field.optional}
-            min={field.type === 'number' ? 0 : undefined} maxLength={field.type === 'url' ? 2048 : 120} />}</label>
+        </select> : field.type === 'textarea' ? <textarea aria-invalid={invalid} name={field.name} defaultValue={initial} required maxLength={2000} />
+          : <input aria-invalid={invalid} name={field.name} type={field.type ?? 'text'} defaultValue={initial} required={!field.optional}
+            min={field.type === 'number' ? 0 : undefined} max={field.type === 'number' ? (field.name.endsWith('_bps') ? 10000 : 100_000_000_000) : undefined} maxLength={field.type === 'url' ? 2048 : 120} />}</label>
       })}
       <button className="outlined">{row ? '초안에 수정 반영' : '초안에 추가'}</button>
       <button type="reset" onClick={event => { if (discardForm()) setEditing('new'); else event.preventDefault() }}>편집 취소</button>
@@ -229,6 +236,10 @@ function Ledger({ active }: { active: boolean }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [importAccount, setImportAccount] = useState('')
+  const [replaceCsv, setReplaceCsv] = useState(false)
+  const [conflict, setConflict] = useState<Saved>()
+  const [fieldErrors, setFieldErrors] = useState<{ path: (string | number)[], reason: string }[]>([])
+  const feedback = useRef<HTMLParagraphElement>(null)
   const [imported, setImported] = useState<Values[]>()
   const [restored, setRestored] = useState<Workbook>()
   const [undoBook, setUndoBook] = useState<Workbook>()
@@ -244,7 +255,12 @@ function Ledger({ active }: { active: boolean }) {
 
   function failure(reason: unknown) {
     setError(errorMessage(reason))
+    setFieldErrors(reason instanceof ApiError ? reason.errors : [])
   }
+  useEffect(() => {
+    if (active && (error || notice)) { feedback.current?.focus(); feedback.current?.scrollIntoView?.({ block: 'center' }) }
+  }, [active, error, notice])
+
   async function read() {
     setBusy(true)
     setError('')
@@ -259,6 +275,8 @@ function Ledger({ active }: { active: boolean }) {
       setUndoBook(undefined)
       setRestored(undefined)
       setImported(undefined)
+      setConflict(undefined)
+      setFieldErrors([])
       setNotice('')
     } catch (reason) { failure(reason) }
     finally { setBusy(false) }
@@ -275,8 +293,15 @@ function Ledger({ active }: { active: boolean }) {
       setSaved(next)
       setBook(next.workspace!)
       setBaseline(JSON.stringify(next.workspace))
-      notify?.('장부를 저장했습니다.')
-    } catch (reason) { failure(reason) }
+      setConflict(undefined)
+      setFieldErrors([])
+      setNotice('장부를 저장했습니다.')
+    } catch (reason) {
+      failure(reason)
+      if (reason instanceof ApiError && reason.status === 409) {
+        try { setConflict(await api<Saved>('/workspace')) } catch (next) { failure(next) }
+      }
+    }
     finally { setBusy(false) }
   }
 
@@ -289,7 +314,7 @@ function Ledger({ active }: { active: boolean }) {
     try {
       const limit = format === 'json' ? ledgerBytesLimit : csvBytesLimit
       if (file.size > limit) throw new Error('파일이 너무 큽니다. ' + sizeMessage(file.size, limit))
-      const text = await file.text()
+      const text = format === 'csv' ? decodeLedgerCsv(await file.arrayBuffer()) : await file.text()
       if (format === 'csv') {
         if (!book.accounts.some(row => row.id === importAccount)) throw new Error('먼저 가져올 계좌를 선택하세요.')
         setImported(await parseLedgerCsv(text, importAccount, book.as_of))
@@ -308,11 +333,37 @@ function Ledger({ active }: { active: boolean }) {
     } finally { setBusy(false) }
   }
 
+  async function applyDraft(draft: Workbook, merge: boolean) {
+    if (!book || !saved) return
+    setBusy(true); setError('')
+    try {
+      let next = draft
+      if (merge) {
+        const result = await api<{ workspace: Workbook, current: Saved, forks: { source_id: string, restored_id: string }[] }>('/workspace/merge-journal', 'POST', { revision: saved.revision, workspace: draft })
+        next = result.workspace
+        setSaved(result.current); setBaseline(JSON.stringify(result.current.workspace ?? blankWorkbook()))
+        setNotice(`기존 저널을 보존하고 복원 분기 ${result.forks.length}개를 병합했습니다. 내용을 확인한 뒤 저장하세요.`)
+      }
+      setUndoBook(book); setBook(next); setRestored(undefined); setImported(undefined); setImportAccount(''); setEditorKey(key => key + 1); setConflict(undefined)
+    } catch (reason) { failure(reason) }
+    finally { setBusy(false) }
+  }
+  async function applyCsv() {
+    if (!book || !imported || !saved) return
+    const next = csvChange(book, imported, importAccount, replaceCsv).book
+    if (jsonBytes({ revision: saved.revision, workspace: next }) > ledgerBytesLimit) return setError('CSV 적용 후 장부가 저장 크기 상한을 넘습니다.')
+    setBusy(true); setError('')
+    try {
+      const result = await api<{ workspace: Workbook }>('/workspace/validate', 'POST', { revision: saved.revision, workspace: next })
+      setUndoBook(book); setBook(result.workspace); setImported(undefined); setEditorKey(key => key + 1)
+    } catch (reason) { failure(reason) }
+    finally { setBusy(false) }
+  }
+
   return <main className="shell hosted-shell">
     <h1>내 장부</h1>
     {dirty && <p role="status">장부 · 저장되지 않은 변경이 있습니다.{formDirty && ' 편집 중인 항목을 초안에 반영하거나 편집을 취소하세요.'}</p>}
-    {error && <p className="error" role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {(error || notice) && <p ref={feedback} tabIndex={-1} className={error ? 'error' : ''} role={error ? 'alert' : 'status'}>{error || notice}</p>}
     {saved?.summary && <SummaryView summary={saved.summary} />}
     {book ? <fieldset className="hosted-book" disabled={busy}>
       <div className="panel hosted-panel hosted-settings">
@@ -322,7 +373,7 @@ function Ledger({ active }: { active: boolean }) {
         <label>집중 비중 기준 (bp)<input type="number" min={0} max={10000} value={book.concentration_bps ?? ''}
           onChange={event => setBook({ ...book, concentration_bps: event.target.value ? event.target.valueAsNumber : null })} /></label>
       </div>
-      <BookEditor key={editorKey} book={book} change={setBook} formChanged={setFormDirty} formDirty={formDirty} />
+      <BookEditor key={editorKey} book={book} change={setBook} formChanged={setFormDirty} formDirty={formDirty} published={saved?.workspace?.journal} errors={fieldErrors} />
       <section className="panel hosted-panel">
         <h2>장부 파일 가져오기</h2>
         <p>JSON 백업은 계정 서버에서 형식과 연결을 검증합니다. 검증은 저장하지 않으며, 초안에 적용한 뒤 장부 저장을 눌러야 계정에 반영됩니다.</p>
@@ -344,23 +395,21 @@ function Ledger({ active }: { active: boolean }) {
           }} /></label>
         </div>
         {imported && <div className="row-actions">
-          <p>자산 {imported.length}행 · 달러 행은 환율을 별도로 확인하세요.</p>
+          <p>자산 {imported.length}행 · 신규 {csvChange(book, imported, importAccount).added} · 교체 {csvChange(book, imported, importAccount).replaced} · CSV에서 사라진 관리 행 {csvChange(book, imported, importAccount).absent} · 환율 제거 {csvChange(book, imported, importAccount).lostQuotes}개</p>
+          <ul>{imported.map(row => <li key={String(row.id)}>{book.assets.some(old => old.id === row.id) ? '교체' : '신규'} · {String(row.name)} · {String(row.currency)} {Number(row.minor_value).toLocaleString('ko-KR')} 최소 단위</li>)}</ul>
+          <ul>{book.assets.filter(row => row.account_id === importAccount && row.csv_code && !imported.some(next => next.id === row.id)).map(row => <li key={String(row.id)}>사라짐 · {String(row.name)} · {Number(row.minor_value).toLocaleString('ko-KR')} 최소 단위</li>)}</ul>
+          <label><input type="checkbox" checked={replaceCsv} onChange={event => setReplaceCsv(event.target.checked)} />이 계좌의 CSV 관리 자산 전체 교체 (사라진 관리 행 제거)</label>
+          <p>기존 버킷·유효한 달러 환율을 유지합니다. CSV 관리 표시가 없는 예전 행은 보존합니다. 제거될 환율과 사라진 행을 확인하세요.</p>
           <button className="outlined" disabled={formDirty} onClick={() => {
-            const values = new Map(book.assets.map(asset => [asset.id, asset]))
-            for (const asset of imported) {
-              const old = values.get(asset.id)
-              values.set(asset.id, old ? { ...asset, bucket_id: old.bucket_id } : asset)
-            }
-            setBook({ ...book, assets: [...values.values()] }); setImported(undefined)
+            void applyCsv()
           }}>CSV를 초안에 적용</button>
           <button onClick={() => setImported(undefined)}>취소</button>
         </div>}
         {restored && <div className="row-actions">
           <p>기준일 {restored.as_of} · {panes.map(pane => `${titles[pane]} ${restored[pane].length}개`).join(' · ')} · 저널 {restored.journal.length ? '포함' : '없음'} · 현재 장부 초안을 교체합니다.</p>
-          {journalConflict && <p role="alert" className="error">서버의 기존 저널 이력과 다릅니다. 구버전·분기 백업은 적용해도 현재 저장 경로에서 409로 거부됩니다. 저장 이력을 보존한 백업을 사용하세요.</p>}
+          {journalConflict && <p role="alert" className="error">서버의 기존 저널 이력과 다릅니다. 기존 경로는 409로 거부되므로 적용 시 저장 이력을 보존하고 갈라진 이력을 새 분기로 병합합니다.</p>}
           <button className="outlined" disabled={formDirty} onClick={() => {
-            if (!window.confirm('현재 초안을 백업으로 교체할까요? 교체 전 초안은 되돌릴 수 있습니다.')) return
-            setUndoBook(book); setBook(restored); setRestored(undefined); setImportAccount(''); setEditorKey(key => key + 1)
+            if (window.confirm('현재 초안을 백업으로 교체할까요? 기존 저널은 보존하며 분기 기록을 병합합니다.')) void applyDraft(restored, journalConflict)
           }}>백업을 초안에 적용</button>
           <button onClick={() => setRestored(undefined)}>취소</button>
         </div>}
@@ -370,6 +419,12 @@ function Ledger({ active }: { active: boolean }) {
         setBook(undoBook); setUndoBook(undefined); setEditorKey(key => key + 1); setNotice('백업 적용 전 초안을 복원했습니다.')
       }}>백업 적용 되돌리기</button>}
       <p role={oversized ? 'alert' : undefined} className={oversized ? 'error' : undefined}>장부 저장 크기 · {sizeMessage(requestBytes, ledgerBytesLimit)}{oversized && ' · 허용 크기를 초과하여 저장할 수 없습니다.'}</p>
+      {conflict && <section className="panel hosted-panel" aria-label="장부 충돌 복구">
+        <h2>최신 저장본과 내 초안의 차이</h2>
+        <p>내 초안은 그대로 보존했습니다. 먼저 파일로 내보내고, 최신본 위에 재적용할지 확인하세요. 동일 항목은 내 초안의 값으로 교체합니다.</p>
+        {conflict.workspace && <ul>{ledgerDiff(conflict.workspace, book).map(row => <li key={row.pane}>{titles[row.pane]} · 신규 {row.added} · 변경 {row.changed} · 제거 {row.removed}</li>)}</ul>}
+        <button disabled={formDirty} onClick={() => { if (window.confirm('차이를 확인했으며 최신 저장본 위에 내 초안을 재적용할까요? 기존 저널은 보존합니다.')) void applyDraft(book, true) }}>최신본 위에 내 초안 재적용</button>
+      </section>}
       <div className="row-actions hosted-actions">
         <button className="primary" disabled={formDirty || oversized} onClick={save}>장부 저장</button>
         <button className="outlined" onClick={() => { if (!dirty || window.confirm('저장되지 않은 변경을 버리고 서버에 저장된 장부로 다시 읽을까요?')) void read() }}>저장본 다시 읽기</button>

@@ -6,14 +6,28 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, HttpUrl, StringConstraints, ValidationError, model_validator
+import re
+
+from pydantic import BeforeValidator, Field, HttpUrl, StringConstraints, ValidationError, model_validator
 
 from .hosted_auth import Input
 
 Money = Annotated[int, Field(strict=True, ge=0, le=100_000_000_000)]
 BasisPoints = Annotated[int, Field(strict=True, ge=0, le=10_000)]
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000)]
+def clean_text(value: str):
+    if isinstance(value, str) and re.search(r"[\x00-\x1f\x7f-\x9f]", value):
+        raise ValueError("제어문자는 사용할 수 없습니다.")
+    return value
+
+
+def clean_note(value: str):
+    if isinstance(value, str) and re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", value):
+        raise ValueError("줄바꿈·탭 이외의 제어문자는 사용할 수 없습니다.")
+    return value
+
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), BeforeValidator(clean_text)]
+Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000), BeforeValidator(clean_note)]
 AccountType = Literal["general", "isa", "pension", "irp", "dc", "youth_savings", "housing", "tax_free"]
 AssetType = Literal["cash", "deposit", "bond", "equity", "fund", "pension", "alternative", "property", "insurance"]
 
@@ -48,6 +62,7 @@ class Quote(Input):
 
 class Asset(Input):
     id: UUID
+    csv_code: Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9._-]{0,39}$")] | None = None
     account_id: UUID
     bucket_id: UUID | None = None
     name: Text
@@ -134,6 +149,7 @@ class Deposit(Input):
 
 class JournalEntry(Input):
     id: UUID
+    restored_from: UUID | None = None
     version: Annotated[int, Field(strict=True, ge=1, le=200)]
     title: Text
     hypothesis: Note
@@ -151,7 +167,7 @@ class Workspace(Input):
     assets: list[Asset] = Field(default_factory=list, max_length=200)
     liabilities: list[Liability] = Field(default_factory=list, max_length=100)
     deposits: list[Deposit] = Field(default_factory=list, max_length=100)
-    journal: list[JournalEntry] = Field(default_factory=list, max_length=100)
+    journal: list[JournalEntry] = Field(default_factory=list, max_length=500)
     spending_krw: Money | None = None
     concentration_bps: BasisPoints | None = None
 
@@ -170,7 +186,13 @@ class Workspace(Input):
         keyed(self.liabilities)
         if any(account.opened > self.as_of for account in self.accounts):
             raise ValueError("계좌 개설일은 장부 기준일 이하여야 합니다.")
+        codes = set()
         for index, asset in enumerate(self.assets):
+            if asset.csv_code:
+                code_key = (asset.account_id, asset.csv_code)
+                if code_key in codes:
+                    invalid_reference(("assets", index, "csv_code"), "계좌 안의 CSV 코드가 중복됩니다.")
+                codes.add(code_key)
             account = accounts.get(asset.account_id)
             if not account or not account.opened <= asset.valuation_date <= self.as_of:
                 invalid_reference(("assets", index, "account_id" if not account else "valuation_date"), "보유 자산의 계좌와 평가일을 확인하세요.")

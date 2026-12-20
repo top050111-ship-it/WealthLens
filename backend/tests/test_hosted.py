@@ -210,13 +210,13 @@ def test_ledger_size_bound_and_frontend_contract():
     assert schema["$defs"]["Account"]["properties"]["name"]["maxLength"] == 120
     assert schema["$defs"]["JournalEntry"]["properties"]["hypothesis"]["maxLength"] == 2000
     assert schema["$defs"]["Quote"]["properties"]["source"]["maxLength"] == 2083
-    assert conservative_bound() == 3_670_829
-    assert conservative_bound() < LEDGER_BODY_LIMIT == 4 * 1024 * 1024
+    assert conservative_bound() == 14_499_529
+    assert conservative_bound() < LEDGER_BODY_LIMIT == 16 * 1024 * 1024
     frontend = (Path(__file__).resolve().parents[2] / "frontend/src/ledgerBackup.ts").read_text()
-    assert "export const ledgerBytesLimit = 4 * 1024 * 1024" in frontend
+    assert "export const ledgerBytesLimit = 16 * 1024 * 1024" in frontend
 
 
-@pytest.mark.parametrize("character", ["한", "😀", "\x01"])
+@pytest.mark.parametrize("character", ["한", "😀", '"'])
 def test_postgresql_max_ledger_backup_roundtrip(hosted_database, character):
     import json
     from app.hosted_boundary import LEDGER_BODY_LIMIT
@@ -267,3 +267,41 @@ def test_postgresql_backup_validation_errors_and_journal_warning(hosted_database
         assert too_large.status_code == 413
         assert too_large.json()["limit_bytes"] == LEDGER_BODY_LIMIT
         assert too_large.json()["received_bytes"] == LEDGER_BODY_LIMIT + 1
+
+
+def test_postgresql_journal_restore_preserves_published_history(hosted_database):
+    import copy
+    client = activate(hosted_database, "restore@example.org")
+    data = workbook()
+    first = client.put("/api/v1/workspace", headers=WRITE, json={"revision": None, "workspace": data}).json()
+    branched = copy.deepcopy(first["workspace"])
+    branched["journal"][0]["hypothesis"] = "합성 분기 기록"
+    data["journal"].append(dict(data["journal"][0], version=2, conclusion="supported"))
+    latest = client.put("/api/v1/workspace", headers=WRITE, json={"revision": first["revision"], "workspace": data}).json()
+    result = client.post("/api/v1/workspace/merge-journal", headers=WRITE, json={"revision": first["revision"], "workspace": branched})
+    assert result.status_code == 200, result.text
+    merged = result.json()
+    assert merged["current"] == latest
+    assert len(merged["forks"]) == 1
+    assert merged["workspace"]["journal"][:2] == latest["workspace"]["journal"]
+    branch = merged["workspace"]["journal"][-1]
+    assert branch["restored_from"] == first["workspace"]["journal"][0]["id"]
+    assert branch["hypothesis"] == "합성 분기 기록" and branch["id"] != branch["restored_from"]
+    assert client.get("/api/v1/workspace").json() == latest
+    saved = client.put("/api/v1/workspace", headers=WRITE, json={"revision": latest["revision"], "workspace": merged["workspace"]})
+    assert saved.status_code == 200
+    # Restoring an older matching prefix retains all newer published records.
+    older = client.post("/api/v1/workspace/merge-journal", headers=WRITE, json={"revision": first["revision"], "workspace": first["workspace"]}).json()
+    assert older["workspace"]["journal"] == saved.json()["workspace"]["journal"]
+
+
+@pytest.mark.parametrize("section,field", [("accounts", "name"), ("journal", "hypothesis")])
+def test_control_characters_are_validation_errors_not_database_errors(hosted_database, section, field):
+    client = activate(hosted_database, "control@example.org")
+    data = workbook()
+    data[section][0][field] = "합성\0값"
+    for endpoint, method in (("/api/v1/workspace", "PUT"), ("/api/v1/workspace/validate", "POST")):
+        response = client.request(method, endpoint, headers=WRITE, json={"revision": None, "workspace": data})
+        assert response.status_code == 422
+        assert response.json()["errors"][0]["path"] == ["body", "workspace", section, 0, field]
+        assert "합성" not in response.text and "input" not in response.text
