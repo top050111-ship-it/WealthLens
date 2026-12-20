@@ -5,6 +5,11 @@ from starlette.responses import JSONResponse
 
 from .hosted_db import hosted_config
 
+# See frontend/src/ledgerBackup.ts and docs/draft-and-size-limits.md.
+# Increase only the bounded ledger write/validation routes; other requests stay at 256 KiB.
+LEDGER_BODY_LIMIT = 4 * 1024 * 1024
+DEFAULT_BODY_LIMIT = 262_144
+
 
 def hosted_path(path: str) -> bool:
     return path == "/api/profile" or path.startswith("/api/v1/")
@@ -36,13 +41,18 @@ class HostedBoundary:
                     or headers.getlist("content-type") != ["application/json"]):
                 return await JSONResponse({"detail": "쓰기 요청을 확인할 수 없습니다."}, status_code=403)(scope, receive, send_private)
             data = bytearray()
+            maximum = LEDGER_BODY_LIMIT if (scope["method"], scope["path"]) in {
+                ("PUT", "/api/v1/workspace"), ("POST", "/api/v1/workspace/validate"),
+            } else DEFAULT_BODY_LIMIT
             while True:
                 message = await receive()
                 if message["type"] == "http.disconnect":
                     return
                 chunk = message.get("body", b"")
-                if len(data) + len(chunk) > 262_144:
-                    return await JSONResponse({"detail": "요청 본문이 너무 큽니다."}, status_code=413)(scope, receive, send_private)
+                if len(data) + len(chunk) > maximum:
+                    current = len(data) + len(chunk)
+                    return await JSONResponse({"detail": f"요청 본문이 너무 큽니다. 현재 수신 {current:,}B / 허용 {maximum:,}B",
+                                               "limit_bytes": maximum, "received_bytes": current}, status_code=413)(scope, receive, send_private)
                 data.extend(chunk)
                 if not message.get("more_body", False):
                     break

@@ -39,6 +39,11 @@ app.include_router(web_router)
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, error: RequestValidationError):
     if hosted_path(request.url.path):
+        if request.url.path == "/api/v1/workspace/validate":
+            # Only locations and reasons leave this dry-run endpoint, never inputs or ctx.
+            return JSONResponse({"detail": "장부 백업 검증에 실패했습니다.", "errors": [
+                {"path": list(item["loc"]), "reason": item["msg"]} for item in error.errors()
+            ]}, status_code=422)
         return JSONResponse({"detail": "입력 형식을 확인하세요."}, status_code=422)
     return await request_validation_exception_handler(request, error)
 

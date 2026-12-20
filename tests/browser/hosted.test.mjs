@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { maximalWorkbook } from '../fixtures/maxLedger.mjs'
 import { chromium } from 'playwright-core'
 
 const origin = process.env.WEALTHLENS_HOSTED_E2E_ORIGIN
@@ -46,6 +48,36 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
   }
   await button('장부 저장').click()
   await page.getByText('10,500,500원', { exact: true }).first().waitFor()
+
+  // Maximum-cardinality Korean ledger: validate, save, export the actual browser
+  // backup, re-import it, and save again against the same journal history.
+  const maximum = Buffer.from(JSON.stringify(maximalWorkbook()))
+  assert.equal(maximum.length, 2_004_065)
+  await page.getByLabel('장부 JSON 백업').setInputFiles({ name: 'synthetic-max.json', mimeType: 'application/json', buffer: maximum })
+  await page.getByText(/기준일 9999-12-31 · 계좌 100개 · 자산 200개/).waitFor()
+  page.once('dialog', dialog => dialog.accept())
+  await button('백업을 초안에 적용').click()
+  let persisted = page.waitForResponse(response => response.url().endsWith('/api/v1/workspace') && response.request().method() === 'PUT')
+  await button('장부 저장').click()
+  assert.equal((await persisted).status(), 200)
+  await page.getByRole('button', { name: '장부', exact: true }).waitFor()
+  const plainDownload = page.waitForEvent('download')
+  page.once('dialog', dialog => dialog.accept())
+  await button('장부 파일 내려받기').click()
+  const plain = await plainDownload
+  const exported = await readFile(await plain.path())
+  assert.equal(exported.length, 2_004_065)
+  assert.equal(exported.includes(10), false) // Compact JSON, no indentation/newlines.
+  assert.deepEqual(JSON.parse(exported), maximalWorkbook())
+  await page.getByLabel('장부 JSON 백업').setInputFiles({ name: 'synthetic-export.json', mimeType: 'application/json', buffer: exported })
+  await button('백업을 초안에 적용').waitFor()
+  assert.equal(await page.getByText(/409로 거부됩니다/).count(), 0)
+  page.once('dialog', dialog => dialog.accept())
+  await button('백업을 초안에 적용').click()
+  persisted = page.waitForResponse(response => response.url().endsWith('/api/v1/workspace') && response.request().method() === 'PUT')
+  await button('장부 저장').click()
+  assert.equal((await persisted).status(), 200)
+  await page.getByRole('button', { name: '장부', exact: true }).waitFor()
 
   await button('은퇴 계산기').click()
   await page.getByRole('heading', { name: '나이별 자산 전망' }).waitFor()

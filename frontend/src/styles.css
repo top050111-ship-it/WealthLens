@@ -360,3 +360,6 @@ footer { padding: 32px 0 45px; justify-content: center; }
   .symbol { height: 24px; width: 24px; }
   .symbol svg { width: 16px; }
 }
+/* Mounted hosted screens retain drafts; hidden screens must never override this with display:grid. */
+[hidden] { display: none !important; }
+.error { white-space: pre-line; }

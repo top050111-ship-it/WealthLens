@@ -1,3 +1,4 @@
+import { useHostedStatus } from './hostedState'
 import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeftRight, BookOpen, Bookmark, ChartNoAxesCombined, ChartSpline, Check,
@@ -144,7 +145,7 @@ function Dashboard({ plan, update, basis, showMethod, investment, openPortfolio,
   </div>
 }
 
-export default function App({ hosted = false }: { hosted?: boolean }) {
+export default function App({ hosted = false, active = true }: { hosted?: boolean, active?: boolean }) {
   const [tab, setTab] = useState<Tab>('design')
   const [saved, setSaved] = useState<SavedPortfolio>({ portfolio: emptyPortfolio, linked: false })
   const portfolioInvestment = useMemo(() => investmentFor(saved.portfolio), [saved.portfolio])
@@ -157,6 +158,11 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [basis, setBasis] = useState<Basis>('real')
   const [modal, setModal] = useState<'save' | 'account' | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const signature = JSON.stringify({ plan, saved })
+  const [baseline, setBaseline] = useState(signature)
+  const [accountBusy, setAccountBusy] = useState(false)
+  const dirty = signature !== baseline
+  const notify = useHostedStatus('retirement', hosted && dirty, accountBusy)
   const isExample = !investment && JSON.stringify(plan) === JSON.stringify(example)
   function navigate(index: Tab) {
     setTab(index)
@@ -188,6 +194,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
         </div>
       </div>
     </header>
+    {hosted && dirty && <p className="shell" role="status">은퇴 계산기 · 저장되지 않은 변경이 있습니다.</p>}
     <main className="shell">
       <div className="page-top">
         <div>
@@ -209,7 +216,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       {tab === 'design' && <Dashboard plan={plan} update={update} basis={basis} showMethod={() => navigate('method')}
         investment={investment} openPortfolio={() => navigate('portfolio')}
         detach={() => changePortfolio({ ...saved, linked: false })} />}
-      {tab === 'portfolio' && <PortfolioView plan={plan} basis={basis} saved={saved}
+      {tab === 'portfolio' && <PortfolioView active={active} plan={plan} basis={basis} saved={saved}
         investment={portfolioInvestment} change={changePortfolio}
         apply={() => { changePortfolio({ ...saved, linked: true }); navigate('design') }} />}
       {tab === 'compare' && <Compare plan={plan} basis={basis} investment={investment}
@@ -217,7 +224,9 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       {tab === 'method' && <Method />}
     </main>
     <footer className="shell"><LockKeyhole size={15} />직접 저장할 때만 암호화된 계획을 전송합니다.</footer>
-    {modal && <Account hosted={hosted} intent={modal} plan={plan} savedPortfolio={saved} onClose={() => setModal(null)}
-      onLoad={(p, holdings) => { setPlan(p); setSaved(holdings); setLoaded(true); setModal(null); navigate('design') }} />}
+    {modal && <Account hosted={hosted} active={active} intent={modal} plan={plan} savedPortfolio={saved} onClose={() => setModal(null)}
+      busyChanged={setAccountBusy} onSaved={() => { setBaseline(signature); notify?.('은퇴 계획을 암호화해 저장했습니다.') }} onDeleted={() => setBaseline('')}
+      confirmReplace={hosted ? () => !dirty || window.confirm('저장되지 않은 은퇴 계획과 포트폴리오를 교체할까요?') : undefined}
+      onLoad={(p, holdings, persisted) => { setPlan(p); setSaved(holdings); if (persisted) setBaseline(JSON.stringify({ plan: p, saved: holdings })); setLoaded(true); setModal(null); navigate('design') }} />}
   </>
 }

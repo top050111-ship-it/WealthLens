@@ -46,7 +46,10 @@ def activate(cfg, email):
     cookie = result.headers["set-cookie"].lower()
     assert "__host-wealthlens_session" in cookie
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
-    assert client.get("/api/v1/auth/session").json() == {"email": email}
+    session_info = client.get("/api/v1/auth/session").json()
+    assert session_info["email"] == email
+    assert session_info["owner_id"]
+    assert session_info["expires_at"]
     assert client.post("/api/v1/auth/activate", headers=WRITE, json={"password": PASSWORD, "code": code}).status_code == 400
     return client
 
@@ -193,3 +196,74 @@ def test_postgresql_jobs_are_cached_and_owner_scoped(hosted_database):
     assert result["result"]["goal"]["reached_paths"] == 1000
     assert a.post("/api/v1/forecasts", headers=WRITE, json=data).json() == result
     assert b.post("/api/v1/forecasts", headers=WRITE, json=data).json()["id"] != pending["id"]
+
+
+def test_ledger_size_bound_and_frontend_contract():
+    from pathlib import Path
+    from app.hosted_boundary import LEDGER_BODY_LIMIT
+    from max_ledger import conservative_bound
+    from max_ledger import maximal_workbook
+    schema = Workspace.model_json_schema()
+    maximum = maximal_workbook()
+    for field in ("accounts", "assets", "buckets", "liabilities", "deposits", "journal"):
+        assert schema["properties"][field]["maxItems"] == len(maximum[field])
+    assert schema["$defs"]["Account"]["properties"]["name"]["maxLength"] == 120
+    assert schema["$defs"]["JournalEntry"]["properties"]["hypothesis"]["maxLength"] == 2000
+    assert schema["$defs"]["Quote"]["properties"]["source"]["maxLength"] == 2083
+    assert conservative_bound() == 3_670_829
+    assert conservative_bound() < LEDGER_BODY_LIMIT == 4 * 1024 * 1024
+    frontend = (Path(__file__).resolve().parents[2] / "frontend/src/ledgerBackup.ts").read_text()
+    assert "export const ledgerBytesLimit = 4 * 1024 * 1024" in frontend
+
+
+@pytest.mark.parametrize("character", ["한", "😀", "\x01"])
+def test_postgresql_max_ledger_backup_roundtrip(hosted_database, character):
+    import json
+    from app.hosted_boundary import LEDGER_BODY_LIMIT
+    from max_ledger import maximal_workbook
+    client = activate(hosted_database, "max-ledger@example.org")
+    first = client.put("/api/v1/workspace", headers=WRITE, json={"revision": None, "workspace": maximal_workbook(character)})
+    assert first.status_code == 200, first.text[:500]
+    saved = first.json()
+    exported = json.dumps(saved["workspace"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    assert len(exported) > 262_144
+    payload = json.dumps({"revision": saved["revision"], "workspace": json.loads(exported)}, ensure_ascii=False, separators=(",", ":"))
+    assert len(payload.encode("utf-8")) < LEDGER_BODY_LIMIT
+    check = client.post("/api/v1/workspace/validate", headers=WRITE | {"Content-Type": "application/json"}, content=payload)
+    assert check.status_code == 200 and not check.json()["journal_conflict"]
+    assert client.get("/api/v1/workspace").json() == saved  # Dry-run never writes.
+    again = client.put("/api/v1/workspace", headers=WRITE, json={"revision": saved["revision"], "workspace": check.json()["workspace"]})
+    assert again.status_code == 200
+    assert again.json()["workspace"] == saved["workspace"]
+
+
+def test_postgresql_backup_validation_errors_and_journal_warning(hosted_database):
+    import copy
+    from app.hosted_boundary import LEDGER_BODY_LIMIT
+    client = activate(hosted_database, "validation@example.org")
+    data = workbook()
+    saved = client.put("/api/v1/workspace", headers=WRITE, json={"revision": None, "workspace": data}).json()
+    for field, edit, path in (
+        ("assets", lambda rows: rows[0].update(minor_value="private-invalid-value"), ["workspace", "assets", 0, "minor_value"]),
+        ("assets", lambda rows: rows[0].update(account_id=str(uuid4())), ["workspace", "assets", 0, "account_id"]),
+        ("accounts", lambda rows: rows.append(rows[0]), ["workspace", "accounts", 1, "id"]),
+        ("accounts", lambda rows: rows[0].update(opened="bad-private-date"), ["workspace", "accounts", 0, "opened"]),
+    ):
+        invalid = copy.deepcopy(data)
+        edit(invalid[field])
+        result = client.post("/api/v1/workspace/validate", headers=WRITE, json={"revision": saved["revision"], "workspace": invalid})
+        assert result.status_code == 422, result.text
+        assert result.json()["errors"][0]["path"] == ["body", *path]
+        assert "private" not in result.text and '"input"' not in result.text and '"ctx"' not in result.text
+    old = client.post("/api/v1/workspace/validate", headers=WRITE, json={"revision": saved["revision"], "workspace": dict(data, journal=[])})
+    assert old.status_code == 200 and old.json()["journal_conflict"]
+    assert client.get("/api/v1/workspace").json() == saved
+    other = activate(hosted_database, "validation-other@example.org")
+    assert not other.post("/api/v1/workspace/validate", headers=WRITE, json={"revision": None, "workspace": dict(data, journal=[])}).json()["journal_conflict"]
+    assert client.post("/api/v1/workspace/validate", json={"revision": None, "workspace": data}).status_code == 403
+    assert TestClient(app, base_url=ORIGIN).post("/api/v1/workspace/validate", headers=WRITE, json={"revision": None, "workspace": data}).status_code == 401
+    for endpoint, method in (("/api/v1/workspace", "PUT"), ("/api/v1/workspace/validate", "POST")):
+        too_large = client.request(method, endpoint, headers=WRITE | {"Content-Type": "application/json"}, content=b" " * (LEDGER_BODY_LIMIT + 1))
+        assert too_large.status_code == 413
+        assert too_large.json()["limit_bytes"] == LEDGER_BODY_LIMIT
+        assert too_large.json()["received_bytes"] == LEDGER_BODY_LIMIT + 1

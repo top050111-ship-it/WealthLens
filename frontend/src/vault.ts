@@ -1,5 +1,6 @@
 import { modelVersion, validPlan, type Plan } from './model'
 import { validSavedPortfolio, type SavedPortfolio } from './portfolio'
+import { sessionExpired } from './hostedState'
 
 export type Profile = {
   revision: string, updatedAt: number, ciphertext: string | null, portfolioCiphertext?: string | null
@@ -11,7 +12,7 @@ export async function requestProfile(method = 'GET', body?: object): Promise<Pro
     headers: { 'Content-Type': 'application/json', 'X-WealthLens': 'profile' },
     body: body ? JSON.stringify(body) : undefined,
   })
-  if (response.status === 401) throw new Error('signin')
+  if (response.status === 401) { sessionExpired(); throw new Error('signin') }
   if (response.status === 409) throw new Error('changed')
   if (!response.ok) throw new Error('unavailable')
   return (await response.json()).profile

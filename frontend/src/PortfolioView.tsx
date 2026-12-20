@@ -9,6 +9,7 @@ import {
   type Portfolio, type SavedPortfolio, type SnapshotSource,
 } from './portfolio'
 import { useForecast } from './useForecast'
+import { useHostedStatus } from './hostedState'
 
 const won = (value: number) => value.toLocaleString('ko-KR') + '원'
 const weight = (value: number, total: number) => (100 * value / total).toFixed(1) + '%'
@@ -39,17 +40,24 @@ function Rate({ label, name, value, range }: {
     step="0.1" defaultValue={value} /></label>
 }
 
-function Editor({ edit, portfolio, close, commit }: {
+function Editor({ edit, portfolio, close, commit, active }: {
   edit: Edit, portfolio: Portfolio, close: () => void, commit: (portfolio: Portfolio) => void
+  active: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [error, setError] = useState('')
+  const [dirty, setDirty] = useState(false)
+  useHostedStatus('retirement-editor', dirty, false)
+  function dismiss() {
+    if (!dirty || window.confirm('편집 중인 포트폴리오 입력을 버릴까요?')) close()
+  }
   const row = typeof edit === 'object' ? edit : undefined
   useEffect(() => {
     const dialog = ref.current!
-    dialog.showModal()
+    if (active) dialog.showModal()
+    else dialog.close()
     return () => dialog.close()
-  }, [])
+  }, [active])
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -78,12 +86,13 @@ function Editor({ edit, portfolio, close, commit }: {
   }
 
   return <dialog ref={ref} className="modal holdings-editor" aria-labelledby="edit-title"
-    onCancel={event => { event.preventDefault(); close() }}>
+    onCancel={event => { event.preventDefault(); dismiss() }}>
     <div className="section-title">
       <h2 id="edit-title">{edit === 'settings' ? '현금과 상관관계' : row ? '종목 수정' : '종목 추가'}</h2>
-      <button className="close" onClick={close} aria-label="닫기"><X /></button>
+      <button className="close" onClick={dismiss} aria-label="닫기"><X /></button>
     </div>
-    <form onSubmit={submit} autoComplete="off">
+    {dirty && <p role="status">저장되지 않은 포트폴리오 입력이 있습니다.</p>}
+    <form onSubmit={submit} autoComplete="off" onChange={() => setDirty(true)}>
       {edit === 'settings' ? <>
         <label>보유 현금 (원)<input name="cash" type="number" inputMode="numeric" required
           defaultValue={portfolio.cashKrw} min={0} max={maxValueKrw} /></label>
@@ -198,9 +207,10 @@ function Outlook({ plan, basis, investment, linked, apply }: {
   </section>
 }
 
-export default function PortfolioView({ saved, change, investment, plan, basis, apply }: {
+export default function PortfolioView({ saved, change, investment, plan, basis, apply, active = true }: {
   saved: SavedPortfolio, change: (value: SavedPortfolio) => void, investment?: Investment,
   plan: Plan, basis: Basis, apply: () => void
+  active?: boolean
 }) {
   const [edit, setEdit] = useState<Edit>()
   const { portfolio, linked } = saved
@@ -268,6 +278,6 @@ export default function PortfolioView({ saved, change, investment, plan, basis, 
       </section>}
     </div>
     {holdings.length > 0 && <HistoricalRiskPreview portfolio={portfolio} />}
-    {edit && <Editor edit={edit} portfolio={portfolio} close={() => setEdit(undefined)} commit={commit} />}
+    {edit && <Editor active={active} edit={edit} portfolio={portfolio} close={() => setEdit(undefined)} commit={commit} />}
   </div>
 }

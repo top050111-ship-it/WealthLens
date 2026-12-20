@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import HostedWorkspace from './HostedWorkspace'
+import HostedForecast from './HostedForecast'
+import { ledgerBytesLimit } from './ledgerBackup'
+
+const session = { email: 'synthetic@example.org', owner_id: 'synthetic-owner', expires_at: '2099-01-01T00:00:00Z' }
+const blank = () => ({ version: 1, as_of: '2026-12-20', spending_krw: null, concentration_bps: null,
+  accounts: [], assets: [], buckets: [], liabilities: [], deposits: [], journal: [] })
+let saved: { revision: string | null, workspace: ReturnType<typeof blank> | null, summary: null }
+let override: (url: string, method: string, body: string) => Response | Promise<Response> | undefined
+let requests: { url: string, method: string, body: string }[]
+beforeEach(() => {
+  saved = { revision: null, workspace: null, summary: null }; override = () => undefined; requests = []
+  vi.stubGlobal('Worker', class { postMessage() {} terminate() {} })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  window.scrollTo = vi.fn()
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    const method = options.method ?? 'GET', body = String(options.body ?? '')
+    requests.push({ url, method, body })
+    const response = override(url, method, body)
+    if (response) return response
+    if (url.endsWith('/auth/session')) return Response.json(session)
+    if (url.endsWith('/auth/login')) return Response.json({ email: session.email })
+    if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
+    if (url.endsWith('/workspace')) {
+      if (method === 'PUT') saved = { revision: 'saved', workspace: JSON.parse(body).workspace, summary: null }
+      return Response.json(saved)
+    }
+    if (url.endsWith('/workspace/validate')) return Response.json({ workspace: JSON.parse(body).workspace, journal_conflict: true, revision: null })
+    if (url.endsWith('/forecasts')) return Response.json(method === 'GET' ? [] : { id: 'job', state: 'queued', result: null })
+    if (url.endsWith('/forecasts/job')) return Response.json({ id: 'job', state: 'queued', result: null })
+    if (url.endsWith('/tax/evaluate')) return Response.json({ status: 'needs_rule', year: 2026 })
+    if (url === '/api/profile') return Response.json({ profile: null })
+    throw new Error('Unexpected request ' + method + ' ' + url)
+  }))
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+const button = (name: string) => screen.getByRole('button', { name })
+const nav = (name: string) => within(screen.getByRole('navigation', { name: '장부 메뉴' })).getByRole('button', { name: new RegExp('^' + name + '( · 미저장)?$') })
+async function start() {
+  const user = userEvent.setup(); render(<HostedWorkspace />)
+  await screen.findByLabelText('월 생활비 (원)'); return user
+}
+function unload() {
+  const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented
+}
+function backupFile(value: object) {
+  const text = JSON.stringify(value), file = new File([text], 'synthetic.json', { type: 'application/json' })
+  Object.defineProperty(file, 'text', { value: async () => text }); return file
+}
+async function fillTax(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText('세제 기준일'), '2026-12-20')
+  await user.type(screen.getAllByLabelText('개설일').find(element => !element.closest('[hidden]'))!, '2023-01-01')
+  for (const input of screen.getAllByRole('spinbutton')) await user.type(input, '0')
+}
+
+test('preserves ledger form, forecast JSON, tax values and results, retirement plan and portfolio across hosted tabs', async () => {
+  const user = await start(); expect(unload()).toBe(false)
+  await user.type(screen.getByLabelText('이름'), '미저장 합성 계좌')
+  await user.click(nav('다자산 전망'))
+  await user.clear(screen.getByLabelText('자산군·상관·현금흐름 JSON'))
+  await user.type(screen.getByLabelText('자산군·상관·현금흐름 JSON'), 'synthetic draft')
+  await user.click(nav('세제 검토')); await fillTax(user); await user.click(button('세제 예상액 계산'))
+  await screen.findByText('2026년에 사용할 검증된 규칙이 없습니다.')
+  await user.click(nav('은퇴 계산기'))
+  const age = screen.getByRole('textbox', { name: '현재 나이' })
+  await user.clear(age); await user.type(age, '42{Enter}')
+  await user.click(button('내 포트폴리오')); await user.click(button('예시 포트폴리오 불러오기'))
+  await user.click(nav('장부'))
+  expect((screen.getByLabelText('이름') as HTMLInputElement).value).toBe('미저장 합성 계좌')
+  expect(unload()).toBe(true)
+  await user.click(nav('다자산 전망'))
+  expect((screen.getByLabelText('자산군·상관·현금흐름 JSON') as HTMLTextAreaElement).value).toBe('synthetic draft')
+  await user.click(nav('세제 검토'))
+  expect((screen.getByLabelText('세제 기준일') as HTMLInputElement).value).toBe('2026-12-20')
+  expect(screen.getByText('2026년에 사용할 검증된 규칙이 없습니다.')).toBeTruthy()
+  await user.click(nav('은퇴 계산기'))
+  expect(screen.queryByRole('button', { name: '예시 포트폴리오 불러오기' })).toBeNull()
+  expect(screen.getByRole('button', { name: '현금·상관 수정' })).toBeTruthy()
+  await user.click(button('은퇴 설계'))
+  expect((screen.getByRole('textbox', { name: '현재 나이' }) as HTMLInputElement).value).toBe('42')
+  expect(requests.filter(request => request.url.endsWith('/workspace'))).toHaveLength(1)
+})
+
+test('warns on dirty unload, reread, logout and deletion; successful save clears dirty', async () => {
+  const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
+  expect(unload()).toBe(true); vi.mocked(window.confirm).mockReturnValue(false)
+  await user.click(button('저장본 다시 읽기')); await user.click(button('장부 계정 로그아웃'))
+  expect(requests.filter(request => request.url.endsWith('/auth/logout'))).toHaveLength(0)
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+  await user.click(nav('계정 설정'))
+  await user.type(screen.getByLabelText('계정 암호'), 'synthetic-only-password')
+  await user.type(screen.getByLabelText('확인 문구 DELETE'), 'DELETE'); await user.click(button('계정과 데이터 영구 삭제'))
+  expect(requests.some(request => request.method === 'DELETE')).toBe(false)
+  await user.click(nav('장부')); await user.click(button('장부 저장'))
+  await waitFor(() => expect(unload()).toBe(false))
+})
+
+test.each([409, 413, 422])('locks navigation during delayed PUT, preserving %i failure and draft', async status => {
+  let finish!: (response: Response) => void
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT' ? new Promise(resolve => { finish = resolve }) : undefined
+  const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '321'); await user.click(button('장부 저장'))
+  expect((nav('다자산 전망') as HTMLButtonElement).disabled).toBe(true)
+  expect((button('장부 계정 로그아웃') as HTMLButtonElement).disabled).toBe(true)
+  finish(Response.json({ detail: '합성 저장 실패 ' + status }, { status })); await screen.findByRole('alert')
+  await user.click(nav('다자산 전망')); await user.click(nav('장부'))
+  expect(screen.getByRole('alert').textContent).toContain(String(status))
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('321')
+})
+
+test.each(['ledger', 'forecast', 'tax', 'vault'] as const)('%s 401 restores the same pane and drafts after common reauthentication', async pane => {
+  const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '765')
+  const endpoint = { ledger: '/workspace', forecast: '/forecasts', tax: '/tax/evaluate', vault: '/api/profile' }[pane]
+  let failed = false
+  override = (url, method) => {
+    if (!failed && url.endsWith(endpoint) && (method !== 'GET' || pane === 'vault')) {
+      failed = true; return Response.json({ detail: 'expired' }, { status: 401 })
+    }
+  }
+  if (pane === 'ledger') await user.click(button('장부 저장'))
+  if (pane === 'forecast') { await user.click(nav('다자산 전망')); await user.click(button('전망 실행')) }
+  if (pane === 'tax') { await user.click(nav('세제 검토')); await fillTax(user); await user.click(button('세제 예상액 계산')) }
+  if (pane === 'vault') { await user.click(nav('은퇴 계산기')); await user.click(button('내 계정')) }
+  await screen.findByRole('heading', { name: '세션 만료 · 다시 로그인' }); expect(unload()).toBe(true)
+  await user.type(screen.getByLabelText('계정 암호'), 'synthetic-only-password'); await user.click(button('로그인'))
+  await screen.findByText(/다시 로그인했습니다/)
+  if (pane === 'vault') await user.click(button('닫기'))
+  const title = { ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', vault: '은퇴 계산기' }[pane]
+  expect(nav(title).getAttribute('aria-pressed')).toBe('true')
+  if (pane === 'tax') expect((screen.getByLabelText('세제 기준일') as HTMLInputElement).value).toBe('2026-12-20')
+  await user.click(nav('장부'))
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('765')
+})
+
+test('invalid backup shows field location without replacing draft', async () => {
+  const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
+  override = url => url.endsWith('/workspace/validate') ? Response.json({ detail: '검증 실패', errors: [
+    { path: ['body', 'workspace', 'assets', 0, 'account_id'], reason: '연결 확인' },
+  ] }, { status: 422 }) : undefined
+  await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile(blank()))
+  expect((await screen.findByRole('alert')).textContent).toContain('workspace.assets.0.account_id')
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+  expect(screen.queryByRole('button', { name: '백업을 초안에 적용' })).toBeNull()
+})
+
+test('validated backup previews all counts, date and journal warning, and undo restores draft', async () => {
+  const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
+  await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile({ ...blank(), spending_krw: 456 }))
+  await screen.findByRole('button', { name: '백업을 초안에 적용' })
+  expect(screen.getByText(/기준일 2026-12-20 · 계좌 0개 · 자산 0개 · 버킷 0개 · 부채 0개 · 예적금 계약 0개 · 가설 저널 0개/)).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('409')
+  await user.click(button('백업을 초안에 적용'))
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('456')
+  await user.click(button('백업 적용 되돌리기'))
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+})
+
+test('oversized backup reports current and allowed bytes before network validation', async () => {
+  const user = await start(), file = backupFile(blank())
+  Object.defineProperty(file, 'size', { value: ledgerBytesLimit + 1 })
+  await user.upload(screen.getByLabelText('장부 JSON 백업'), file)
+  expect((await screen.findByRole('alert')).textContent).toContain('4,194,305B / 허용 4,194,304B')
+  expect(requests.some(request => request.url.endsWith('/workspace/validate'))).toBe(false)
+})
+
+test('forecast stops hidden polling and retains selected job', async () => {
+  const user = userEvent.setup(), view = render(<HostedForecast />)
+  await user.click(button('전망 실행')); await waitFor(() => expect((button('전망 실행') as HTMLButtonElement).disabled).toBe(false))
+  vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(1600)
+  const count = requests.length
+  view.rerender(<HostedForecast active={false} />); await vi.advanceTimersByTimeAsync(6000)
+  expect(requests.length).toBe(count)
+  view.rerender(<HostedForecast />); await vi.advanceTimersByTimeAsync(1600)
+  expect(requests.length).toBeGreaterThan(count); expect(screen.getByText('대기', { selector: 'p' })).toBeTruthy()
+})
+
+test('forecast selection and comparison survive a tab round trip', async () => {
+  const listing = ['first', 'second'].map(id => ({ id, state: 'completed', submitted_at: '2026-12-20T01:00:00Z' }))
+  const range = { p10: 1, p25: 2, p50: 3, p75: 4, p90: 5 }
+  override = url => {
+    if (url.endsWith('/forecasts')) return Response.json(listing)
+    if (/\/forecasts\/(first|second)$/.test(url)) return Response.json({
+      ...listing.find(row => url.endsWith(row.id)), result: { version: 1, seed: 37, paths: 1000, fully_funded_paths: 1000,
+        goal: { ...range, month: 12, target_krw: 10, reached_paths: 500 }, distribution: [{ ...range, year: 0 }] },
+    })
+  }
+  const user = await start(); await user.click(nav('다자산 전망'))
+  await user.click((await screen.findAllByRole('button', { name: '열기' }))[0])
+  await user.click(screen.getAllByRole('button', { name: '비교로 지정' })[1])
+  await screen.findByText(/비교 작업 · 목표/)
+  await user.click(nav('세제 검토')); await user.click(nav('다자산 전망'))
+  expect(screen.getByText(/비교 작업 · 목표/)).toBeTruthy()
+  expect(screen.getByRole('table', { name: '다자산 전망 분포' })).toBeTruthy()
+})
+
+test('reauthentication cannot expose a retained draft to another account ID', async () => {
+  const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT' ? Response.json({ detail: 'expired' }, { status: 401 }) : undefined
+  await user.click(button('장부 저장')); await screen.findByRole('heading', { name: '세션 만료 · 다시 로그인' })
+  override = url => url.endsWith('/auth/session') ? Response.json({ ...session, owner_id: 'different-owner' }) : undefined
+  await user.type(screen.getByLabelText('계정 암호'), 'synthetic-only-password'); await user.click(button('로그인'))
+  await screen.findByText('초안을 보존한 원래 계정으로 로그인하세요. 다른 계정에는 복원할 수 없습니다.')
+  expect(screen.queryByRole('heading', { name: '내 장부' })).toBeNull()
+  expect(unload()).toBe(true)
+  expect(requests.filter(request => request.url.endsWith('/auth/logout'))).toHaveLength(1)
+})
+
+test('expiration closes the portfolio dialog and reopens its unsaved form only after reauthentication', async () => {
+  const user = await start(); await user.click(nav('은퇴 계산기')); await user.click(button('내 포트폴리오'))
+  await user.click(button('현금·상관 수정'))
+  const cash = screen.getByLabelText('보유 현금 (원)')
+  await user.clear(cash); await user.type(cash, '987')
+  expect(unload()).toBe(true)
+  window.dispatchEvent(new Event('wealthlens:session-expired'))
+  await screen.findByRole('heading', { name: '세션 만료 · 다시 로그인' })
+  expect((screen.getByRole('dialog', { hidden: true }) as HTMLDialogElement).open).toBe(false)
+  await user.type(screen.getByLabelText('계정 암호'), 'synthetic-only-password'); await user.click(button('로그인'))
+  await screen.findByRole('dialog')
+  expect((screen.getByLabelText('보유 현금 (원)') as HTMLInputElement).value).toBe('987')
+})

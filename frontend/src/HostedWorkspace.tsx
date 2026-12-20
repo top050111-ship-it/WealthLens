@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import App from './App'
 import { downloadJson } from './download'
 import HostedForecast from './HostedForecast'
 import HostedTax from './HostedTax'
 import { api, ApiError, errorMessage } from './hostedApi'
 import { parseLedgerCsv } from './ledgerCsv'
+import { HostedState, sessionExpiredEvent, useHostedStatus } from './hostedState'
+import { csvBytesLimit, jsonBytes, ledgerBytesLimit, sizeMessage } from './ledgerBackup'
 
 type Values = Record<string, string | number | null | Quote>
 type Quote = { krw_per_usd: string, as_of: string, source: string }
@@ -46,7 +48,9 @@ const blankWorkbook = (): Workbook => ({
   accounts: [], assets: [], buckets: [], liabilities: [], deposits: [], journal: [],
 })
 
-function Login({ done }: { done: (email: string) => void }) {
+type Session = { email: string, owner_id: string, expires_at: string }
+
+function Login({ done, resume }: { done: (session: Session) => void, resume?: string }) {
   const [mode, setMode] = useState<'login' | 'activate' | 'reset'>('login')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -56,21 +60,22 @@ function Login({ done }: { done: (email: string) => void }) {
     setError('')
     setBusy(true)
     try {
-      const account = await api<{ email: string }>('/auth/' + mode, 'POST', Object.fromEntries(form))
-      done(account.email)
+      await api<{ email: string }>('/auth/' + mode, 'POST', Object.fromEntries(form))
+      await done(await api<Session>('/auth/session'))
     } catch (reason) { setError(errorMessage(reason)) }
     finally { setBusy(false) }
   }
   const modeLabels = { login: '로그인', activate: '초대 코드 사용', reset: '복구 코드 사용' }
   return <main className="shell hosted-shell">
     <section className="panel hosted-login">
-      <h1>WealthLens 계정</h1>
-      <div className="segmented">
+      <h1>{resume ? '세션 만료 · 다시 로그인' : 'WealthLens 계정'}</h1>
+      {resume && <p role="alert">로그인 세션이 만료됐습니다. 미저장 초안과 원래 화면을 이 창에 보관했습니다. {resume} 계정으로 다시 로그인하세요. 새로고침하면 초안이 사라집니다.</p>}
+      {!resume && <div className="segmented">
         {(['login', 'activate', 'reset'] as const).map(item => <button key={item} disabled={busy}
           aria-pressed={item === mode} onClick={() => { setMode(item); setError('') }}>{modeLabels[item]}</button>)}
-      </div>
+      </div>}
       <form className="hosted-form" onSubmit={submit} key={mode}>
-        {mode === 'login' ? <label>이메일<input name="email" type="email" required autoComplete="username" /></label>
+        {mode === 'login' ? <label>이메일<input name="email" type="email" required autoComplete="username" defaultValue={resume} readOnly={Boolean(resume)} /></label>
           : <label>일회용 코드<input name="code" required autoComplete="one-time-code" minLength={43} maxLength={43} /></label>}
         <label>계정 암호<input type="password" name="password" required maxLength={128}
           minLength={mode === 'login' ? 1 : 12} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
@@ -140,7 +145,7 @@ function SummaryView({ summary }: { summary: Summary }) {
   </section>
 }
 
-function BookEditor({ book, change }: { book: Workbook, change: (book: Workbook) => void }) {
+function BookEditor({ book, change, formChanged, formDirty }: { book: Workbook, change: (book: Workbook) => void, formChanged: (dirty: boolean) => void, formDirty: boolean }) {
   const [pane, setPane] = useState<Pane>('accounts')
   const [editing, setEditing] = useState<number | 'new'>('new')
   const fieldList = fields(pane, book)
@@ -149,6 +154,11 @@ function BookEditor({ book, change }: { book: Workbook, change: (book: Workbook)
   const quoteFields: Record<string, string | undefined> = { fx: quote?.krw_per_usd, fx_date: quote?.as_of, fx_source: quote?.source }
   const selectedAsset = pane === 'deposits' ? 'asset_id' : 'id'
   const available = fieldList.every(field => field.optional || !field.options || field.options.length > 0)
+  function discardForm() {
+    if (formDirty && !window.confirm('편집 중인 항목의 입력을 버릴까요?')) return false
+    formChanged(false)
+    return true
+  }
   function commit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -170,11 +180,12 @@ function BookEditor({ book, change }: { book: Workbook, change: (book: Workbook)
     else next.push(item)
     change({ ...book, [pane]: next })
     setEditing('new')
+    formChanged(false)
     event.currentTarget.reset()
   }
   return <section className="panel hosted-panel">
     <h2>장부 항목</h2>
-    <label className="hosted-select">항목 종류<select aria-label="항목 종류" value={pane} onChange={event => { setPane(event.target.value as Pane); setEditing('new') }}>
+    <label className="hosted-select">항목 종류<select aria-label="항목 종류" value={pane} onChange={event => { if (discardForm()) { setPane(event.target.value as Pane); setEditing('new') } }}>
       {panes.map(key => <option key={key} value={key}>{titles[key]}</option>)}
     </select></label>
     <ul className="hosted-records">{book[pane].map((item, index) => {
@@ -183,15 +194,16 @@ function BookEditor({ book, change }: { book: Workbook, change: (book: Workbook)
         <strong>{String(item.name ?? item.title ?? book.assets.find(asset => asset.id === item.asset_id)?.name ?? '')}
           {pane === 'journal' && ` · v${item.version}`}</strong>
         <div className="row-actions">
-          {(pane !== 'journal' || latest) && <button onClick={() => setEditing(index)}>{pane === 'journal' ? '후속 기록' : '수정'}</button>}
+          {(pane !== 'journal' || latest) && <button onClick={() => { if (discardForm()) setEditing(index) }}>{pane === 'journal' ? '후속 기록' : '수정'}</button>}
           {pane !== 'journal' && <button onClick={() => {
+            if (!discardForm()) return
             change({ ...book, [pane]: book[pane].filter((_, position) => position !== index) })
             setEditing('new')
           }}>제거</button>}
         </div>
       </li>
     })}</ul>
-    {available ? <form className="hosted-form" key={pane + editing} onSubmit={commit}>
+    {available ? <form className="hosted-form" key={pane + editing} onSubmit={commit} onChange={() => formChanged(true)}>
       {fieldList.map(field => {
         const value = quoteFields[field.name] ?? row?.[field.name]
         const fallback = field.type === 'date' && !field.optional ? book.as_of : field.name === 'monthly_contribution_krw' ? 0 : ''
@@ -205,12 +217,12 @@ function BookEditor({ book, change }: { book: Workbook, change: (book: Workbook)
             min={field.type === 'number' ? 0 : undefined} maxLength={field.type === 'url' ? 2048 : 120} />}</label>
       })}
       <button className="outlined">{row ? '초안에 수정 반영' : '초안에 추가'}</button>
-      {row && <button type="button" onClick={() => setEditing('new')}>편집 취소</button>}
+      <button type="reset" onClick={event => { if (discardForm()) setEditing('new'); else event.preventDefault() }}>편집 취소</button>
     </form> : <p>먼저 연결할 계좌 또는 예금성 자산을 입력하세요.</p>}
   </section>
 }
 
-function Ledger({ expired }: { expired: () => void }) {
+function Ledger({ active }: { active: boolean }) {
   const [saved, setSaved] = useState<Saved>()
   const [book, setBook] = useState<Workbook>()
   const [busy, setBusy] = useState(false)
@@ -219,10 +231,19 @@ function Ledger({ expired }: { expired: () => void }) {
   const [importAccount, setImportAccount] = useState('')
   const [imported, setImported] = useState<Values[]>()
   const [restored, setRestored] = useState<Workbook>()
+  const [undoBook, setUndoBook] = useState<Workbook>()
+  const [journalConflict, setJournalConflict] = useState(false)
+  const [baseline, setBaseline] = useState('')
+  const [formDirty, setFormDirty] = useState(false)
+  const [editorKey, setEditorKey] = useState(0)
+  const dirty = Boolean(book && JSON.stringify(book) !== baseline) || formDirty
+  const notify = useHostedStatus('ledger', dirty, busy)
+  const requestBytes = book && saved ? jsonBytes({ revision: saved.revision, workspace: book }) : 0
+  const oversized = requestBytes > ledgerBytesLimit
+
 
   function failure(reason: unknown) {
-    if (reason instanceof ApiError && reason.status === 401) expired()
-    else setError(errorMessage(reason))
+    setError(errorMessage(reason))
   }
   async function read() {
     setBusy(true)
@@ -230,15 +251,22 @@ function Ledger({ expired }: { expired: () => void }) {
     try {
       const next = await api<Saved>('/workspace')
       setSaved(next)
-      setBook(next.workspace ?? blankWorkbook())
+      const value = next.workspace ?? blankWorkbook()
+      setBook(value)
+      setBaseline(JSON.stringify(value))
+      setFormDirty(false)
+      setEditorKey(key => key + 1)
+      setUndoBook(undefined)
+      setRestored(undefined)
+      setImported(undefined)
       setNotice('')
     } catch (reason) { failure(reason) }
     finally { setBusy(false) }
   }
-  useEffect(() => { void read() }, [])
+  useEffect(() => { if (active && !book) void read() }, [active])
 
   async function save() {
-    if (!book || !saved) return
+    if (!book || !saved || formDirty || oversized) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -246,7 +274,8 @@ function Ledger({ expired }: { expired: () => void }) {
       const next = await api<Saved>('/workspace', 'PUT', { revision: saved.revision, workspace: book })
       setSaved(next)
       setBook(next.workspace!)
-      setNotice('장부를 저장했습니다.')
+      setBaseline(JSON.stringify(next.workspace))
+      notify?.('장부를 저장했습니다.')
     } catch (reason) { failure(reason) }
     finally { setBusy(false) }
   }
@@ -258,19 +287,20 @@ function Ledger({ expired }: { expired: () => void }) {
     setImported(undefined)
     setBusy(true)
     try {
-      if (file.size > 256_000) throw new Error('256KB 이하의 파일을 선택하세요.')
+      const limit = format === 'json' ? ledgerBytesLimit : csvBytesLimit
+      if (file.size > limit) throw new Error('파일이 너무 큽니다. ' + sizeMessage(file.size, limit))
       const text = await file.text()
       if (format === 'csv') {
         if (!book.accounts.some(row => row.id === importAccount)) throw new Error('먼저 가져올 계좌를 선택하세요.')
         setImported(await parseLedgerCsv(text, importAccount, book.as_of))
       } else {
         const backup = JSON.parse(text)
-        if (backup?.version !== 1 || typeof backup.as_of !== 'string' ||
-            !panes.every(key => Array.isArray(backup[key]) && backup[key].length <= 200 &&
-                                backup[key].every((row: unknown) => row && typeof row === 'object' && !Array.isArray(row)))) {
-          throw new Error('WealthLens 장부 v1 파일을 선택하세요.')
-        }
-        setRestored(backup)
+        const payload = { revision: saved?.revision ?? null, workspace: backup }
+        if (jsonBytes(payload) > ledgerBytesLimit) throw new Error('검증 요청이 너무 큽니다. ' + sizeMessage(jsonBytes(payload), ledgerBytesLimit))
+        const validation = await api<{ workspace: Workbook, journal_conflict: boolean, revision: string | null }>('/workspace/validate', 'POST', payload)
+        setRestored(validation.workspace)
+        setJournalConflict(validation.journal_conflict)
+        if (validation.revision !== saved?.revision) setError('다른 창에서 저장본이 변경됐습니다. 저장 시 리비전 충돌이 발생할 수 있습니다.')
       }
     } catch (reason) {
       setError(reason instanceof SyntaxError ? '장부 JSON 파일을 읽을 수 없습니다.' :
@@ -280,6 +310,7 @@ function Ledger({ expired }: { expired: () => void }) {
 
   return <main className="shell hosted-shell">
     <h1>내 장부</h1>
+    {dirty && <p role="status">장부 · 저장되지 않은 변경이 있습니다.{formDirty && ' 편집 중인 항목을 초안에 반영하거나 편집을 취소하세요.'}</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {saved?.summary && <SummaryView summary={saved.summary} />}
@@ -291,10 +322,10 @@ function Ledger({ expired }: { expired: () => void }) {
         <label>집중 비중 기준 (bp)<input type="number" min={0} max={10000} value={book.concentration_bps ?? ''}
           onChange={event => setBook({ ...book, concentration_bps: event.target.value ? event.target.valueAsNumber : null })} /></label>
       </div>
-      <BookEditor book={book} change={setBook} />
+      <BookEditor key={editorKey} book={book} change={setBook} formChanged={setFormDirty} formDirty={formDirty} />
       <section className="panel hosted-panel">
         <h2>장부 파일 가져오기</h2>
-        <p>파일을 이 기기에서 미리 봅니다. 초안에 적용한 뒤 장부 저장을 눌러야 계정에 반영됩니다.</p>
+        <p>JSON 백업은 계정 서버에서 형식과 연결을 검증합니다. 검증은 저장하지 않으며, 초안에 적용한 뒤 장부 저장을 눌러야 계정에 반영됩니다.</p>
         <div className="hosted-form">
           <label>가져올 CSV의 계좌<select aria-label="가져올 CSV의 계좌" value={importAccount}
             onChange={event => { setImportAccount(event.target.value); setImported(undefined) }}>
@@ -314,7 +345,7 @@ function Ledger({ expired }: { expired: () => void }) {
         </div>
         {imported && <div className="row-actions">
           <p>자산 {imported.length}행 · 달러 행은 환율을 별도로 확인하세요.</p>
-          <button className="outlined" onClick={() => {
+          <button className="outlined" disabled={formDirty} onClick={() => {
             const values = new Map(book.assets.map(asset => [asset.id, asset]))
             for (const asset of imported) {
               const old = values.get(asset.id)
@@ -325,79 +356,153 @@ function Ledger({ expired }: { expired: () => void }) {
           <button onClick={() => setImported(undefined)}>취소</button>
         </div>}
         {restored && <div className="row-actions">
-          <p>계좌 {restored.accounts.length}개 · 자산 {restored.assets.length}개 · 현재 장부 초안을 교체합니다.</p>
-          <button className="outlined" onClick={() => {
-            setBook(restored); setRestored(undefined); setImportAccount('')
+          <p>기준일 {restored.as_of} · {panes.map(pane => `${titles[pane]} ${restored[pane].length}개`).join(' · ')} · 저널 {restored.journal.length ? '포함' : '없음'} · 현재 장부 초안을 교체합니다.</p>
+          {journalConflict && <p role="alert" className="error">서버의 기존 저널 이력과 다릅니다. 구버전·분기 백업은 적용해도 현재 저장 경로에서 409로 거부됩니다. 저장 이력을 보존한 백업을 사용하세요.</p>}
+          <button className="outlined" disabled={formDirty} onClick={() => {
+            if (!window.confirm('현재 초안을 백업으로 교체할까요? 교체 전 초안은 되돌릴 수 있습니다.')) return
+            setUndoBook(book); setBook(restored); setRestored(undefined); setImportAccount(''); setEditorKey(key => key + 1)
           }}>백업을 초안에 적용</button>
           <button onClick={() => setRestored(undefined)}>취소</button>
         </div>}
       </section>
+      {undoBook && <button className="outlined" disabled={formDirty} onClick={() => {
+        if (!window.confirm('백업 적용 전 초안으로 되돌릴까요?')) return
+        setBook(undoBook); setUndoBook(undefined); setEditorKey(key => key + 1); setNotice('백업 적용 전 초안을 복원했습니다.')
+      }}>백업 적용 되돌리기</button>}
+      <p role={oversized ? 'alert' : undefined} className={oversized ? 'error' : undefined}>장부 저장 크기 · {sizeMessage(requestBytes, ledgerBytesLimit)}{oversized && ' · 허용 크기를 초과하여 저장할 수 없습니다.'}</p>
       <div className="row-actions hosted-actions">
-        <button className="primary" onClick={save}>장부 저장</button>
-        <button className="outlined" onClick={() => { if (window.confirm('서버에 저장된 장부로 다시 읽을까요?')) void read() }}>저장본 다시 읽기</button>
+        <button className="primary" disabled={formDirty || oversized} onClick={save}>장부 저장</button>
+        <button className="outlined" onClick={() => { if (!dirty || window.confirm('저장되지 않은 변경을 버리고 서버에 저장된 장부로 다시 읽을까요?')) void read() }}>저장본 다시 읽기</button>
         <button className="outlined" onClick={() => {
-          if (window.confirm('평가액이 포함된 장부를 일반 JSON 파일로 내려받을까요?')) downloadJson('wealthlens-ledger.json', JSON.stringify(book, null, 2))
+          if (window.confirm('평가액이 포함된 장부를 일반 JSON 파일로 내려받을까요?')) downloadJson('wealthlens-ledger.json', JSON.stringify(book))
         }}>장부 파일 내려받기</button>
       </div>
     </fieldset> : <button className="outlined" disabled={busy} onClick={read}>{busy ? '불러오는 중…' : '다시 읽기'}</button>}
   </main>
 }
 
+type View = 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
+const viewTitles: Record<View, string> = { ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
+
 export default function HostedWorkspace() {
-  const [email, setEmail] = useState<string | null>()
-  const [view, setView] = useState<'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'>('ledger')
+  const [session, setSession] = useState<Session | null>()
+  const [expired, setExpired] = useState(false)
+  const [view, setView] = useState<View>('ledger')
+  const [visited, setVisited] = useState<Set<View>>(() => new Set(['ledger']))
+  const [statuses, setStatuses] = useState<Record<string, { dirty: boolean, busy: boolean }>>({})
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [accountBusy, setAccountBusy] = useState(false)
+  const [clock, setClock] = useState(Date.now())
+  const report = useCallback((pane: string, status: { dirty: boolean, busy: boolean }) => {
+    if (status.busy) setNotice('')
+    setStatuses(previous => previous[pane]?.dirty === status.dirty && previous[pane]?.busy === status.busy
+      ? previous : { ...previous, [pane]: status })
+  }, [])
+  const shell = useMemo(() => ({ report, notify: setNotice }), [report])
+  const dirty = Object.values(statuses).some(item => item.dirty)
+  const busy = accountBusy || Object.values(statuses).some(item => item.busy)
+
+  useEffect(() => {
+    const expire = () => setExpired(true)
+    window.addEventListener(sessionExpiredEvent, expire)
+    return () => window.removeEventListener(sessionExpiredEvent, expire)
+  }, [])
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+  useEffect(() => {
+    if (!session || expired) return
+    const timer = setInterval(() => setClock(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [session, expired])
+  useEffect(() => {
+    if (session && clock >= Date.parse(session.expires_at)) setExpired(true)
+  }, [session, clock])
+
   async function refresh() {
     setError('')
-    try { setEmail((await api<{ email: string }>('/auth/session')).email) }
+    try { setSession(await api<Session>('/auth/session')); setClock(Date.now()) }
     catch (reason) {
-      if (reason instanceof ApiError && reason.status === 401) setEmail(null)
+      if (reason instanceof ApiError && reason.status === 401) setSession(null)
       else setError(errorMessage(reason))
     }
   }
   useEffect(() => { void refresh() }, [])
 
+  async function authenticated(next: Session) {
+    if (session && next.owner_id !== session.owner_id) {
+      await api('/auth/logout', 'POST')
+      throw new ApiError(403, '초안을 보존한 원래 계정으로 로그인하세요. 다른 계정에는 복원할 수 없습니다.')
+    }
+    setSession(next)
+    setExpired(false)
+    setClock(Date.now())
+    setError('')
+    if (session) setNotice('다시 로그인했습니다. 원래 화면과 초안을 복원했습니다. 실패했던 작업은 다시 실행하세요.')
+  }
+  function reset() {
+    setSession(null); setExpired(false); setView('ledger'); setVisited(new Set(['ledger']))
+    setStatuses({}); setNotice(''); setError('')
+  }
   async function logout() {
-    try { await api('/auth/logout', 'POST'); setEmail(null); setView('ledger') }
+    if (busy || (dirty && !window.confirm('저장되지 않은 변경을 버리고 로그아웃할까요?'))) return
+    setNotice('')
+    setAccountBusy(true)
+    try { await api('/auth/logout', 'POST'); reset() }
     catch (reason) { setError(errorMessage(reason)) }
+    finally { setAccountBusy(false) }
   }
 
   async function deleteAccount(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy || !window.confirm(dirty ? '저장되지 않은 변경과 계정의 모든 데이터를 영구 삭제할까요?' : '계정의 모든 데이터를 영구 삭제할까요?')) return
     const form = new FormData(event.currentTarget)
-    try {
-      await api('/account', 'DELETE', Object.fromEntries(form))
-      await logout()
-    } catch (reason) { setError(errorMessage(reason)) }
+    setNotice('')
+    setAccountBusy(true)
+    try { await api('/account', 'DELETE', Object.fromEntries(form)); reset() }
+    catch (reason) { setError(errorMessage(reason)) }
+    finally { setAccountBusy(false) }
   }
 
-  if (email === undefined) return <main className="shell hosted-shell">
+  if (session === undefined) return <main className="shell hosted-shell">
     {error ? <><p className="error" role="alert">{error}</p><button onClick={refresh}>다시 시도</button></> : <p role="status">계정을 확인하고 있습니다…</p>}
   </main>
-  if (!email) return <Login done={setEmail} />
-  return <>
-    <div className="hosted-nav">
-      <span>{email}</span>
-      <button aria-pressed={view === 'ledger'} onClick={() => setView('ledger')}>장부</button>
-      <button aria-pressed={view === 'forecast'} onClick={() => setView('forecast')}>다자산 전망</button>
-      <button aria-pressed={view === 'tax'} onClick={() => setView('tax')}>세제 검토</button>
-      <button aria-pressed={view === 'retirement'} onClick={() => setView('retirement')}>은퇴 계산기</button>
-      <button aria-pressed={view === 'account'} onClick={() => setView('account')}>계정 설정</button>
-      <button onClick={logout}>장부 계정 로그아웃</button>
+  if (!session) return <Login done={authenticated} />
+  const active = (pane: View) => !expired && pane === view
+  return <HostedState.Provider value={shell}>
+    {expired && <Login done={authenticated} resume={session.email} />}
+    <div hidden={expired}>
+      <nav className="hosted-nav" aria-label="장부 메뉴">
+        <span>{session.email}</span>
+        {(Object.keys(viewTitles) as View[]).map(pane => <button key={pane} disabled={busy}
+          aria-pressed={view === pane} onClick={() => { if (!busy) { setVisited(previous => new Set([...previous, pane])); setView(pane) } }}>
+          {viewTitles[pane]}{statuses[pane]?.dirty && ' · 미저장'}
+        </button>)}
+        <button disabled={busy} onClick={logout}>장부 계정 로그아웃</button>
+      </nav>
+      {busy && <p className="shell" role="status">요청 처리 중입니다. 완료 후 화면을 이동할 수 있습니다.</p>}
+      {dirty && <p className="shell" role="status">저장되지 않은 변경이 있습니다. 이 창을 닫거나 새로고침하기 전에 저장하세요.</p>}
+      <p className="shell">세션 만료 · {new Date(session.expires_at).toLocaleString('ko-KR')}</p>
+      {Date.parse(session.expires_at) - clock <= 10 * 60_000 && <p className="shell" role="status">10분 이내에 세션이 만료됩니다. 변경 사항을 저장하세요.</p>}
+      {error && <p className="shell error" role="alert">{error}</p>}
+      {notice && <p className="shell" role="status">{notice}</p>}
+      <div hidden={!active('ledger')}><Ledger active={active('ledger')} /></div>
+      {visited.has('forecast') && <div hidden={!active('forecast')}><HostedForecast active={active('forecast')} /></div>}
+      {visited.has('tax') && <div hidden={!active('tax')}><HostedTax /></div>}
+      {visited.has('retirement') && <div hidden={!active('retirement')}><App hosted active={active('retirement')} /></div>}
+      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><section className="panel hosted-panel">
+        <h1>계정 삭제</h1>
+        <p>이 계정의 장부·전망·은퇴 보관함을 영구 삭제합니다. 필요한 파일은 삭제 전에 내려받으세요.</p>
+        <form className="hosted-form" onSubmit={deleteAccount}>
+          <label>계정 암호<input name="password" type="password" required autoComplete="current-password" /></label>
+          <label>확인 문구 DELETE<input name="confirmation" required pattern="DELETE" /></label>
+          <button disabled={busy} className="primary delete">계정과 데이터 영구 삭제</button>
+        </form>
+      </section></main></div>}
     </div>
-    {error && <p className="shell error" role="alert">{error}</p>}
-    {view === 'ledger' && <Ledger expired={() => setEmail(null)} />}
-    {view === 'forecast' && <HostedForecast />}
-    {view === 'tax' && <HostedTax />}
-    {view === 'retirement' && <App hosted />}
-    {view === 'account' && <main className="shell hosted-shell"><section className="panel hosted-panel">
-      <h1>계정 삭제</h1>
-      <p>이 계정의 장부·전망·은퇴 보관함을 영구 삭제합니다. 필요한 파일은 삭제 전에 내려받으세요.</p>
-      <form className="hosted-form" onSubmit={deleteAccount}>
-        <label>계정 암호<input name="password" type="password" required autoComplete="current-password" /></label>
-        <label>확인 문구 DELETE<input name="confirmation" required pattern="DELETE" /></label>
-        <button className="primary delete">계정과 데이터 영구 삭제</button>
-      </form>
-    </section></main>}
-  </>
+  </HostedState.Provider>
 }
