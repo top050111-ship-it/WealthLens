@@ -8,7 +8,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 async function setup(status: 'needs_rule' | 'estimated' | 'unavailable') {
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.endsWith('/tax/rules')) return status === 'unavailable' ? Response.json({ detail: '합성 규칙 조회 실패' }, { status: 503 }) : Response.json(catalog)
-    if (url.endsWith('/workspace')) return Response.json({ revision: null, summary: null, workspace: { version: 1, as_of: '2026-12-20', assets: [], buckets: [], deposits: [], liabilities: [], journal: [], accounts: [{ id: 'isa', name: '합성 ISA', type: 'isa', opened: '2023-01-01', isa_variant: 'reduced' }] } })
+    if (url.endsWith('/workspace')) return Response.json({ revision: null, summary: null, workspace: { version: 1, as_of: '2026-12-20', spending_krw: null, concentration_bps: null, assets: [], buckets: [], deposits: [], liabilities: [], journal: [], accounts: [{ id: 'isa', name: '합성 ISA', institution: '합성 기관', type: 'isa', opened: '2023-01-01', isa_variant: 'reduced' }] } })
     return Response.json(status === 'needs_rule' ? { status, year: 2026, reason: 'year_unavailable' } : { status: 'estimated', rule: { id: 'synthetic', version: '1', verified_at: '2026-01-01', official_source: 'https://www.law.go.kr/', legal_basis: '합성 규칙' }, remaining_contribution_krw: 500, excess: { annual_contribution_krw: 100 }, estimated_tax_krw: 30 })
   })
   const user = userEvent.setup(); render(<HostedTax />)
@@ -44,4 +44,19 @@ test('missing estimated-rule provenance shows a response error and retains the t
   expect((await screen.findByRole('alert')).textContent).toContain('응답 형식')
   expect((screen.getByLabelText('개설일') as HTMLInputElement).value).toBe('2023-01-01')
   expect(screen.queryByText(/예상 세액 30원/)).toBeNull()
+})
+
+test('credit-only pension inputs show unknown total capacity and separately label excluded contributions', async () => {
+  const user = await setup('estimated')
+  await user.click(screen.getByRole('button', { name: '연금저축·IRP·DC' }))
+  expect(screen.getByLabelText(/공제 제외 추가 납입액/)).toBeTruthy()
+  await user.type(screen.getByLabelText('세제 기준일'), '2024-06-01')
+  await user.type(screen.getByLabelText('올해 연금저축의 공제 신청 대상 납입액 (원)'), '600')
+  await user.type(screen.getByLabelText('올해 IRP·DC의 공제 대상 추가 납입액 (원)'), '300')
+  vi.stubGlobal('fetch', async () => Response.json({ status: 'estimated', rule: { id: 'synthetic', version: '1', verified_at: '2024-01-01', official_source: 'https://www.law.go.kr/', legal_basis: '합성 규칙' },
+    remaining_contribution_krw: null, contribution_total_known: false, non_credit_pension_paid_krw: null, eligible_credit_base_krw: 900, estimated_credit_krw: null }))
+  await user.click(screen.getByRole('button', { name: '세제 예상액 계산' }))
+  await screen.findByText('전체 납입 여력 · 공제 제외 납입액 확인 필요')
+  expect(screen.queryByText(/^남은 납입액/)).toBeNull()
+  expect(screen.getByText(/공제 제외 납입액 · 미확인/)).toBeTruthy()
 })

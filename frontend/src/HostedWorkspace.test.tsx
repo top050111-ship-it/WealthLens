@@ -78,6 +78,48 @@ test('missing saved summary fields cannot clear an unsaved ledger draft', async 
   expect(unload()).toBe(true)
 })
 
+test('server recovery remains available for unreadable documents and downloads the original after reauthentication', async () => {
+  const original = { version: 99, synthetic: '원문\u0001보존' }
+  override = (url, method) => {
+    if (url.endsWith('/workspace') && method === 'GET') return Response.json({ detail: '복구 필요' }, { status: 409 })
+    if (url.endsWith('/workspace/history')) return Response.json({ current: { revision: 'old', supported: false, readable: false }, entries: [], max_entries: 10, retention_days: 30 })
+    if (url.endsWith('/workspace/raw')) return Response.json({ revision: 'old', workspace: original })
+  }
+  const user = userEvent.setup()
+  const create = vi.fn(() => 'blob:synthetic')
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }))
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  render(<HostedWorkspace />)
+  await screen.findByText('복구 필요')
+  await user.click(button('서버 복구 기록 확인'))
+  await screen.findByText(/호환 버전을 확인할 때까지/)
+  await user.click(button('현재 저장 원본 내려받기'))
+  await user.type(screen.getByLabelText('장부 계정 암호'), 'synthetic-only-password')
+  await user.click(button('재인증하고 내려받기'))
+  await waitFor(() => expect(create).toHaveBeenCalledOnce())
+  expect(JSON.parse(requests.find(row => row.url.endsWith('/workspace/raw'))!.body)).toEqual({ password: 'synthetic-only-password', revision: 'old' })
+})
+
+test('restores server history with the displayed revision and refreshes the ledger', async () => {
+  const user = await start()
+  override = (url, method) => {
+    if (url.endsWith('/workspace/history')) return Response.json({ current: { revision: 'current', supported: true, readable: true }, max_entries: 10, retention_days: 30,
+      entries: [{ revision: 'previous', saved_at: '2026-12-19T00:00:00Z', archived_at: '2026-12-20T00:00:00Z', document_hash: 'a'.repeat(64), schema_valid: true }] })
+    if (url.endsWith('/workspace/restore') && method === 'POST') {
+      saved = { revision: 'restored', workspace: { ...blank(), spending_krw: 456 }, summary: null }
+      return Response.json(saved)
+    }
+  }
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
+  await user.click(button('서버 복구 기록 확인'))
+  await user.click(await screen.findByRole('button', { name: '이 기록으로 복원' }))
+  await user.type(screen.getByLabelText('장부 계정 암호'), 'synthetic-only-password')
+  await user.click(button('재인증하고 복원'))
+  await waitFor(() => expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('456'))
+  expect(JSON.parse(requests.find(row => row.url.endsWith('/workspace/restore'))!.body)).toEqual({ password: 'synthetic-only-password', revision: 'current', source_revision: 'previous' })
+  await waitFor(() => expect(unload()).toBe(false))
+})
+
 test('preserves ledger form, forecast JSON, tax values and results, retirement plan and portfolio across hosted tabs', async () => {
   const user = await start(); expect(unload()).toBe(false)
   await user.type(screen.getByLabelText('이름'), '미저장 합성 계좌')
@@ -250,10 +292,43 @@ test('409 recovery previews latest changes and re-applies without discarding dra
     if (url.endsWith('/workspace') && method === 'GET') return Response.json({ revision: 'latest', workspace: { ...blank(), spending_krw: 999 }, summary: null })
   }
   await user.click(button('장부 저장')); await screen.findByRole('region', { name: '장부 충돌 복구' })
+  expect(screen.getByText(/루트 설정 · 신규 0 · 변경 1 · 제거 0/)).toBeTruthy()
+  expect(screen.getByText(/최신본 설정 · 기준일 2026-12-20 · 월 생활비 999원/)).toBeTruthy()
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
   await user.click(button('최신본 위에 내 초안 재적용'))
   await screen.findByText(/복원 분기 0개를 병합/)
   expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('123')
+  expect(unload()).toBe(true)
+})
+
+test.each(['same-row', 'new-and-remove', 'journal'] as const)('discard remounts form and clears dirty state: %s', async variant => {
+  const account = { id: 'first', name: '원래 합성 계좌', institution: '합성 기관', type: 'general', opened: '2020-01-01', maturity: null }
+  const entry = { id: 'entry', version: 1, title: '원래 합성 저널', hypothesis: '합성 가설', revisit_condition: '합성 조건', as_of: '2026-12-20', conclusion: 'open' }
+  saved = { revision: 'r', summary: null, workspace: { ...blank(), accounts: [account], journal: [entry] } }
+  const user = await start()
+  if (variant === 'journal') await user.selectOptions(screen.getByLabelText('항목 종류'), 'journal')
+  const label = variant === 'journal' ? '제목' : '이름'
+  const edit = variant === 'journal' ? '후속 기록' : '수정'
+  if (variant !== 'new-and-remove') await user.click(button(edit))
+  await user.type(screen.getByLabelText(label), '버릴 입력')
+  expect(unload()).toBe(true)
+  await user.click(button(variant === 'new-and-remove' ? '제거' : edit))
+  expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(variant === 'new-and-remove' ? '' : variant === 'journal' ? entry.title : account.name)
+  if (variant !== 'new-and-remove') await waitFor(() => expect(unload()).toBe(false))
+  else {
+    expect(unload()).toBe(true) // removal itself is still an unsaved document change
+    expect((button('장부 저장') as HTMLButtonElement).disabled).toBe(false)
+  }
+})
+
+test.each([null, { id: 42 }, { id: 'row', name: ['invalid'] }])('rejects malformed nested ledger rows without losing draft: %j', async row => {
+  const user = await start()
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '789')
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT'
+    ? Response.json({ revision: 'r', workspace: { ...blank(), accounts: [row] }, summary: null }) : undefined
+  await user.click(button('장부 저장'))
+  expect((await screen.findByRole('alert')).textContent).toContain('응답 형식')
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('789')
   expect(unload()).toBe(true)
 })
 

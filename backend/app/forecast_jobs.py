@@ -11,7 +11,7 @@ from psycopg import Error
 from psycopg.types.json import Jsonb
 
 from .forecast import ENGINE_VERSION, Forecast, ForecastInterrupted, run_forecast
-from .hosted_auth import Config, Owner, digest, owner_limit
+from .hosted_auth import Config, Owner, digest
 from .hosted_db import HostedConfig, hosted_config
 
 router = APIRouter(prefix="/api/v1/forecasts")
@@ -20,7 +20,6 @@ columns = "id, state, submitted_at, input, result, failure_reason, attempt_count
 
 @router.post("", status_code=202)
 def submit(data: Forecast, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "forecast-submit", 20)
     document = data.model_dump(mode="json")
     key = digest(json.dumps([ENGINE_VERSION, document], sort_keys=True, separators=(",", ":")))
     with cfg.connect() as db:

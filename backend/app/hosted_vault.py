@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import SecretStr, StringConstraints
 
-from .hosted_auth import Config, Input, Owner, owner_limit, verify_account_password
+from .hosted_auth import Config, Input, Owner, verify_account_password
 
 router = APIRouter(prefix="/api/profile")
 envelope = r"^v1\.[A-Za-z0-9+/]{22}==\.[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/]{64,}={0,2}$"
@@ -40,7 +40,6 @@ def profile(owner: Owner, cfg: Config):
 
 @router.post("", status_code=201)
 def create_profile(data: Consent, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "vault-write")
     with cfg.connect() as db:
         row = db.execute(
             f"""INSERT INTO wealthlens.vaults (owner_id, consent_version) VALUES (%s, %s)
@@ -54,7 +53,6 @@ def create_profile(data: Consent, owner: Owner, cfg: Config):
 
 @router.put("")
 def save_profile(data: Save, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "vault-write")
     replace = "portfolioCiphertext" in data.model_fields_set
     with cfg.connect() as db:
         row = db.execute(
@@ -71,7 +69,6 @@ def save_profile(data: Save, owner: Owner, cfg: Config):
 
 @router.delete("")
 def delete_profile(data: DeleteVault, owner: Owner, cfg: Config):
-    owner_limit(cfg, owner, "vault-delete", 10)
     verify_account_password(cfg, owner, data.password)
     with cfg.connect() as db:
         row = db.execute(

@@ -1,4 +1,6 @@
 import os
+from threading import Lock
+from time import monotonic
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -88,12 +90,29 @@ def readiness(response: Response) -> ReadinessResponse:
     return ReadinessResponse(status="ready")
 
 
+READINESS_CACHE_SECONDS = 3
+readiness_cache = {}
+readiness_lock = Lock()
+
+
+def cached_hosted_readiness(config):
+    with readiness_lock:
+        cached = readiness_cache.get(config)
+        if cached and monotonic() < cached[0]:
+            return cached[1]
+        try:
+            ready = hosted_schema_ready(config)
+        except psycopg.Error:
+            ready = False
+        if len(readiness_cache) >= 4:
+            readiness_cache.clear()
+        readiness_cache[config] = (monotonic() + READINESS_CACHE_SECONDS, ready)
+        return ready
+
+
 @app.get("/api/v1/ready", responses={503: {"model": ReadinessResponse}})
 def hosted_readiness(response: Response, config: Config) -> ReadinessResponse:
-    try:
-        if hosted_schema_ready(config):
-            return ReadinessResponse(status="ready")
-    except psycopg.Error:
-        pass
+    if cached_hosted_readiness(config):
+        return ReadinessResponse(status="ready")
     response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return ReadinessResponse(status="not_ready")

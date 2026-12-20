@@ -57,6 +57,27 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
   await button('장부 저장').click()
   await page.getByText('10,500,500원', { exact: true }).first().waitFor()
 
+  // A10: download the actual archived original and restore it through the UI.
+  await button('서버 복구 기록 확인').click()
+  const originalDownload = page.waitForEvent('download')
+  await button('이전 원본 내려받기').click()
+  await page.getByLabel('장부 계정 암호').fill('synthetic browser login phrase')
+  await button('재인증하고 내려받기').click()
+  const originalFile = await originalDownload
+  const original = JSON.parse((await readFile(await originalFile.path())).toString('utf8'))
+  assert.equal(original.assets.length, 1)
+  assert.equal(original.assets[0].minor_value, 10500000)
+  assert.match(originalFile.suggestedFilename(), /^wealthlens-original-.+\.json$/)
+  await page.getByRole('dialog', { name: '저장 원본 다운로드 재인증' }).waitFor({ state: 'hidden' })
+  await button('이 기록으로 복원').click()
+  await page.getByLabel('장부 계정 암호').fill('synthetic browser login phrase')
+  const restored = page.waitForResponse(response => response.url().endsWith('/api/v1/workspace/restore'))
+  await button('재인증하고 복원').click()
+  assert.equal((await restored).status(), 200)
+  await page.getByRole('dialog', { name: '서버 장부 복원 재인증' }).waitFor({ state: 'hidden' })
+  await page.getByText('10,500,000원', { exact: true }).first().waitFor()
+  assert.equal(await page.getByText('10,500,500원', { exact: true }).count(), 0)
+
   // Maximum-cardinality Korean ledger: validate, save, export the actual browser
   // backup, re-import it, and save again against the same journal history.
   const maximum = Buffer.from(JSON.stringify(maximalWorkbook()))

@@ -103,10 +103,10 @@ def test_savings_payments_are_not_all_treated_as_opening_principal():
     data = workbook()
     data["as_of"] = "2026-03-31"
     data["journal"] = []
-    data["assets"] = [dict(data["assets"][2], minor_value=100_000, valuation_date="2026-03-31")]
+    data["assets"] = [dict(data["assets"][2], minor_value=150_000, valuation_date="2026-03-31")]
     data["deposits"][0].update(opens="2026-01-31", matures="2026-04-30", monthly_contribution_krw=50_000)
     progress = ledger_summary(Workspace.model_validate(data))
-    assert progress["deposit_maturities"][0]["gross_krw"] == 100_000 + round(50_000 * (61 + 30) * .04 / 365)
+    assert progress["deposit_maturities"][0]["gross_krw"] == 150_000 + round(50_000 * (89 + 61 + 30) * .04 / 365)
 
 
 def test_postgresql_account_reset_and_revocation(hosted_database):

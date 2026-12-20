@@ -1,14 +1,38 @@
 """Bound and authenticate browser mutations independently of the Sites proxy."""
 
+import asyncio
+
+from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
 from .hosted_db import hosted_config
+from .hosted_auth import current_owner, owner_limit
 
 # See frontend/src/ledgerBackup.ts and docs/draft-and-size-limits.md.
 # Increase only the bounded ledger write/validation routes; other requests stay at 256 KiB.
 LEDGER_BODY_LIMIT = 16 * 1024 * 1024
 DEFAULT_BODY_LIMIT = 262_144
+AUTH_BODY_LIMIT = 16_384
+BODY_TIMEOUT_SECONDS = 3
+PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
+# Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
+OWNER_QUOTAS = {
+    ("PUT", "/api/v1/workspace"): ("workspace-write", 30),
+    ("POST", "/api/v1/workspace/validate"): ("workspace-validate", 60),
+    ("POST", "/api/v1/workspace/merge-journal"): ("workspace-merge", 30),
+    ("POST", "/api/v1/workspace/export"): ("workspace-export", 10),
+    ("POST", "/api/v1/workspace/raw"): ("workspace-raw", 10),
+    ("POST", "/api/v1/workspace/restore"): ("workspace-restore", 10),
+    ("POST", "/api/v1/forecasts"): ("forecast-submit", 20),
+    ("POST", "/api/v1/tax/evaluate"): ("tax-evaluate", 60),
+    ("POST", "/api/profile"): ("vault-write", 30),
+    ("PUT", "/api/profile"): ("vault-write", 30),
+    ("DELETE", "/api/profile"): ("vault-delete", 10),
+}
 
 
 def hosted_path(path: str) -> bool:
@@ -40,22 +64,38 @@ class HostedBoundary:
             if (headers.getlist("origin") != [cfg.origin] or headers.getlist("x-wealthlens") != [action]
                     or headers.getlist("content-type") != ["application/json"]):
                 return await JSONResponse({"detail": "쓰기 요청을 확인할 수 없습니다."}, status_code=403)(scope, receive, send_private)
+            route = (scope["method"], scope["path"])
+            if route not in PUBLIC_MUTATIONS:
+                try:
+                    owner = await run_in_threadpool(current_owner, Request(scope), cfg)
+                    if route in OWNER_QUOTAS:
+                        quota, maximum = OWNER_QUOTAS[route]
+                        await run_in_threadpool(owner_limit, cfg, owner, quota, maximum)
+                except HTTPException as error:
+                    return await JSONResponse({"detail": error.detail}, status_code=error.status_code,
+                                               headers=error.headers)(scope, receive, send_private)
             data = bytearray()
             maximum = LEDGER_BODY_LIMIT if (scope["method"], scope["path"]) in {
                 ("PUT", "/api/v1/workspace"), ("POST", "/api/v1/workspace/export"), ("POST", "/api/v1/workspace/validate"), ("POST", "/api/v1/workspace/merge-journal"),
             } else DEFAULT_BODY_LIMIT
-            while True:
-                message = await receive()
-                if message["type"] == "http.disconnect":
-                    return
-                chunk = message.get("body", b"")
-                if len(data) + len(chunk) > maximum:
-                    current = len(data) + len(chunk)
-                    return await JSONResponse({"detail": f"요청 본문이 너무 큽니다. 현재 수신 {current:,}B / 허용 {maximum:,}B",
-                                               "limit_bytes": maximum, "received_bytes": current}, status_code=413)(scope, receive, send_private)
-                data.extend(chunk)
-                if not message.get("more_body", False):
-                    break
+            if route in PUBLIC_MUTATIONS:
+                maximum = AUTH_BODY_LIMIT
+            try:
+                async with asyncio.timeout(BODY_TIMEOUT_SECONDS if route in PUBLIC_MUTATIONS else None):
+                    while True:
+                        message = await receive()
+                        if message["type"] == "http.disconnect":
+                            return
+                        chunk = message.get("body", b"")
+                        if len(data) + len(chunk) > maximum:
+                            current = len(data) + len(chunk)
+                            return await JSONResponse({"detail": f"요청 본문이 너무 큽니다. 현재 수신 {current:,}B / 허용 {maximum:,}B",
+                                                       "limit_bytes": maximum, "received_bytes": current}, status_code=413)(scope, receive, send_private)
+                        data.extend(chunk)
+                        if not message.get("more_body", False):
+                            break
+            except TimeoutError:
+                return await JSONResponse({"detail": "요청 본문 수신 시간이 초과됐습니다."}, status_code=408)(scope, receive, send_private)
 
             pending = bytes(data)
 
