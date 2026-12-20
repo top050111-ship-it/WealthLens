@@ -37,11 +37,14 @@ class Account(Input):
     name: Text
     institution: Text
     type: AccountType
+    isa_variant: Literal["standard", "reduced"] | None = None
     opened: date
     maturity: date | None = None
 
     @model_validator(mode="after")
     def check_dates(self):
+        if self.isa_variant is not None and self.type != "isa":
+            raise ValueError("ISA 가입 유형은 ISA 계좌에만 입력하세요.")
         if self.maturity and self.maturity <= self.opened:
             raise ValueError("만기일은 개설일 이후여야 합니다.")
         return self

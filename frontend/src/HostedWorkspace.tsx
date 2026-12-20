@@ -91,7 +91,7 @@ const optionsFrom = (rows: Values[], identifier = 'id'): Options =>
 function fields(pane: Pane, book: Workbook): Field[] {
   switch (pane) {
     case 'accounts': return [name, { name: 'institution', label: '금융기관' },
-      { name: 'type', label: '계좌 유형', options: accountTypes }, dateField('opened', '개설일'), dateField('maturity', '만기일', true)]
+      { name: 'type', label: '계좌 유형', options: accountTypes }, { name: 'isa_variant', label: '확인한 ISA 가입 유형 (해당 시)', options: [['standard', '일반형'], ['reduced', '서민형·농어민형']], optional: true }, dateField('opened', '개설일'), dateField('maturity', '만기일', true)]
     case 'assets': return [name, { name: 'account_id', label: '계좌', options: optionsFrom(book.accounts) },
       { name: 'bucket_id', label: '버킷', options: optionsFrom(book.buckets), optional: true },
       { name: 'type', label: '자산 유형', options: assetTypes },
@@ -553,7 +553,7 @@ export default function HostedWorkspace() {
       {notice && <p className="shell" role="status">{notice}</p>}
       <div hidden={!active('ledger')}><Ledger active={active('ledger')} /></div>
       {visited.has('forecast') && <div hidden={!active('forecast')}><HostedForecast active={active('forecast')} /></div>}
-      {visited.has('tax') && <div hidden={!active('tax')}><HostedTax /></div>}
+      {visited.has('tax') && <div hidden={!active('tax')}><HostedTax active={active('tax')} /></div>}
       {visited.has('retirement') && <div hidden={!active('retirement')}><App hosted active={active('retirement')} /></div>}
       {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><section className="panel hosted-panel">
         <h1>계정 삭제</h1>

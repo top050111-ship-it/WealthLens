@@ -1,39 +1,59 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage } from './hostedApi'
 import { useHostedStatus } from './hostedState'
 
 type Estimate = {
-  status: 'needs_rule' | 'estimated', year?: number,
+  status: 'needs_rule' | 'estimated', year?: number, reason?: string,
   rule?: { id: string, version: string, official_source: string, legal_basis: string, verified_at: string },
   remaining_contribution_krw?: number, earliest_exit?: string, term_met?: boolean, estimated_tax_krw?: number | null,
-  eligible_credit_base_krw?: number, estimated_credit_krw?: number,
+  eligible_credit_base_krw?: number, estimated_credit_krw?: number | null, income_required?: boolean,
+  excess?: Record<string, number>, limit_exceeded?: boolean,
 }
+type Catalog = { status: string, years: number[], rejected_count: number, rules: { kind: string, year: number, version: string }[], future_verified_years: number[] }
+type Account = { id: string, name: string, type: string, opened: string, isa_variant: string | null }
 const inputs = {
-  isa: [['paid_current_krw', '올해 납입액'], ['lifetime_paid_krw', '전체 납입액'],
-    ['eligible_carry_krw', '확인한 이월 한도'], ['eligible_net_gain_krw', '과세 대상 손익 통산액']],
-  pension: [['employment_income_krw', '총급여'], ['pension_paid_krw', '올해 연금저축 납입액'],
-    ['other_eligible_pension_paid_krw', '올해 IRP·DC의 공제 대상 추가 납입액']],
+  isa: [['paid_current_krw', '올해 납입액'], ['lifetime_paid_krw', '전체 납입액'], ['eligible_carry_krw', '확인한 이월 한도'], ['eligible_net_gain_krw', '과세 대상 손익 통산액']],
+  pension: [['employment_income_krw', '총급여'], ['comprehensive_income_krw', '종합소득금액'], ['pension_paid_krw', '올해 연금저축 납입액'], ['other_eligible_pension_paid_krw', '올해 IRP·DC의 공제 대상 추가 납입액']],
 }
 const won = (amount: number) => amount.toLocaleString('ko-KR') + '원'
+const reasons: Record<string, string> = { missing_catalog: '관리자가 세제 규칙 카탈로그를 아직 설정하지 않았습니다.', no_valid_rules: '사용할 수 있는 유효 규칙이 없습니다.', year_unavailable: '입력한 연도·유형의 규칙이 없습니다.', future_verification: '확인일이 미래인 규칙은 아직 사용할 수 없습니다.', income_threshold_missing: '종합소득 판정 기준이 규칙에 없어 관리자 확인이 필요합니다.' }
+const excessNames: Record<string, string> = { annual_contribution_krw: '연간 납입', lifetime_contribution_krw: '전체 납입', contribution_krw: '납입 한도', pension_credit_krw: '연금저축 공제', combined_credit_krw: '합산 공제' }
 
-export default function HostedTax() {
+export default function HostedTax({ active = true }: { active?: boolean }) {
   const [kind, setKind] = useState<'isa' | 'pension'>('isa')
+  const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({ isa: {}, pension: { income_basis: 'employment' } })
   const [result, setResult] = useState<Estimate>()
   const [error, setError] = useState('')
+  const [catalogError, setCatalogError] = useState('')
+  const [catalog, setCatalog] = useState<Catalog>()
+  const [accounts, setAccounts] = useState<Account[]>([])
+  const [account, setAccount] = useState('')
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const foreground = useRef(active)
+  foreground.current = active
+  const generation = useRef(0)
   useHostedStatus('tax', dirty, busy)
+  const draft = drafts[kind]
+  const set = (field: string, value: string) => { setDrafts(previous => ({ ...previous, [kind]: { ...previous[kind], [field]: value } })); setDirty(true); setResult(undefined) }
+  async function load() {
+    if (!foreground.current) return
+    const request = ++generation.current
+    setCatalogError('')
+    try {
+      const [rules, saved] = await Promise.all([api<Catalog>('/tax/rules'), api<{ workspace: { accounts: Account[] } | null }>('/workspace')])
+      if (request === generation.current && foreground.current) { setCatalog(rules); setAccounts(saved.workspace?.accounts.filter(row => row.type === 'isa') ?? []) }
+    } catch (reason) { if (request === generation.current && foreground.current) setCatalogError(errorMessage(reason)) }
+  }
+  useEffect(() => { if (active) void load(); return () => { generation.current++ } }, [active])
   async function assess(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const values = Object.fromEntries(inputs[kind].map(([key]) => [key, Number(form.get(key))]))
-    setError('')
-    setResult(undefined)
-    setBusy(true)
+    const values = Object.fromEntries(inputs[kind].map(([key]) => [key, draft[key] === undefined || draft[key] === '' ? null : Number(draft[key])]))
+    setError(''); setResult(undefined); setBusy(true)
     try {
       setResult(await api<Estimate>('/tax/evaluate', 'POST', {
-        kind, as_of: form.get('as_of'), ...values,
-        ...(kind === 'isa' ? { opened: form.get('opened'), variant: form.get('variant') } : {}),
+        kind, as_of: draft.as_of, ...values,
+        ...(kind === 'isa' ? { opened: draft.opened, variant: draft.variant } : { income_basis: draft.income_basis ?? 'employment' }),
       }))
     } catch (reason) { setError(errorMessage(reason)) }
     finally { setBusy(false) }
@@ -41,34 +61,50 @@ export default function HostedTax() {
   return <main className="shell hosted-shell">
     <h1>계좌 세제 검토</h1>
     {dirty && <p role="status">세제 검토 · 임시 입력과 결과는 이 창에서만 보관됩니다.</p>}
+    {catalogError && <p role="alert" className="error">규칙 조회 실패 · {catalogError}</p>}
+    <button className="outlined" disabled={busy} onClick={load}>세제 규칙 다시 조회</button>
+    {catalog && <p role="status">{catalog.status === 'missing_catalog' ? reasons.missing_catalog : `사용 가능한 연도: ${catalog.rules.filter(rule => rule.kind === kind).map(rule => rule.year).join(', ') || '없음'}`}
+      {catalog.future_verified_years.length > 0 && ` · 확인일이 미래인 연도: ${catalog.future_verified_years.join(', ')}`}
+      {catalog.rejected_count > 0 && ` · 무효·중복 규칙 ${catalog.rejected_count}개 격리 (관리자 확인 필요)`}</p>}
     <section className="panel hosted-panel">
-      <p>관리자가 확인한 적용 연도와 법령 버전으로 한도와 예상액을 계산합니다. 과세 대상 범위와 납입액은 확인한 값으로 입력하세요.</p>
+      <p>관리자가 확인한 적용 연도와 법령 버전으로 한도와 예상액을 계산합니다. 과세 대상 범위와 납입액은 확인한 값으로 입력하세요. 세율·공제율 bp에는 지방소득세가 포함됩니다.</p>
       <div className="row-actions hosted-actions">
         <button className="outlined" aria-pressed={kind === 'isa'} disabled={busy} onClick={() => { setKind('isa'); setResult(undefined) }}>ISA</button>
         <button className="outlined" aria-pressed={kind === 'pension'} disabled={busy} onClick={() => { setKind('pension'); setResult(undefined) }}>연금저축·IRP·DC</button>
       </div>
-      <form className="hosted-form" onSubmit={assess} key={kind} onChange={() => setDirty(true)}>
+      <form className="hosted-form" onSubmit={assess}>
         <fieldset className="hosted-book" disabled={busy}>
-        <label>세제 기준일<input name="as_of" type="date" required /></label>
-        {kind === 'isa' && <>
-          <label>개설일<input name="opened" type="date" required /></label>
-          <label>확인한 ISA 가입 유형<select name="variant"><option value="standard">일반형</option><option value="reduced">서민형·농어민형</option></select></label>
-        </>}
-        {inputs[kind].map(([field, label]) => <label key={field}>{label} (원)<input type="number"
-          name={field} required min={field === 'eligible_net_gain_krw' ? -100_000_000_000 : 0} max={100_000_000_000} /></label>)}
-        <button className="primary" disabled={busy}>세제 예상액 계산</button>
+          <label>세제 기준일<input name="as_of" type="date" value={draft.as_of ?? ''} onChange={event => set('as_of', event.target.value)} required /></label>
+          {kind === 'isa' && <>
+            <label>저장한 ISA 계좌<select value={account} onChange={event => {
+              setAccount(event.target.value)
+              const selected = accounts.find(row => row.id === event.target.value)
+              if (selected) { setDrafts(previous => ({ ...previous, isa: { ...previous.isa, opened: selected.opened, variant: selected.isa_variant ?? '' } })); setDirty(true); setResult(undefined) }
+            }}><option value="">직접 확인 입력</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+            <p>장부의 저장본에서 개설일·유형만 가져옵니다. 납입액은 직접 확인해 입력하세요.</p>
+            <label>개설일<input name="opened" type="date" required value={draft.opened ?? ''} onChange={event => set('opened', event.target.value)} /></label>
+            <label>확인한 ISA 가입 유형<select name="variant" required value={draft.variant ?? ''} onChange={event => set('variant', event.target.value)}><option value="">유형 확인 필요</option><option value="standard">일반형</option><option value="reduced">서민형·농어민형</option></select></label>
+          </>}
+          {kind === 'pension' && <label>소득 판정 기준<select value={draft.income_basis ?? 'employment'} onChange={event => set('income_basis', event.target.value)}><option value="employment">근로소득 총급여</option><option value="comprehensive">종합소득금액</option></select></label>}
+          {inputs[kind].map(([field, label]) => <label key={field}>{label} (원)<input type="number" name={field}
+            value={draft[field] ?? ''} onChange={event => set(field, event.target.value)} required={!['employment_income_krw', 'comprehensive_income_krw'].includes(field)}
+            min={field === 'eligible_net_gain_krw' ? -100_000_000_000 : 0} max={100_000_000_000} /></label>)}
+          <button className="primary" disabled={busy}>세제 예상액 계산</button>
         </fieldset>
       </form>
       {error && <p role="alert" className="error">{error}</p>}
-      {result?.status === 'needs_rule' && <p role="status">{result.year}년에 사용할 검증된 규칙이 없습니다.</p>}
+      {result?.status === 'needs_rule' && <p role="status"><span>{result.year}년에 사용할 검증된 규칙이 없습니다.</span>{result.reason && ' · ' + (reasons[result.reason] ?? '관리자 확인이 필요합니다.')}</p>}
       {result?.rule && <div role="status">
         <p>남은 납입액 {won(result.remaining_contribution_krw!)}</p>
         {result.earliest_exit && <p>의무기간 기준일 {result.earliest_exit} · {result.term_met ? '기간 충족' : '기간 미충족'}</p>}
         {typeof result.estimated_tax_krw === 'number' && <p>예상 세액 {won(result.estimated_tax_krw)}</p>}
-        {typeof result.eligible_credit_base_krw === 'number' && <p>공제 대상 납입액 {won(result.eligible_credit_base_krw)} · 예상 공제액 {won(result.estimated_credit_krw!)}</p>}
-        <p>규칙 {result.rule.id} v{result.rule.version} · 확인일 {result.rule.verified_at}{' '}
-          <a href={result.rule.official_source} target="_blank" rel="noreferrer">{result.rule.legal_basis}</a></p>
+        {typeof result.eligible_credit_base_krw === 'number' && <p>공제 대상 납입액 {won(result.eligible_credit_base_krw)} · {typeof result.estimated_credit_krw === 'number' ? '예상 공제액 ' + won(result.estimated_credit_krw) : '소득 입력 필요'}</p>}
+        {result.income_required && <p>총급여 또는 종합소득금액을 확인해 입력하세요. 0원·미입력에는 최대 공제율을 적용하지 않습니다.</p>}
+        {Object.entries(result.excess ?? {}).filter(([, value]) => value > 0).map(([field, value]) => <p key={field}>한도 초과 · {excessNames[field] ?? field} {won(value)}</p>)}
+        <p>규칙 {result.rule.id} v{result.rule.version} · 확인일 {result.rule.verified_at}{' '}<a href={result.rule.official_source} target="_blank" rel="noreferrer">{result.rule.legal_basis}</a></p>
       </div>}
+      <p>추정치이며 실제 세액·공제액을 보장하지 않습니다. 세무 자문이 아닙니다. 의무기간 미충족 해지 시 추징이 발생할 수 있습니다.</p>
+      <p>제외 범위: 거래 이력 기반 자동 납입 계산, ISA 연금 전환, 청년도약·청약·일반계좌, 금융소득종합과세, 수령·해지의 전체 과세 계산.</p>
     </section>
   </main>
 }
