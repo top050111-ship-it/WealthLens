@@ -7,6 +7,7 @@ import HostedSessions from './HostedSessions'
 import ReauthDialog from './ReauthDialog'
 import WorkspaceRecovery from './WorkspaceRecovery'
 import V2Editor from './V2Editor'
+import HostedIncome from './HostedIncome'
 import { api, ApiError, errorMessage } from './hostedApi'
 import { csvHeader, decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
 import { HostedState, sessionExpiredEvent, sessionStarted, useHostedStatus } from './hostedState'
@@ -508,8 +509,8 @@ function Ledger({ active }: { active: boolean }) {
   </main>
 }
 
-type View = 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
-const viewTitles: Record<View, string> = { ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
+type View = 'income' | 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
+const viewTitles: Record<View, string> = { income: '은퇴 소득원', ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
 
 export default function HostedWorkspace() {
   const [session, setSession] = useState<Session | null>()
@@ -624,6 +625,7 @@ export default function HostedWorkspace() {
       {notice && <p className="shell" role="status">{notice}</p>}
       <div hidden={!active('ledger')}><Ledger active={active('ledger')} /></div>
       {visited.has('forecast') && <div hidden={!active('forecast')}><HostedForecast active={active('forecast')} /></div>}
+      {visited.has('income') && <div hidden={!active('income')}><HostedIncome active={active('income')} /></div>}
       {visited.has('tax') && <div hidden={!active('tax')}><HostedTax active={active('tax')} /></div>}
       {visited.has('retirement') && <div hidden={!active('retirement')}><App hosted active={active('retirement')} /></div>}
       {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} /><section className="panel hosted-panel">

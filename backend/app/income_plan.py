@@ -1,12 +1,12 @@
 """Owner-scoped household income inputs and P4 constraints, never a withdrawal engine."""
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from pydantic import Field, model_validator
+from pydantic import Field, model_validator, ValidationError
 from psycopg.types.json import Jsonb
 
 from .hosted_auth import Config, Input, Owner
@@ -118,6 +118,16 @@ class IncomeStream(Input):
 
 
 class IncomePlan(Input):
+    @model_validator(mode="before")
+    @classmethod
+    def document_version(cls, value):
+        if isinstance(value, dict) and (
+            "version" in value
+            and (type(value["version"]) is not int or value["version"] != 1)
+        ):
+            raise ValueError("지원하지 않는 소득원 버전입니다.")
+        return value
+
     version: Literal[1] = 1
     as_of: date
     self_person: Person
@@ -432,6 +442,14 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                             else people[s.person].end_age
                         )
                     ]
+                    recipients = [
+                        s
+                        for s in recipients
+                        if people[s.person].death_age_scenario is None
+                        or year
+                        < people[s.person].birth_year
+                        + people[s.person].death_age_scenario
+                    ]
                     year_amount = yearly["maximum_monthly_krw"]
                     if len(recipients) > 1:
                         year_amount = round_won(
@@ -450,7 +468,9 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
             )
             if active_start is not None and rate is None:
                 active_start = (active_start * 12 + stream.timing_shift_months) // 12
-            active = active_start is not None and active_start <= year <= stop_year
+            active = (active_start is None and year <= stop_year) or (
+                active_start is not None and active_start <= year <= stop_year
+            )
             total = None if active and year_amount is None else 0
             if active and year_amount is not None:
                 total = 0
@@ -481,7 +501,9 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                             continue
                     elif offset < 0:
                         continue
-                    if stream.indexed:
+                    if stream.indexed and not (
+                        stream.kind == "basic" and stream.monthly_krw is None
+                    ):
                         amount_month *= (1 + Decimal(plan.inflation_bps) / 10000) ** (
                             year - plan.as_of.year
                         )
@@ -503,6 +525,26 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                     total += round_won(amount_month)
                 if stream.payout == "lump_sum":
                     total = stream.lump_sum_krw if year == start_year else 0
+                    if total is not None and total and stream.indexed:
+                        total = round_won(
+                            Decimal(total)
+                            * (1 + Decimal(plan.inflation_bps) / 10000)
+                            ** (year - plan.as_of.year)
+                        )
+                    if (
+                        total is not None
+                        and person.death_age_scenario is not None
+                        and year >= person.birth_year + person.death_age_scenario
+                    ):
+                        total = (
+                            round_won(
+                                Decimal(total)
+                                * (10000 - person.survivor_reduction_bps)
+                                / 10000
+                            )
+                            if stream.survivor_conversion
+                            else 0
+                        )
             schedule.append(
                 {
                     "year": year,
@@ -545,6 +587,13 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                     "stream_id": stream.id,
                     "account_id": account.id,
                     "kind": stream.kind,
+                    "wrapper_type": account.wrapper_type,
+                    "account_opened": account.opened,
+                    "account_maturity": account.maturity,
+                    "isa_variant": account.isa_variant,
+                    "priority_slot": "bridge_asset"
+                    if stream.kind == "isa"
+                    else "pension_asset",
                     "balance_krw": balance,
                     "accumulation_estimate_krw": accumulation,
                     "annual_target_krw": stream.annual_target_krw,
@@ -568,6 +617,7 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                     "end_age": stream.end_age,
                     "contribution_basis": basis,
                     "credited_basis_ratio_bps": stream.credited_basis_ratio_bps,
+                    "ratio_assumption_confirmed": stream.ratio_assumption_confirmed,
                     "isa_pension_transfer": stream.isa_pension_transfer,
                     "rule": rule,
                     "execution": "P4_asset_withdrawal_only",
@@ -587,6 +637,9 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                 "start_year": start_year,
                 "end_year": stop_year,
                 "adjustment": rate,
+                "break_even": national_break_even(stream, person, rate, plan)
+                if stream.kind == "national"
+                else None,
                 "monthly_input_krw": stream.monthly_krw,
                 "linked_home_asset_id": stream.linked_home_asset_id,
                 "home_value_krw": assets[stream.linked_home_asset_id].value_krw()
@@ -614,6 +667,26 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                 unknown.append(str(stream["id"]))
             else:
                 composition[stream["kind"]] += item["annual_krw"]
+        targets = []
+        for source in plan.streams:
+            if (
+                not source.enabled
+                or source.eligibility == "not_applicable"
+                or source.kind not in BALANCE_KINDS
+            ):
+                continue
+            who = people[source.person]
+            if source.start_age is None:
+                targets.append(None)
+            elif who.birth_year + source.start_age <= year <= who.birth_year + (
+                source.end_age if source.end_age is not None else who.end_age
+            ) and (
+                source.payout != "lump_sum" or year == who.birth_year + source.start_age
+            ):
+                targets.append(source.annual_target_krw)
+        withdrawal_target = (
+            None if any(value is None for value in targets) else sum(targets)
+        )
         known = sum(composition.values())
         if known > 9_007_199_254_740_991 or any(
             c.get("accumulation_estimate_krw") is not None
@@ -643,6 +716,7 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                 "retired": year >= retire_year,
                 "income_gap": year >= retire_year and known == 0 and not unknown,
                 "potential_gap": year >= retire_year and known == 0 and bool(unknown),
+                "asset_withdrawal_target_krw": withdrawal_target,
                 "asset_withdrawal": "P4_not_executed",
             }
         )
@@ -681,16 +755,20 @@ def read(owner: Owner, cfg: Config):
         ).fetchone()
     if not row:
         return {"revision": None, "plan": None}
-    return {
-        "revision": row["revision"],
-        "plan": IncomePlan.model_validate(row["document"]),
-    }
+    try:
+        document = IncomePlan.model_validate(row["document"])
+    except ValidationError:
+        raise HTTPException(
+            409, "저장 소득원을 읽을 수 없습니다. 저장 원본 내보내기로 보존하세요."
+        ) from None
+    return {"revision": row["revision"], "plan": document}
 
 
 @router.post("/preview")
 def preview(data: IncomePlan, owner: Owner, cfg: Config):
     stored = linked_workspace(owner, cfg)
     return {
+        "plan": data,
         "analysis": evaluate_plan(data, stored["workspace"]),
         "workspace_revision": stored["revision"],
     }
@@ -702,6 +780,15 @@ def save(data: Update, owner: Owner, cfg: Config):
         db.execute(
             "SELECT id FROM wealthlens.accounts WHERE id=%s FOR UPDATE", (owner,)
         )
+        existing = db.execute(
+            "SELECT revision,document FROM wealthlens.income_plans WHERE owner_id=%s FOR UPDATE",
+            (owner,),
+        ).fetchone()
+        if existing and existing["document"].get("version") != 1:
+            raise HTTPException(
+                409,
+                "지원하지 않는 소득원 버전은 덮어쓸 수 없습니다. 원본을 내보내세요.",
+            )
         # Serialize against concurrent ledger replacement; never accept another owner's account IDs.
         current = db.execute(
             "SELECT revision,document FROM wealthlens.workspaces WHERE owner_id=%s FOR SHARE",
@@ -730,13 +817,22 @@ def save(data: Update, owner: Owner, cfg: Config):
 
 @router.get("/export")
 def export(owner: Owner, cfg: Config):
-    saved = read(owner, cfg)
+    with cfg.connect() as db:
+        row = db.execute(
+            "SELECT revision,document FROM wealthlens.income_plans WHERE owner_id=%s",
+            (owner,),
+        ).fetchone()
+    saved = (
+        {"revision": row["revision"], "plan": row["document"]}
+        if row
+        else {"revision": None, "plan": None}
+    )
     return {
         **saved,
         "metadata": {
-            "schema_version": 1,
+            "schema_version": saved["plan"].get("version") if saved["plan"] else 1,
             "app_version": "0.1.0",
-            "exported_on": date.today().isoformat(),
+            "exported_at": datetime.now(timezone.utc).isoformat(),
             "contains": "household_income_and_account_constraints",
         },
     }
@@ -804,10 +900,81 @@ def receiving_constraints(stream, year, person, balance, rule):
         "above_threshold": None
         if threshold is None or stream.annual_target_krw is None
         else stream.annual_target_krw > threshold,
-        "age_tax_rate_bps": rate,
+        "minimum_start_age": params.get("minimum_start_age"),
+        "minimum_start_age_met": None
+        if params.get("minimum_start_age") is None or stream.start_age is None
+        else stream.start_age >= params["minimum_start_age"],
+        "minimum_account_years": params.get("minimum_account_years"),
+        "age_tax_rate_bps": rate
+        if receipt_year is not None and receipt_year > 0
+        else None,
         "retirement_tax_reduction_bps": reduction,
         "basis_year": rule["basis_year"],
         "rule_status": rule["status"],
         "assumption": rule["assumption"],
         "after_tax_krw": None,
     }
+
+
+def national_break_even(stream, person, rate, plan):
+    assumptions = {
+        "pretax": True,
+        "inflation_bps": plan.inflation_bps,
+        "discounting": "none",
+        "current_policy_fixed": plan.freeze_current_policy,
+        "horizon_age": person.end_age,
+        "method": "월 누적 명목액 비교, 미래 제도·세금·유족 정산 미반영",
+    }
+    if (
+        rate is None
+        or stream.amount_basis != "normal_start"
+        or not stream.monthly_krw
+        or not plan.freeze_current_policy
+    ):
+        return {"status": "needs_rule_or_baseline", "assumptions": assumptions}
+    shift = rate["shift_months"]
+    if shift == 0:
+        return {"status": "same_start", "assumptions": assumptions}
+    normal = rate["normal_age"] * 12
+    chosen = normal + shift
+    end = (
+        min(
+            person.end_age,
+            person.death_age_scenario
+            if person.death_age_scenario is not None
+            else person.end_age,
+        )
+        * 12
+    )
+    normal_sum = chosen_sum = Decimal(0)
+    portion = Decimal(stream.deferred_portion_bps) / 10000
+    for month in range(min(normal, chosen), end):
+        amount = Decimal(stream.monthly_krw)
+        if stream.indexed:
+            amount *= (1 + Decimal(plan.inflation_bps) / 10000) ** (
+                (person.birth_year + month // 12) - plan.as_of.year
+            )
+        if month >= normal:
+            normal_sum += amount
+        if shift > 0:
+            chosen_sum += amount * (
+                (1 - portion if month >= normal else 0)
+                + (
+                    portion * Decimal(rate["rate_bps"]) / 10000
+                    if month >= chosen
+                    else 0
+                )
+            )
+        elif month >= chosen:
+            chosen_sum += amount * rate["rate_bps"] / 10000
+        if month >= max(normal, chosen) and (
+            (shift < 0 and normal_sum >= chosen_sum)
+            or (shift > 0 and chosen_sum >= normal_sum)
+        ):
+            return {
+                "status": "scenario_estimate",
+                "age_years": (month + 1) // 12,
+                "age_months": (month + 1) % 12,
+                "assumptions": assumptions,
+            }
+    return {"status": "not_reached_in_horizon", "assumptions": assumptions}

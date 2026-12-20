@@ -57,6 +57,9 @@ def test_bridge_55_to_65_unknown_and_disabled_and_inflation():
     assert first["annual_income_krw"] == 12 * round(1000 * 1.02**10)
     assert result["streams"][0]["rule"]["status"] == "needs_rule"
     assert p.model_dump() == old
+    unknown_start = evaluate_plan(plan([stream(start_age=None)]), rules=[])
+    assert unknown_start["timeline"][0]["potential_gap"] is True
+    assert unknown_start["timeline"][0]["annual_income_krw"] is None
     unknown = evaluate_plan(plan([stream(monthly_krw=None)]), rules=[])
     assert (
         next(r for r in unknown["timeline"] if r["year"] == 2034)["annual_income_krw"]
@@ -322,3 +325,55 @@ def test_survivor_requires_explicit_reduction_and_user_amount_is_not_statutory()
         )
     with pytest.raises(ValidationError):
         plan([stream(), stream()])
+
+
+def test_future_income_plan_cannot_be_overwritten_and_raw_export_survives(
+    hosted_database,
+):
+    from psycopg.types.json import Jsonb
+
+    a = activate(hosted_database, "future-income@example.org")
+    data = plan([stream()]).model_dump(mode="json")
+    saved = a.put(
+        "/api/v1/income-plan", headers=WRITE, json={"revision": None, "plan": data}
+    ).json()
+    with hosted_database.connect() as db:
+        db.execute(
+            "UPDATE wealthlens.income_plans SET document=%s",
+            (Jsonb(data | {"version": 2}),),
+        )
+    assert a.get("/api/v1/income-plan").status_code == 409
+    assert a.get("/api/v1/income-plan/export").json()["plan"]["version"] == 2
+    assert (
+        a.put(
+            "/api/v1/income-plan",
+            headers=WRITE,
+            json={"revision": saved["revision"], "plan": data},
+        ).status_code
+        == 409
+    )
+
+
+def test_national_break_even_is_explicit_pretax_fixed_policy_scenario():
+    from app.income_plan import national_break_even
+
+    p = plan(freeze_current_policy=True)
+    s = IncomeStream.model_validate(
+        stream(start_age=60, amount_basis="normal_start", indexed=False)
+    )
+    estimate = national_break_even(
+        s, p.self_person, {"normal_age": 65, "shift_months": -60, "rate_bps": 7000}, p
+    )
+    assert estimate["status"] == "scenario_estimate"
+    assert (estimate["age_years"], estimate["age_months"]) == (76, 8)
+    assert estimate["assumptions"]["pretax"] is True
+    p.freeze_current_policy = False
+    assert (
+        national_break_even(
+            s,
+            p.self_person,
+            {"normal_age": 65, "shift_months": -60, "rate_bps": 7000},
+            p,
+        )["status"]
+        == "needs_rule_or_baseline"
+    )

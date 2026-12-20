@@ -69,6 +69,8 @@ async def validation_error(request: Request, error: RequestValidationError):
                 context = "장부 백업"
             elif path.startswith("/api/v1/workspace"):
                 context = "장부 입력"
+            elif path.startswith("/api/v1/income-plan"):
+                context = "가구·소득원 입력"
             elif path.startswith("/api/v1/forecasts"):
                 context = "전망 입력"
             elif path.startswith("/api/v1/tax/"):
