@@ -267,6 +267,16 @@ test('B6 editing clears obsolete 422 field locations', async () => {
   expect(screen.getByLabelText('이름').getAttribute('aria-invalid')).toBe('false')
 })
 
+test('B6 removing a row cannot move its old 422 marker onto the next row', async () => {
+  const row = { id: 'a', name: '첫 합성 계좌', institution: '합성', type: 'general', opened: '2020-01-01', maturity: null }
+  saved = { revision: 'r', summary: null, workspace: { ...blank(), accounts: [row, { ...row, id: 'b', name: '둘째 합성 계좌' }] } }
+  const user = await start()
+  override = (url, method) => url.endsWith('/workspace') && method === 'PUT' ? Response.json({ detail: 'synthetic', errors: [{ path: ['body', 'workspace', 'accounts', 0, 'name'], reason: 'synthetic' }] }, { status: 422 }) : undefined
+  await user.click(button('장부 저장')); await screen.findByRole('alert')
+  await user.click(screen.getAllByRole('button', { name: '제거' })[0])
+  expect(screen.getByText('둘째 합성 계좌', { selector: 'strong' }).closest('li')?.classList.contains('invalid-row')).toBe(false)
+})
+
 test('B9 invalid root values block save before network submission', async () => {
   const user = await start()
   await user.type(screen.getByLabelText('월 생활비 (원)'), '100000000001')

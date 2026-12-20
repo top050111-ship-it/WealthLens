@@ -21,7 +21,7 @@ type Summary = {
   deposit_maturities: { id: string, maturity: string, gross_krw: number, interest_krw: number, net_krw: number | null }[]
   concentrated: { id: string, name: string, ratio: number }[]
   concentration_applicable: boolean
-  next_debt_payments?: { id: string, name: string, maturity: string | null, interest_krw: number, principal_paid_krw: number, balance_after_krw: number, negative_amortization: boolean, past_due: boolean }[]
+  next_debt_payments?: { id: string, name: string, maturity: string | null, interest_krw: number, principal_paid_krw: number, balance_after_krw: number, negative_amortization: boolean, interest_only?: boolean, past_due: boolean }[]
 }
 type Saved = { revision: string | null, workspace: Workbook | null, summary: Summary | null, normalized_legacy_text?: boolean }
 type Field = {
@@ -139,9 +139,10 @@ function SummaryView({ summary }: { summary: Summary }) {
     {summary.concentration_applicable && <p>{summary.concentrated.length
       ? summary.concentrated.map(row => `${row.name} ${(row.ratio * 100).toFixed(1)}%`).join(' · ') + ' 순자산 대비 집중도 기준 초과'
       : '설정한 집중도 기준을 초과한 종목이 없습니다.'}</p>}
-    {summary.next_debt_payments?.map(debt => <p key={debt.id} role={debt.negative_amortization || debt.past_due ? 'status' : undefined}>
+    {summary.next_debt_payments?.map(debt => <p key={debt.id} role={debt.negative_amortization || debt.interest_only || debt.past_due ? 'status' : undefined}>
       {debt.name} · 다음 이자 {won(debt.interest_krw)} · 원금 상환 {won(debt.principal_paid_krw)} · 상환 후 잔액 {won(debt.balance_after_krw)}
       {debt.negative_amortization && ' · 역상각: 상환액이 이자보다 적습니다.'}{debt.past_due && ' · 부채 만기일이 지났습니다.'}
+      {debt.interest_only && ' · 이자만 상환하여 원금이 줄지 않습니다.'}
     </p>)}
     {summary.deposit_maturities.length > 0 && <><h3>예적금 예상 만기</h3>{summary.deposit_maturities.map(deposit => <p key={deposit.id}>
       {deposit.maturity} · 예상 이자 {won(deposit.interest_krw)} · 세전 {won(deposit.gross_krw)} · {deposit.net_krw === null ? '과세율 입력 필요' : '세후 ' + won(deposit.net_krw)}
@@ -407,7 +408,7 @@ function Ledger({ active }: { active: boolean }) {
         <p>CSV 기대 헤더: {csvHeader}</p>
         <div className="hosted-form">
           <label>가져올 CSV의 계좌<select aria-label="가져올 CSV의 계좌" value={importAccount}
-            onChange={event => { setImportAccount(event.target.value); setImported(undefined) }}>
+            onChange={event => { invalidatePreviews(); setImportAccount(event.target.value) }}>
             <option value="">계좌 선택</option>
             {optionsFrom(book.accounts).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
@@ -443,7 +444,7 @@ function Ledger({ active }: { active: boolean }) {
         </div>}
       </section>
       {undoBook && <button className="outlined" disabled={formDirty} onClick={() => {
-        if (!window.confirm('백업 적용 전 초안으로 되돌릴까요?')) return
+        if (!window.confirm((undoKind === 'CSV' ? 'CSV' : '백업') + ' 적용 전 초안으로 되돌릴까요?')) return
         setBook(undoBook); setUndoBook(undefined); setEditorKey(key => key + 1); setNotice((undoKind === 'CSV' ? 'CSV' : '백업') + ' 적용 전 초안을 복원했습니다.')
       }}>{undoKind === 'CSV' ? 'CSV 적용 되돌리기' : '백업 적용 되돌리기'}</button>}
       <p role={oversized ? 'alert' : undefined} className={oversized ? 'error' : undefined}>장부 저장 크기 · {sizeMessage(requestBytes, ledgerBytesLimit)}{oversized && ' · 허용 크기를 초과하여 저장할 수 없습니다.'}</p>

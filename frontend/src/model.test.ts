@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import { adjust, example, forecast, pathCount, validPlan } from './model'
+import { adjust, example, forecast, money, pathCount, validPlan } from './model'
+
+test('B13 rounding across ten thousand eok promotes the amount to jo', () => {
+  expect(money(99_999_999)).toBe('1조')
+  expect(money(99_999_949)).toBe('9,999.99억')
+  expect(money(100_000_000)).toBe('1조')
+})
 
 const flat = {
   ...example, age: 59, retirement: 60, end: 61, assets: 100, saving: 10, spending: 10,

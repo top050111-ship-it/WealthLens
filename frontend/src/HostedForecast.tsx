@@ -61,6 +61,7 @@ function ResultView({ job, comparison }: { job: Job, comparison?: Job }) {
       {' · '}목표 시점 중앙값 {won(result.goal.p50)}</p>
     {comparison?.result && <p>비교 작업 · 목표 {comparison.result.goal.month}개월 {won(comparison.result.goal.target_krw)}
       {' · '}달성 {percentage(comparison.result.goal.reached_paths, comparison.result.paths)}
+      {' '}({comparison.result.goal.reached_paths}/{comparison.result.paths})
       {' · '}목표 시점 중앙값 {won(comparison.result.goal.p50)}</p>}
     {result.correlation_adjusted && <p role="status">bp 반올림 오차 범위의 상관 행렬을 PSD로 보정하고 충격 분산을 1로 정규화했습니다.</p>}
     <p>표본 오차가 있습니다. 비율의 최대 표준오차는 약 {(50 / Math.sqrt(result.paths)).toFixed(2)}%p입니다.</p>
@@ -84,6 +85,7 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
   const [comparison, setComparison] = useState<Job>()
   const [error, setError] = useState('')
   const [pollError, setPollError] = useState('')
+  const [sensitivityNotice, setSensitivityNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const listGeneration = useRef(0)
   const operation = useRef(0)
@@ -140,12 +142,21 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
     finally { operationBusy.current = false; setBusy(false) }
   }
   async function submit(adjustment = 0) {
+    setSensitivityNotice('')
     await perform(async () => {
       if (adjustment && !job?.input) throw new Error('원본 입력이 있는 작업을 선택하세요.')
       const plan: ReturnType<typeof preset> = adjustment ? structuredClone(job!.input!) : JSON.parse(input)
       if (adjustment) {
         if (!Array.isArray(plan.assets)) throw new SyntaxError()
-        plan.assets = plan.assets.map(asset => asset.annual_volatility_bps > 0 ? { ...asset, annual_return_bps: asset.annual_return_bps + adjustment } : asset)
+        let clamped = false
+        plan.assets = plan.assets.map(asset => {
+          if (asset.annual_volatility_bps <= 0) return asset
+          const requested = asset.annual_return_bps + adjustment
+          const annual_return_bps = Math.max(-9500, Math.min(10000, requested))
+          clamped ||= requested !== annual_return_bps
+          return { ...asset, annual_return_bps }
+        })
+        if (clamped) setSensitivityNotice('민감도 수익률을 상한 10000bp·하한 -9500bp 범위로 조정했습니다.')
       }
       const next = await api<Job>('/forecasts', 'POST', plan)
       if (adjustment && job?.result) setComparison(job)
@@ -198,6 +209,7 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
       </div>
     </section>
     {error && <p className="error" role="alert">{error}</p>}
+    {sensitivityNotice && <p role="status">{sensitivityNotice}</p>}
     <section className="panel hosted-panel">
       <h2>전망 결과</h2>
       {job ? <>

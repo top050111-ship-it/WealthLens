@@ -13,10 +13,12 @@ from fastapi import APIRouter, HTTPException
 from pydantic import Field, HttpUrl, TypeAdapter, ValidationError, model_validator
 
 from .hosted_auth import Config, Input, Owner
-from .ledger import BasisPoints, Money, Text, round_won
+from .ledger import Money, Text, round_won
 
 router = APIRouter(prefix="/api/v1/tax")
 logger = logging.getLogger("wealthlens.tax")
+RuleAmount = Annotated[int, Field(strict=True, gt=0, le=100_000_000_000)]
+RuleRate = Annotated[int, Field(strict=True, gt=0, le=10_000)]
 
 
 class Rule(Input):
@@ -45,12 +47,12 @@ class Rule(Input):
 
 class IsaRule(Rule):
     kind: Literal["isa"]
-    annual_limit_krw: Money
-    lifetime_limit_krw: Money
+    annual_limit_krw: RuleAmount
+    lifetime_limit_krw: RuleAmount
     term_years: Annotated[int, Field(strict=True, ge=1, le=20)]
-    standard_exempt_krw: Money
-    reduced_exempt_krw: Money
-    excess_tax_bps: BasisPoints
+    standard_exempt_krw: RuleAmount
+    reduced_exempt_krw: RuleAmount
+    excess_tax_bps: RuleRate
 
     @model_validator(mode="after")
     def ceilings(self):
@@ -61,14 +63,14 @@ class IsaRule(Rule):
 
 class PensionRule(Rule):
     kind: Literal["pension"]
-    contribution_limit_krw: Money
-    pension_credit_ceiling_krw: Money
-    combined_credit_ceiling_krw: Money
-    lower_income_threshold_krw: Money
+    contribution_limit_krw: RuleAmount
+    pension_credit_ceiling_krw: RuleAmount
+    combined_credit_ceiling_krw: RuleAmount
+    lower_income_threshold_krw: RuleAmount
     # None preserves salary-only legacy catalogs; comprehensive-income estimates need this field.
-    lower_comprehensive_income_threshold_krw: Money | None = None
-    lower_income_credit_bps: BasisPoints
-    regular_credit_bps: BasisPoints
+    lower_comprehensive_income_threshold_krw: RuleAmount | None = None
+    lower_income_credit_bps: RuleRate
+    regular_credit_bps: RuleRate
 
     @model_validator(mode="after")
     def ceilings(self):
@@ -206,6 +208,8 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
         paid = request.pension_paid_krw + request.other_eligible_pension_paid_krw
         total_known = request.non_credit_pension_paid_krw is not None
         total_paid = paid + (request.non_credit_pension_paid_krw or 0)
+        unused = "comprehensive_income_krw" if request.income_basis == "employment" else "employment_income_krw"
+        ignored_income_fields = [unused] if getattr(request, unused) else []
         eligible = min(min(request.pension_paid_krw, rule.pension_credit_ceiling_krw) + request.other_eligible_pension_paid_krw,
                        rule.combined_credit_ceiling_krw)
         income = request.employment_income_krw if request.income_basis == "employment" else request.comprehensive_income_krw
@@ -219,6 +223,7 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
         return {"status": "estimated", "rule": provenance,
                 "remaining_contribution_krw": max(0, rule.contribution_limit_krw - total_paid) if total_known else None,
                 "contribution_total_known": total_known, "non_credit_pension_paid_krw": request.non_credit_pension_paid_krw,
+                "ignored_income_fields": ignored_income_fields,
                 "eligible_credit_base_krw": eligible, "estimated_credit_krw": None if rate is None else round_won(Decimal(eligible) * rate / 10_000),
                 "income_required": rate is None, "excess": excess, "limit_exceeded": any(excess.values())}
     raise ValueError("Tax rule and request types differ")
@@ -230,7 +235,8 @@ def available_rules(_owner: Owner):
     active = [rule for rule in catalog["rules"] if rule.verified_at <= date.today()]
     return {"status": catalog["status"], "years": sorted({rule.year for rule in active}), "rejected_count": catalog["rejected"],
             "warnings": catalog["warnings"],
-            "rules": [{"kind": rule.kind, "year": rule.year, "version": rule.version} for rule in active],
+            "rules": [{"kind": rule.kind, "year": rule.year, "version": rule.version,
+                       "effective_from": rule.effective_from.isoformat(), "effective_to": rule.effective_to.isoformat()} for rule in active],
             "future_verified_years": sorted({rule.year for rule in catalog["rules"] if rule.verified_at > date.today()})}
 
 

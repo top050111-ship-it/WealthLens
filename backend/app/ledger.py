@@ -287,6 +287,7 @@ def ledger_summary(workspace: Workspace):
         "concentration_applicable": equity is not None and equity > 0 and workspace.concentration_bps is not None,
         "next_debt_payments": [{"id": debt.id, "name": debt.name, "maturity": debt.maturity,
                                 "negative_amortization": debt.monthly_payment_krw < debt.next_month()["interest_krw"],
+                                "interest_only": debt.balance_krw > 0 and debt.monthly_payment_krw == debt.next_month()["interest_krw"],
                                 "past_due": bool(debt.maturity and debt.maturity < workspace.as_of),
                                 **debt.next_month()} for debt in workspace.liabilities],
         "deposit_maturities": [

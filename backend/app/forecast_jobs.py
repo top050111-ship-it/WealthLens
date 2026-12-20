@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import logging
 from time import sleep
 from uuid import UUID
 
@@ -13,9 +12,11 @@ from psycopg.types.json import Jsonb
 from .forecast import ENGINE_VERSION, Forecast, ForecastInterrupted, run_forecast
 from .hosted_auth import Config, Owner, digest
 from .hosted_db import HostedConfig, hosted_config
+from .operations import logger as operations_logger
 
 router = APIRouter(prefix="/api/v1/forecasts")
 columns = "id, state, submitted_at, input, result, failure_reason, attempt_count, finished_at"
+logger = operations_logger.getChild("worker")
 
 
 @router.post("", status_code=202)
@@ -127,7 +128,7 @@ def run_next(cfg: HostedConfig):
         except Exception:
             reason = "error"
         if reason:
-            logging.getLogger("wealthlens.worker").warning("forecast_failed", extra={"failure_reason": reason})
+            logger.warning("forecast_failed", extra={"failure_reason": reason})
         db.execute(
             """UPDATE wealthlens.forecasts SET state = %s, result = %s, failure_reason = %s,
                finished_at = now(), attempt = NULL, lease_until = NULL
