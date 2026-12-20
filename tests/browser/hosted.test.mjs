@@ -177,7 +177,7 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
     JSON.stringify(await page.evaluate(() => Array.from(document.querySelectorAll('body *')).filter(el => el.getBoundingClientRect().right > innerWidth && !el.closest('.table-wrap')).map(el => ({ tag: el.tagName, className: String(el.className), width: el.getBoundingClientRect().width, right: el.getBoundingClientRect().right })).slice(0, 12))))
 
   // Stage 1 migration now opens the v2 detail editor, retaining max-size legacy data.
-  await button('내 장부').click()
+  await button('장부').click()
   const v2Preview = page.waitForResponse(response => response.url().endsWith('/api/v1/workspace/migrate'))
   await button('v2 변환 미리보기').click()
   assert.equal((await v2Preview).status(), 200)
