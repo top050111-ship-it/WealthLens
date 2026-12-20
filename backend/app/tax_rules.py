@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import Field, HttpUrl, TypeAdapter, ValidationError, model_validator
 
 from .hosted_auth import Config, Input, Owner
-from .ledger import Money, Text, round_won, AccountType
+from .ledger import Money, Text, Note, round_won, AccountType
 from .ledger_v2 import AssetClass
 
 router = APIRouter(prefix="/api/v1/tax")
@@ -94,9 +94,29 @@ class InvestmentTaxRule(Rule):
 class RetirementRule(Rule):
     """Shared P2–P6 registry. Values must be verified operator data, never defaults."""
     kind: Literal["retirement"]
-    policy: Literal["national_pension", "basic_pension", "retirement_pension", "personal_pension", "isa_transfer", "housing_pension", "employment_interactions"]
+    policy: Literal["national_pension", "basic_pension", "retirement_pension", "personal_pension", "isa_transfer", "housing_pension", "employment_interactions", "spending_statistics", "care_costs", "housing_costs", "gift_tax", "estate_tax"]
     parameters: dict[Text, Annotated[int, Field(strict=True, ge=0, le=100_000_000_000)]] = Field(min_length=1, max_length=64)
     scope: Text
+
+
+class RuleProposal(Input):
+    """Sourced statistics or input suggestions; never operative rules."""
+    id: Text
+    version: Text
+    policy: Text
+    year: Annotated[int, Field(strict=True, ge=1900, le=9999)]
+    source_name: Text
+    source_url: HttpUrl
+    reviewed_at: date
+    status: Literal["needs_rule", "verified_statistic"]
+    verified_at: date | None = None
+    parameters: dict[Text, Annotated[int, Field(strict=True, ge=-100000, le=100_000_000_000)]] = Field(max_length=64)
+    notes: Note
+
+
+def read_proposals():
+    path = Path(__file__).parent / "data" / "tax-rule-proposals.json"
+    return TypeAdapter(list[RuleProposal]).validate_json(path.read_text())
 
 
 RuleAdapter = TypeAdapter(Annotated[IsaRule | PensionRule | InvestmentTaxRule | RetirementRule, Field(discriminator="kind")])
@@ -106,7 +126,7 @@ Catalog = TypeAdapter(list[Annotated[IsaRule | PensionRule | InvestmentTaxRule |
 def read_catalog():
     filename = os.environ.get("WEALTHLENS_TAX_CATALOG")
     if not filename:
-        return {"status": "missing_catalog", "rules": [], "rejected": 0, "warnings": []}
+        return {"status": "missing_catalog", "rules": [], "rejected": 0, "warnings": [], "proposals": read_proposals()}
     try:
         stat = Path(filename).stat()
     except OSError:
@@ -154,7 +174,7 @@ def cached_catalog(filename, modified, size, today):
     if invalid:
         logger.warning("tax_rules_ambiguous", extra={"rejected_count": len(invalid)})
     rules = [rule for index, rule in enumerate(rules) if index not in invalid]
-    return {"status": "available" if rules else "no_valid_rules", "rules": rules, "rejected": rejected + len(invalid), "warnings": warnings}
+    return {"status": "available" if rules else "no_valid_rules", "rules": rules, "rejected": rejected + len(invalid), "warnings": warnings, "proposals": read_proposals()}
 
 
 def read_rules():

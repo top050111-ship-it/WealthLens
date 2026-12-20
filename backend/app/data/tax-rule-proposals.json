@@ -1,0 +1,134 @@
+[
+  {
+    "id": "living-starts",
+    "version": "2026-12-20-draft1",
+    "policy": "spending_statistics",
+    "year": 2024,
+    "source_name": "국민연금연구원 KReIS 제10차(2024년도) 부가조사",
+    "source_url": "https://institute.nps.or.kr/fileDown.do?atchFileId=FL25003726&atchFileSn=3",
+    "reviewed_at": "2026-12-20",
+    "status": "verified_statistic",
+    "parameters": {
+      "couple_adequate_krw": 2981000,
+      "single_adequate_krw": 1976000,
+      "couple_minimum_krw": 2166000,
+      "single_minimum_krw": 1392000,
+      "seoul_couple_adequate_krw": 3296000
+    },
+    "notes": "원문105쪽 표Ⅳ-11(PDF119쪽)을 텍스트와 렌더링으로 확인. 50세 이상 응답자가 생각한 최소·적정 노후 필요 생활비의 월평균. 단위만원을 원으로 변환. 전체 기준/서울 기준의 출발점 통계이며 개인별 권장액·실제 지출 보장이 아닙니다. 2024년 조사값을 현재 물가로 자동 환산하지 않으며 사용자가 조정합니다.",
+    "verified_at": "2026-12-20"
+  },
+  {
+    "id": "smile-assumptions",
+    "version": "2026-12-20-draft1",
+    "policy": "spending_statistics",
+    "year": 2014,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.financialplanningassociation.org/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {
+      "slow_age": 75,
+      "late_age": 85,
+      "slow_change_bps": -100,
+      "late_change_bps": 0,
+      "study_average_change_bps": -96,
+      "medical_spread_bps": 150
+    },
+    "notes": "Blanchett(2014)로 제시된 평균 감소율 원문 수치 미확인. 한국 지출과 다른 연구이며 단계·변화율·의료 상승 차이·버퍼는 사용자 가정 예시이지 권유가 아닙니다. 명시 선택 시에만 복사."
+  },
+  {
+    "id": "life-table-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "spending_statistics",
+    "year": 2024,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://mods.go.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "기대수명·건강/유병기간·60/65세 기대여명 수치의 2024년 원문 표 대조 미완료. 평균만으로 개인·부부의 장수를 보장하지 않으며 오래 사는 쪽을 계획합니다. 생존 가중은 P4 자리."
+  },
+  {
+    "id": "care-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "care_costs",
+    "year": 2026,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.nhis.or.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {
+      "home_example_months": 60,
+      "facility_example_months": 36
+    },
+    "notes": "등급별 한도·감경·비급여·본인부담상한 원문 미확인. 사용자 본인부담·비급여 직접 입력만 계산하며 제도 금액을 자동 추정하지 않습니다. 재가5년/시설3년은 사용자 P3의 기간 시나리오 예시이며 확률·법정 기간이 아닙니다."
+  },
+  {
+    "id": "housing-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "housing_costs",
+    "year": 2026,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.mohw.go.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "전월세 법정 전환율·시장 전환율·양도/취득세 미확인. 사용자 기회비용 또는 연결 대출 이자, 직접 입력 주거비만 계산합니다. 세후 차액 확정 금지."
+  },
+  {
+    "id": "gift-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "gift_tax",
+    "year": 2026,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.nts.go.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "증여 공제·혼인/출산 추가 공제·기간 합산 원문 미확인. 세액 추정 없음. 목돈 이벤트만 반영."
+  },
+  {
+    "id": "estate-pending",
+    "version": "2026-12-20-draft1",
+    "policy": "estate_tax",
+    "year": 2026,
+    "source_name": "사용자 P3 초안 · 원문 수치 미확인",
+    "source_url": "https://www.nts.go.kr/",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "상속 공제·세율·개정안 원문 미확인. 유산은 P4 종료 목표 제약이며 상속세는 needs_rule, 납부 유동성 자리만 제공."
+  },
+  {
+    "id": "buffer-assumptions",
+    "version": "2026-12-20-draft1",
+    "policy": "spending_statistics",
+    "year": 2026,
+    "source_name": "사용자 P3의 비상금 가정 예시",
+    "source_url": "https://github.com/top050111-ship-it/WealthLens/blob/feat/p3-retirement-spending/docs/p3-validation.md",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {
+      "emergency_min_months": 3,
+      "emergency_max_months": 6,
+      "retirement_bucket_min_months": 12,
+      "retirement_bucket_max_months": 24
+    },
+    "notes": "일반적으로 언급되는3~6개월, 은퇴 버킷1~2년은 사용자 가정 예시이며 검증된 개인 권장액이 아닙니다. 명시 선택·사용자 조정 전제이며 연구 평균으로 주장하지 않습니다."
+  },
+  {
+    "id": "survivor-assumption",
+    "version": "2026-12-20-draft1",
+    "policy": "spending_statistics",
+    "year": 2024,
+    "source_name": "확인된 생활비 통계에서 단순화한 사용자 가정",
+    "source_url": "https://institute.nps.or.kr/fileDown.do?atchFileId=FL25003726&atchFileSn=3",
+    "reviewed_at": "2026-12-20",
+    "status": "needs_rule",
+    "parameters": {
+      "survivor_ratio_bps": 6600
+    },
+    "notes": "개인197.6/부부298.1만원 약66.3%를 단순화한66% 입력 가정. 사망 후 실제 지출 감소율을 조사한 결과가 아니며 명시 선택 후 조정합니다."
+  }
+]

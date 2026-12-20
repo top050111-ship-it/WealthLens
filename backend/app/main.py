@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from .db import database_is_ready
 from .planner import router as planner_router
 from .assumptions import router as assumption_router
+from .spending_plan import router as spending_router
 from .income_plan import router as income_router
 from .forecast_jobs import router as forecast_router
 from .hosted_auth import Config, router as auth_router
@@ -54,6 +55,7 @@ app.include_router(vault_router)
 app.include_router(workspace_router)
 app.include_router(tax_router)
 app.include_router(income_router)
+app.include_router(spending_router)
 app.include_router(assumption_router)
 app.include_router(planner_router)
 app.include_router(web_router)
@@ -69,6 +71,8 @@ async def validation_error(request: Request, error: RequestValidationError):
                 context = "장부 백업"
             elif path.startswith("/api/v1/workspace"):
                 context = "장부 입력"
+            elif path.startswith("/api/v1/spending-plan"):
+                context = "지출 입력"
             elif path.startswith("/api/v1/income-plan"):
                 context = "가구·소득원 입력"
             elif path.startswith("/api/v1/forecasts"):

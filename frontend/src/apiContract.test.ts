@@ -18,3 +18,10 @@ test('validates nested quotes, forecast matrices and catalog rows before renderi
   expect(validResponse('/forecasts/j', 'GET', job)).toBe(false)
   expect(validResponse('/tax/rules', 'GET', { status: 'available', years: [2026], future_verified_years: [], rejected_count: 0, rules: [null] })).toBe(false)
 })
+
+test('spending responses reject incomplete UI state while raw future exports remain recoverable', () => {
+  expect(validResponse('/spending-plan', 'GET', {revision:'r',plan:{version:1}})).toBe(false)
+  expect(validResponse('/spending-plan/preview', 'POST', {plan:{version:1},analysis:{scenarios:[]}})).toBe(false)
+  expect(validResponse('/spending-plan/options', 'GET', {income_revision:'r',workspace_revision:null,household:{},proposals:[]})).toBe(false)
+  expect(validResponse('/spending-plan/export', 'GET', {revision:'r',plan:{version:2,opaque:'synthetic'},metadata:{schema_version:2}})).toBe(true)
+})
