@@ -21,6 +21,9 @@ BODY_TIMEOUT_SECONDS = 3
 PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
 # Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
 OWNER_QUOTAS = {
+    ("POST", "/api/v1/transactions/preview"): ("transaction-preview",30),
+    ("POST", "/api/v1/transactions/commit"): ("transaction-commit",20),
+    ("POST", "/api/v1/transactions/export"): ("transaction-export",10),
     ("PUT", "/api/v1/review/settings"): ("review-settings",30),
     ("POST", "/api/v1/review/export"): ("review-export",10),
     ("POST", "/api/v1/snapshots"): ("snapshot-create",20),
@@ -94,6 +97,8 @@ class HostedBoundary:
                                                headers=error.headers)(scope, receive, send_private)
             data = bytearray()
             maximum = LEDGER_BODY_LIMIT if (scope["method"], scope["path"]) in {
+                ("POST", "/api/v1/transactions/preview"),
+                ("POST", "/api/v1/transactions/commit"),
                 ("POST", "/api/v1/workspace/migrate"),
                 ("POST", "/api/v1/planner/preview"),
                 ("POST", "/api/v1/planner/analyze"),
