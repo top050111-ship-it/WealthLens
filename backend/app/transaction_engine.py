@@ -7,7 +7,9 @@ SAFE = 9_007_199_254_740_991
 
 
 class TransactionError(ValueError):
-    pass
+    def __init__(self, message, trade_id=None):
+        super().__init__(message)
+        self.trade_id = trade_id
 
 
 def is_cash(asset):
@@ -91,13 +93,18 @@ def _replay(plan, book):
             or t.cash_asset_id not in cash
             or assets[t.cash_asset_id].account_id != t.account_id
         ):
-            raise TransactionError("거래의 계좌·초기 현금 참조를 확인하세요.")
+            raise TransactionError(
+                "거래의 계좌·초기 현금 참조를 확인하세요.", trade_id=str(t.id)
+            )
         if t.traded_on < accounts[t.account_id].opened:
-            raise TransactionError("거래일은 계좌 개설일 이후여야 합니다.")
+            raise TransactionError(
+                "거래일은 계좌 개설일 이후여야 합니다.", trade_id=str(t.id)
+            )
         cash_asset = assets[t.cash_asset_id]
         if cash_asset.currency != t.currency:
             raise TransactionError(
-                "거래와 계좌 현금의 통화가 다릅니다. 환전 내역은 별도 확인하세요."
+                "거래와 계좌 현금의 통화가 다릅니다. 환전 내역은 별도 확인하세요.",
+                trade_id=str(t.id),
             )
         if t.asset_id:
             if (
@@ -105,33 +112,49 @@ def _replay(plan, book):
                 or assets[t.asset_id].account_id != t.account_id
                 or assets[t.asset_id].currency != t.currency
             ):
-                raise TransactionError("대상 자산의 소유 계좌·통화를 확인하세요.")
+                raise TransactionError(
+                    "대상 자산의 소유 계좌·통화를 확인하세요.", trade_id=str(t.id)
+                )
             if (
                 t.kind in ("buy", "sell", "deposit_contribution", "deposit_maturity")
                 and t.asset_id not in positions
             ):
-                raise TransactionError("대상 자산의 초기 수량·원가를 확인하세요.")
+                raise TransactionError(
+                    "대상 자산의 초기 수량·원가를 확인하세요.", trade_id=str(t.id)
+                )
         if t.kind in ("deposit_contribution", "deposit_maturity") and not is_deposit(
             assets[t.asset_id]
         ):
-            raise TransactionError("예적금 거래는 예금성 자산에만 기록하세요.")
+            raise TransactionError(
+                "예적금 거래는 예금성 자산에만 기록하세요.", trade_id=str(t.id)
+            )
         if t.kind in ("buy", "sell") and is_deposit(assets[t.asset_id]):
-            raise TransactionError("예적금은 납입/만기 유형으로 원금을 기록하세요.")
+            raise TransactionError(
+                "예적금은 납입/만기 유형으로 원금을 기록하세요.", trade_id=str(t.id)
+            )
         if t.kind == "transfer":
             if (
                 t.to_cash_asset_id not in cash
                 or t.to_cash_asset_id == t.cash_asset_id
                 or assets[t.to_cash_asset_id].account_id == t.account_id
             ):
-                raise TransactionError("다른 계좌의 초기 현금 자산을 선택하세요.")
+                raise TransactionError(
+                    "다른 계좌의 초기 현금 자산을 선택하세요.", trade_id=str(t.id)
+                )
             if t.traded_on < accounts[assets[t.to_cash_asset_id].account_id].opened:
-                raise TransactionError("받는 계좌 개설일 이전에 이체할 수 없습니다.")
+                raise TransactionError(
+                    "받는 계좌 개설일 이전에 이체할 수 없습니다.", trade_id=str(t.id)
+                )
             if assets[t.to_cash_asset_id].currency != t.currency:
-                raise TransactionError("이체 통화가 다릅니다. 자동 환전하지 않습니다.")
+                raise TransactionError(
+                    "이체 통화가 다릅니다. 자동 환전하지 않습니다.", trade_id=str(t.id)
+                )
         if t.kind == "debt_repayment" and (
             t.liability_id not in balances or t.currency != "KRW"
         ):
-            raise TransactionError("초기 원화 부채와 상환 계좌를 확인하세요.")
+            raise TransactionError(
+                "초기 원화 부채와 상환 계좌를 확인하세요.", trade_id=str(t.id)
+            )
         rate = t.quote.krw_per_usd / 100 if t.currency == "USD" else Decimal(1)
         amount = Decimal(t.amount_minor) * rate
         fees = Decimal(t.fee_minor) * rate
@@ -205,7 +228,9 @@ def _replay(plan, book):
             income_krw = Decimal(t.interest_minor) * rate
         elif t.kind == "debt_repayment":
             if t.amount_minor > balances[t.liability_id]:
-                raise TransactionError("상환 원금이 남은 부채를 초과합니다.")
+                raise TransactionError(
+                    "상환 원금이 남은 부채를 초과합니다.", trade_id=str(t.id)
+                )
             balances[t.liability_id] -= t.amount_minor
             cash[t.cash_asset_id] -= (
                 t.amount_minor + t.interest_minor + t.fee_minor + t.tax_minor
@@ -220,7 +245,8 @@ def _replay(plan, book):
             )
             if not (plan.allow_backdated_gaps and t.traded_on < plan.as_of):
                 raise TransactionError(
-                    "초과 매도 또는 현금 부족입니다. 초기 잔액·날짜 순서를 확인하세요."
+                    "초과 매도 또는 현금 부족입니다. 초기 잔액·날짜 순서를 확인하세요.",
+                    trade_id=str(t.id),
                 )
             if p:
                 p["basis"] = None
@@ -229,7 +255,9 @@ def _replay(plan, book):
             v is not None and abs(v) > SAFE
             for v in (old_basis, p["basis"] if p else None)
         ):
-            raise TransactionError("거래별 원가가 화면의 정확한 정수 상한을 넘습니다.")
+            raise TransactionError(
+                "거래별 원가가 화면의 정확한 정수 상한을 넘습니다.", trade_id=str(t.id)
+            )
         total_fees += fees + (amount if t.kind == "fee" else 0)
         if realized is not None:
             total_realized += realized
