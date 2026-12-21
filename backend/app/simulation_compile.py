@@ -80,6 +80,13 @@ def options(owner: Owner, cfg: Config):
         "spending_revision": revision,
         "as_of": source[0].as_of,
         "assumption_version": p.assumption_set.version,
+        "accounts": [
+            {"id": str(a.id), "name": a.name, "wrapper": a.wrapper_type}
+            for a in source[1].accounts
+        ],
+        "asset_classes": sorted(
+            {a.asset_class for a in source[1].assets if a.asset_class}
+        ),
         "end_ages": [90, 95, 100],
         "limits": {"markets": 12, "cells": 24, "work": MAX_CELL_WORK_V4},
         "pretax": True,

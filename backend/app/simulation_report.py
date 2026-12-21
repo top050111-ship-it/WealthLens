@@ -13,12 +13,16 @@ class Diagnostics:
         self.traces = []
         self.zero = np.zeros(self.p, dtype=bool)
         h = plan.provenance.source_snapshot.get("household") or {}
+        person = h.get("self_person") if isinstance(h, dict) else None
+        person = person if isinstance(person, dict) else {}
         self.birth = (
-            h.get("self_person", {}).get("birth_year") if isinstance(h, dict) else None
+            person.get("birth_year")
+            if isinstance(person.get("birth_year"), int)
+            else None
         )
         self.retire = (
-            h.get("self_person", {}).get("retirement_age")
-            if isinstance(h, dict)
+            person.get("retirement_age")
+            if isinstance(person.get("retirement_age"), int)
             else None
         )
         original = plan.provenance.source_snapshot.get("original_household") or h
@@ -31,7 +35,9 @@ class Diagnostics:
             (
                 p["birth_year"] + p["end_age"]
                 for p in people
-                if isinstance(p, dict) and "birth_year" in p and "end_age" in p
+                if isinstance(p, dict)
+                and isinstance(p.get("birth_year"), int)
+                and isinstance(p.get("end_age"), int)
             ),
             default=None,
         )
@@ -168,4 +174,96 @@ class Diagnostics:
                 "status": "input_data_required",
                 "note": "정렬된 총수익 데이터/출처/선택 구간이 없어 역사 경로를 생성하지 않았습니다.",
             },
+        }
+
+
+class FundingTrace:
+    """Disjoint spending sources; a receipt into cash is not counted again as generic cash."""
+
+    def __init__(self, plan):
+        self.plan = plan
+        self.p = plan.paths
+        self.tags = {
+            i: {"cash": np.full(self.p, c.initial_krw, dtype=float)}
+            for i, c in enumerate(plan.cells)
+            if c.asset_class == "cash" and c.wrapper == "general"
+        }
+        self.spent = {}
+
+    def group(self, i):
+        c = self.plan.cells[i]
+        return (
+            "pension"
+            if c.wrapper in ("pension", "irp", "dc")
+            else "isa"
+            if c.wrapper == "isa"
+            else "deposit_maturity"
+            if c.deterministic
+            else "cash"
+            if c.asset_class == "cash"
+            else "general_sales"
+        )
+
+    def add(self, i, amount, kind):
+        if i not in self.tags:
+            return
+        self.tags[i].setdefault(kind, np.zeros(self.p))
+        self.tags[i][kind] += amount
+
+    def take(self, i, gross, net=None, record=False):
+        if i not in self.tags:
+            if record:
+                self.record(self.group(i), net if net is not None else gross)
+            return
+        total = sum(self.tags[i].values(), np.zeros(self.p))
+        for kind, values in self.tags[i].items():
+            share = np.divide(
+                gross * values, total, out=np.zeros(self.p), where=total > 0
+            )
+            values -= share
+            if record:
+                self.record(
+                    kind,
+                    np.divide(share * net, gross, out=np.zeros(self.p), where=gross > 0)
+                    if net is not None
+                    else share,
+                )
+
+    def record(self, kind, value):
+        self.spent.setdefault(kind, np.zeros(self.p))
+        self.spent[kind] += value
+
+    def scale(self, balances):
+        for i, tags in self.tags.items():
+            total = sum(tags.values(), np.zeros(self.p))
+            scale = np.divide(
+                balances[:, i], total, out=np.zeros(self.p), where=total > 0
+            )
+            for values in tags.values():
+                values *= scale
+            # Explicit reconciliation covers newly created cash with no prior origin tag.
+            self.add(i, np.where(total <= 0, balances[:, i], 0), "cash")
+
+    def refund(self, balances):
+        for i, tags in self.tags.items():
+            gap = np.maximum(0, balances[:, i] - sum(tags.values(), np.zeros(self.p)))
+            self.add(i, gap, "tax_refund")
+
+    def result(self):
+        total = sum(self.spent.values(), np.zeros(self.p))
+        return {
+            kind: {
+                "amount_krw": quantiles(value),
+                "mean_share_bps": round(
+                    float(
+                        np.mean(
+                            np.divide(
+                                value, total, out=np.zeros(self.p), where=total > 0
+                            )
+                        )
+                    )
+                    * 10000
+                ),
+            }
+            for kind, value in self.spent.items()
         }

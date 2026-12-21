@@ -25,3 +25,10 @@ test('spending responses reject incomplete UI state while raw future exports rem
   expect(validResponse('/spending-plan/options', 'GET', {income_revision:'r',workspace_revision:null,household:{},proposals:[]})).toBe(false)
   expect(validResponse('/spending-plan/export', 'GET', {revision:'r',plan:{version:2,opaque:'synthetic'},metadata:{schema_version:2}})).toBe(true)
 })
+
+test('P4 variant, legacy adapter and report contracts reject incomplete nested responses',()=>{
+ expect(validResponse('/simulation/jobs/j/variant','POST',{id:'j',state:'completed',input:{version:2},result:{diagnostics:{}}})).toBe(false)
+ expect(validResponse('/simulation/legacy-preview','POST',{mapping_version:2,execution_engine_version:2,note:'보존',cells:[{label:'자유 이름',asset_class:'custom_sleeve',initial_krw:100}]})).toBe(true)
+ expect(validResponse('/simulation/legacy-preview','POST',{mapping_version:2,execution_engine_version:2,note:'보존',cells:[null]})).toBe(false)
+ expect(validResponse('/simulation/legacy-replay','POST',null)).toBe(false)
+})

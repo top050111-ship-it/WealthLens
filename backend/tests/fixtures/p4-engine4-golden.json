@@ -489,7 +489,7 @@
       }
     },
     "rebalance_events": [],
-    "rebalance_denominator": "unlocked_listed_financial_within_wrapper_excluding_buffer",
+    "rebalance_denominator": "unlocked_listed_financial_within_account_wrapper_excluding_buffer",
     "provenance": {
       "ledger_revision": null,
       "income_revision": null,
