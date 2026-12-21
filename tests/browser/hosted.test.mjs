@@ -259,3 +259,46 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
     JSON.stringify(await page.evaluate(() => Array.from(document.querySelectorAll('body *')).filter(el => el.getBoundingClientRect().right > innerWidth && !el.closest('.table-wrap')).map(el => ({tag:el.tagName, className:String(el.className),right:el.getBoundingClientRect().right})).slice(0,12))))
   assert.deepEqual(errors, [])
 })
+
+
+test('integrated cell forecast uses immutable saved sources on mobile', {skip:!origin||!process.env.WEALTHLENS_SIMULATION_E2E_CODE,timeout:60000},async t=>{
+  assert.ok(origin)
+  const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome'})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:380,height:820}})
+  const button=(/** @type {string} */ name)=>page.getByRole('button',{name,exact:true})
+  await page.goto(origin)
+  await button('초대 코드 사용').click()
+  await page.getByLabel('일회용 코드').fill(process.env.WEALTHLENS_SIMULATION_E2E_CODE || '')
+  await page.getByLabel('계정 암호').fill('synthetic cell browser phrase')
+  await page.getByRole('button',{name:'초대 코드 사용',exact:true}).last().click()
+  await page.getByRole('heading',{name:'내 장부'}).waitFor()
+  const headers={Origin:origin,'X-WealthLens':'hosted','Content-Type':'application/json'}
+  const accountId=crypto.randomUUID()
+  const book={version:2,as_of:'2024-01-01',spending_krw:null,concentration_bps:null,accounts:[{id:accountId,name:'합성 계좌',institution:'합성 기관',type:'general',wrapper_type:'general',opened:'2020-01-01'}],assets:[{id:crypto.randomUUID(),name:'합성 현금',account_id:accountId,type:'cash',asset_class:'cash',currency:'KRW',minor_value:100000000,valuation_date:'2024-01-01',classification_confidence:'confirmed',classification_source:'user',cost_basis_krw:100000000,income_yield_bps:0,annual_fee_bps:0}],buckets:[],liabilities:[],deposits:[],journal:[]}
+  const put=await page.request.put(origin+'/api/v1/workspace',{headers,data:{revision:null,workspace:book}})
+  assert.equal(put.status(),200,await put.text());const ledgerSaved=await put.json()
+  const source={version:1,as_of:'2024-01-01',self_person:{birth_year:1964,retirement_age:60,end_age:95},spouse:null,inflation_bps:200,streams:[]}
+  const putIncome=await page.request.put(origin+'/api/v1/income-plan',{headers,data:{revision:null,plan:source}})
+  assert.equal(putIncome.status(),200,await putIncome.text());const incomeSaved=await putIncome.json()
+  const assumptions=await (await page.request.get(origin+'/api/v1/assumptions')).json()
+  const spending={version:1,income_revision:incomeSaved.revision,workspace_revision:ledgerSaved.revision,assumption_set:assumptions.sets[0],living:{monthly_total_krw:1000000,monthly_essential_krw:700000,shape:'flat'}}
+  const putSpending=await page.request.put(origin+'/api/v1/spending-plan',{headers,data:{revision:null,plan:spending}})
+  assert.equal(putSpending.status(),200,await putSpending.text())
+  await button('통합 시뮬레이션').click()
+  await page.getByRole('heading',{name:'통합 은퇴 시뮬레이션'}).waitFor()
+  const compile=page.waitForResponse(r=>r.url().endsWith('/api/v1/simulation/compile'))
+  await button('저장 원본으로 셀 입력 만들기').click()
+  const compiled=await compile
+  assert.equal(compiled.status(),200,await compiled.text())
+  await button('통합 시뮬레이션 실행·저장').click()
+  await page.getByRole('table',{name:'통합 자산 분포'}).waitFor({timeout:20000})
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  const simulationDownload=page.waitForEvent('download')
+  await button('통합 시나리오·결과 내보내기').click()
+  const simulationFile=await simulationDownload
+  const simulationExport=JSON.parse((await readFile(await simulationFile.path())).toString('utf8'))
+  assert.equal(simulationExport.input.version,2)
+  assert.equal(simulationExport.result.pretax,true)
+  assert.equal(simulationExport.result.provenance.ledger_revision,ledgerSaved.revision)
+})

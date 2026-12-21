@@ -10,9 +10,15 @@ from psycopg import Error
 from psycopg.types.json import Jsonb
 
 from .forecast import ENGINE_VERSION, Forecast, ForecastInterrupted, run_forecast
+from .simulation_model import CellForecast, SIMULATION_ENGINE
+from .simulation_engine import run_cells
+from pydantic import TypeAdapter
 from .hosted_auth import Config, Owner, digest
 from .hosted_db import HostedConfig, hosted_config
 from .operations import logger as operations_logger
+
+ForecastInput = Forecast | CellForecast
+forecast_adapter = TypeAdapter(ForecastInput)
 
 router = APIRouter(prefix="/api/v1/forecasts")
 columns = "id, state, submitted_at, input, result, failure_reason, attempt_count, finished_at"
@@ -20,9 +26,9 @@ logger = operations_logger.getChild("worker")
 
 
 @router.post("", status_code=202)
-def submit(data: Forecast, owner: Owner, cfg: Config):
+def submit(data: ForecastInput, owner: Owner, cfg: Config):
     document = data.model_dump(mode="json")
-    key = digest(json.dumps([ENGINE_VERSION, document], sort_keys=True, separators=(",", ":")))
+    key = digest(json.dumps([SIMULATION_ENGINE if isinstance(data, CellForecast) else ENGINE_VERSION, document], sort_keys=True, separators=(",", ":")))
     with cfg.connect() as db:
         db.execute("SELECT id FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,))
         existing = db.execute(f"SELECT {columns} FROM wealthlens.forecasts WHERE owner_id = %s AND input_key = %s",
@@ -51,7 +57,7 @@ def submit(data: Forecast, owner: Owner, cfg: Config):
 def list_jobs(owner: Owner, cfg: Config):
     with cfg.connect() as db:
         return db.execute(
-            """SELECT id, state, submitted_at, failure_reason, attempt_count FROM wealthlens.forecasts
+            """SELECT id, state, submitted_at, failure_reason, attempt_count, input->>'version' AS input_version FROM wealthlens.forecasts
                WHERE owner_id = %s ORDER BY submitted_at DESC LIMIT 40""", (owner,)
         ).fetchall()
 
@@ -119,8 +125,8 @@ def run_next(cfg: HostedConfig):
 
         result, reason = None, None
         try:
-            plan = Forecast.model_validate(pending["input"])
-            result = run_forecast(plan, active)
+            plan = forecast_adapter.validate_python(pending["input"])
+            result = run_cells(plan, active) if isinstance(plan, CellForecast) else run_forecast(plan, active)
         except ForecastInterrupted as error:
             reason = str(error) if str(error) in ("deadline", "cancelled") else "cancelled"
         except ValueError:

@@ -13,7 +13,7 @@ type Result = {
   goal: Interval & { month: number, target_krw: number, reached_paths: number }
   distribution: (Interval & { year: number })[]
 }
-type Listing = { id: string, state: keyof typeof states, submitted_at: string }
+type Listing = { input_version?: string, id: string, state: keyof typeof states, submitted_at: string }
 type Job = Listing & { result: Result | null, input?: Plan, cached?: boolean, failure_reason?: string | null }
 const presetNames = { conservative: '보수 예제', reference: '기준 예제', aggressive: '공격 예제' }
 const parameters = {
@@ -109,7 +109,7 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
   async function list() {
     if (!foreground.current) return
     const generation = ++listGeneration.current
-    try { const next = await api<Listing[]>('/forecasts'); if (generation === listGeneration.current && foreground.current) setJobs(next) }
+    try { const next = await api<Listing[]>('/forecasts'); if (generation === listGeneration.current && foreground.current) setJobs(next.filter(j=>j.input_version!=='2')) }
     catch (reason) { if (generation === listGeneration.current && foreground.current) setError(errorMessage(reason)) }
   }
   useEffect(() => {

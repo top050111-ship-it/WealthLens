@@ -50,6 +50,7 @@ def run():
             migrate(config)
             env["WEALTHLENS_HOSTED_E2E_CODE"] = issue_code(config, "synthetic-browser@example.org", "invite")
             env["WEALTHLENS_HOSTED_E2E_ORIGIN"] = config.origin
+            env["WEALTHLENS_SIMULATION_E2E_CODE"] = issue_code(config, "synthetic-cells@example.org", "invite")
             with tempfile.TemporaryDirectory(prefix="wealthlens-e2e-") as directory:
                 with (Path(directory) / "services.log").open("w+") as log:
                     try:
