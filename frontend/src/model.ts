@@ -1,3 +1,4 @@
+import { t as tr, localeTag } from './i18n'
 import type { Investment } from './portfolio'
 
 // Cash flows are expressed in today's 만원. A year runs from one birthday to the next.
@@ -61,7 +62,7 @@ function drift(mean: number, volatility: number, inflation: number) {
 
 // E[exp(mu + sigma Z)] cancels the variance correction. Savings arrive at month end.
 export function expectedAccumulation(p: Plan, investment: Investment, years: number) {
-  if (investment && (!Number.isFinite(investment.initialKrw) || !Number.isFinite(investment.growth) || !Number.isFinite(investment.volatility))) throw new Error('포트폴리오 입력은 유한한 범위여야 합니다.')
+  if (investment && (!Number.isFinite(investment.initialKrw) || !Number.isFinite(investment.growth) || !Number.isFinite(investment.volatility))) throw new Error(tr("포트폴리오 입력은 유한한 범위여야 합니다."))
   if (!Number.isInteger(years) || years < 0 || years > p.retirement - p.age) throw new RangeError('years')
   const factor = Math.exp(drift(investment.growth, 0, p.inflation))
   let balance = investment.initialKrw / 10000
@@ -72,8 +73,8 @@ export function expectedAccumulation(p: Plan, investment: Investment, years: num
 // Stop the path at the first missed payment. Separately, discounted cash flows
 // give the maximum level spending that leaves every monthly balance non-negative.
 export function forecast(p: Plan, investment?: Investment): Forecast {
-  if (investment && (!Number.isFinite(investment.initialKrw) || investment.initialKrw < 0 || investment.initialKrw > 100_000_000_000 || !Number.isFinite(investment.growth) || investment.growth < -30 || investment.growth > 30 || !Number.isFinite(investment.volatility) || investment.volatility < 0 || investment.volatility > 100)) throw new Error('포트폴리오 입력은 유한한 범위여야 합니다.')
-  if (!validPlan(p)) throw new Error('계산 조건의 범위를 확인해 주세요.')
+  if (investment && (!Number.isFinite(investment.initialKrw) || investment.initialKrw < 0 || investment.initialKrw > 100_000_000_000 || !Number.isFinite(investment.growth) || investment.growth < -30 || investment.growth > 30 || !Number.isFinite(investment.volatility) || investment.volatility < 0 || investment.volatility > 100)) throw new Error(tr("포트폴리오 입력은 유한한 범위여야 합니다."))
+  if (!validPlan(p)) throw new Error(tr("계산 조건의 범위를 확인해 주세요."))
   const normal = normalGenerator()
   const initial = investment ? investment.initialKrw / 10000 : p.assets
   const sigma = (investment?.volatility ?? p.volatility) / 100
@@ -147,11 +148,11 @@ export function adjust(p: Plan, basis: Basis, age: number) {
 }
 
 export function money(value: number) {
-  if (value > 0 && value < 1) return Math.round(value * 10000).toLocaleString('ko-KR')
+  if (value > 0 && value < 1) return Math.round(value * 10000).toLocaleString(localeTag())
   value = Math.round(value)
-  if (Math.round(value / 10000 * 100) / 100 >= 10000) return `${(value / 100000000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}조`
-  if (value >= 10000) return `${(value / 10000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}억`
-  return `${Math.round(value).toLocaleString('ko-KR')}만`
+  if (Math.round(value / 10000 * 100) / 100 >= 10000) return tr("{0}조", (value / 100000000).toLocaleString('ko-KR', { maximumFractionDigits: 2 }))
+  if (value >= 10000) return tr("{0}억", (value / 10000).toLocaleString('ko-KR', { maximumFractionDigits: 2 }))
+  return tr("{0}만", Math.round(value).toLocaleString('ko-KR'))
 }
 
 export function percent(successes: number) {

@@ -394,3 +394,6 @@ footer { padding: 32px 0 45px; justify-content: center; }
 .demo-banner strong, .demo-banner span { overflow-wrap: anywhere; min-width: 0; }
 .demo-banner button { margin-left: auto; }
 .demo-root svg { width: 100%; height: auto; margin-block: 16px; }
+
+.language-control{display:flex;justify-content:flex-end;padding:.5rem 1rem;background:var(--panel,#101923);color:var(--text,#fff)}
+.language-control label{display:flex;align-items:center;gap:.5rem}.language-control select{width:auto;min-width:7rem}

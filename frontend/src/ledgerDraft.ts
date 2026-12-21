@@ -1,3 +1,4 @@
+import { t as tr } from './i18n'
 export type Quote = { krw_per_usd: string, as_of: string, source: string }
 export type Values = Record<string, string | number | boolean | null | Quote>
 export const ledgerPanes = ['accounts', 'assets', 'buckets', 'liabilities', 'deposits', 'journal'] as const
@@ -7,10 +8,10 @@ export const journalLimit = 500
 export const paneLimits: Record<Pane, number> = { accounts: 100, buckets: 100, assets: 200, liabilities: 100, deposits: 100, journal: journalLimit }
 export function workbookError(book: Workbook) {
   const day = new Date(book.as_of + 'T00:00:00Z')
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(book.as_of) || book.as_of < '0001-01-01' || !Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== book.as_of) return '기준일을 확인하세요.'
-  if (book.spending_krw !== null && (!Number.isSafeInteger(book.spending_krw) || book.spending_krw < 0 || book.spending_krw > 100_000_000_000)) return '생활비는 0~100,000,000,000원의 정수여야 합니다.'
-  if (book.concentration_bps !== null && (!Number.isSafeInteger(book.concentration_bps) || book.concentration_bps < 0 || book.concentration_bps > 10000)) return '집중도는 0~10000bp의 정수여야 합니다.'
-  for (const pane of ledgerPanes) if (book[pane].length > paneLimits[pane]) return `${pane}: 최대 ${paneLimits[pane]}개까지 입력하세요.`
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(book.as_of) || book.as_of < '0001-01-01' || !Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== book.as_of) return tr("기준일을 확인하세요.")
+  if (book.spending_krw !== null && (!Number.isSafeInteger(book.spending_krw) || book.spending_krw < 0 || book.spending_krw > 100_000_000_000)) return tr("생활비는 0~100,000,000,000원의 정수여야 합니다.")
+  if (book.concentration_bps !== null && (!Number.isSafeInteger(book.concentration_bps) || book.concentration_bps < 0 || book.concentration_bps > 10000)) return tr("집중도는 0~10000bp의 정수여야 합니다.")
+  for (const pane of ledgerPanes) if (book[pane].length > paneLimits[pane]) return tr("{0}: 최대 {1}개까지 입력하세요.", pane, paneLimits[pane])
   return ''
 }
 export const rowKey = (pane: Pane, row: Values) => String(pane === 'deposits' ? row.asset_id : row.id) + (pane === 'journal' ? ':' + row.version : '')
@@ -88,24 +89,24 @@ export function referencedCount(book: Workbook, pane: Pane, row: Values) {
   return 0
 }
 export function itemError(book: Workbook, pane: Pane, item: Values, editing?: Values) {
-  if ((!editing || pane === 'journal') && book[pane].length >= paneLimits[pane]) return `${pane}: 최대 ${paneLimits[pane]}개까지 입력하세요.`
+  if ((!editing || pane === 'journal') && book[pane].length >= paneLimits[pane]) return tr("{0}: 최대 {1}개까지 입력하세요.", pane, paneLimits[pane])
   for (const [field, value] of Object.entries(item)) {
-    if (typeof value === 'string' && /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value)) return `${field}: 제어문자는 사용할 수 없습니다.`
-    if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0 || value > (field.endsWith('_bps') ? 10000 : field === 'version' ? 200 : 100_000_000_000))) return `${field}: 입력 상한을 확인하세요.`
+    if (typeof value === 'string' && /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value)) return tr("{0}: 제어문자는 사용할 수 없습니다.", field)
+    if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0 || value > (field.endsWith('_bps') ? 10000 : field === 'version' ? 200 : 100_000_000_000))) return tr("{0}: 입력 상한을 확인하세요.", field)
   }
-  if (pane === 'accounts' && item.isa_variant && item.type !== 'isa') return 'isa_variant: ISA 계좌에서만 가입 유형을 지정하세요.'
-  if (pane === 'accounts' && (String(item.opened) > book.as_of || (item.maturity && String(item.maturity) <= String(item.opened)))) return 'opened/maturity: 개설일·만기일·기준일 관계를 확인하세요.'
+  if (pane === 'accounts' && item.isa_variant && item.type !== 'isa') return tr("isa_variant: ISA 계좌에서만 가입 유형을 지정하세요.")
+  if (pane === 'accounts' && (String(item.opened) > book.as_of || (item.maturity && String(item.maturity) <= String(item.opened)))) return tr("opened/maturity: 개설일·만기일·기준일 관계를 확인하세요.")
   if (pane === 'assets') {
     const account = book.accounts.find(row => row.id === item.account_id)
-    if (!account || String(item.valuation_date) < String(account.opened) || String(item.valuation_date) > book.as_of) return 'valuation_date: 계좌 개설일부터 장부 기준일 사이의 평가일이 필요합니다.'
-    if (item.quote && typeof item.quote === 'object' && (item.currency !== 'USD' || item.quote.as_of > String(item.valuation_date))) return 'quote: 원화에는 환율을 사용할 수 없고 환율일은 평가일 이하여야 합니다.'
-    if (editing && book.deposits.some(row => row.asset_id === item.id) && (item.type !== 'deposit' || item.currency !== 'KRW')) return 'type: 예적금 계약이 연결된 자산의 종류·통화는 바꿀 수 없습니다.'
+    if (!account || String(item.valuation_date) < String(account.opened) || String(item.valuation_date) > book.as_of) return tr("valuation_date: 계좌 개설일부터 장부 기준일 사이의 평가일이 필요합니다.")
+    if (item.quote && typeof item.quote === 'object' && (item.currency !== 'USD' || item.quote.as_of > String(item.valuation_date))) return tr("quote: 원화에는 환율을 사용할 수 없고 환율일은 평가일 이하여야 합니다.")
+    if (editing && book.deposits.some(row => row.asset_id === item.id) && (item.type !== 'deposit' || item.currency !== 'KRW')) return tr("type: 예적금 계약이 연결된 자산의 종류·통화는 바꿀 수 없습니다.")
   }
   if (pane === 'deposits') {
-    if (book.deposits.some(row => row !== editing && row.asset_id === item.asset_id)) return 'asset_id: 이미 예적금 계약이 있는 자산입니다.'
+    if (book.deposits.some(row => row !== editing && row.asset_id === item.asset_id)) return tr("asset_id: 이미 예적금 계약이 있는 자산입니다.")
     const days = (Date.parse(String(item.matures)) - Date.parse(String(item.opens))) / 86400000
-    if (!(days > 0 && days <= 365 * 30)) return 'matures: 가입일 이후 30년 이내 만기가 필요합니다.'
+    if (!(days > 0 && days <= 365 * 30)) return tr("matures: 가입일 이후 30년 이내 만기가 필요합니다.")
   }
-  if (pane === 'journal' && (book.journal.length >= journalLimit || String(item.as_of) > book.as_of)) return 'journal: 잔여량과 관측일을 확인하세요.'
+  if (pane === 'journal' && (book.journal.length >= journalLimit || String(item.as_of) > book.as_of)) return tr("journal: 잔여량과 관측일을 확인하세요.")
   return ''
 }
