@@ -5,8 +5,41 @@ from .hosted_auth import issue_code
 from .hosted_db import hosted_config, migrate
 
 
+def purge_owner_documents(db):
+    from .workspace import (
+        purge_expired_history,
+        HISTORY_RETENTION_DAYS as workspace_days,
+    )
+    from .transactions import (
+        purge_expired_transaction_history,
+        HISTORY_RETENTION_DAYS as transaction_days,
+    )
+    from .budgets import purge_expired_budget_history, HISTORY_DAYS as budget_days
+    from .security_audit import purge_expired_audit, RETENTION_DAYS as audit_days
+
+    # Match owner writers: sorted account locks precede every document/history lock.
+    db.execute(
+        """SELECT id FROM wealthlens.accounts WHERE id IN(
+      SELECT owner_id FROM wealthlens.workspace_history WHERE archived_at<now()-%s
+      UNION SELECT owner_id FROM wealthlens.transaction_history WHERE created_at<now()-%s
+      UNION SELECT owner_id FROM wealthlens.budget_history WHERE created_at<now()-%s
+      UNION SELECT owner_id FROM wealthlens.security_audit WHERE created_at<now()-%s)
+      ORDER BY id FOR UPDATE""",
+        tuple(
+            timedelta(days=d)
+            for d in (workspace_days, transaction_days, budget_days, audit_days)
+        ),
+    )
+    purge_expired_history(db)
+    purge_expired_transaction_history(db)
+    purge_expired_budget_history(db)
+    purge_expired_audit(db)
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Manage the independent WealthLens hosted database.")
+    parser = argparse.ArgumentParser(
+        description="Manage the independent WealthLens hosted database."
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate")
     commands.add_parser("purge-expired")
@@ -19,18 +52,17 @@ def main():
     if args.command == "migrate":
         migrate(cfg)
     elif args.command == "purge-expired":
-        from .workspace import purge_expired_history
-        from .security_audit import purge_expired_audit
-        from .budgets import purge_expired_budget_history
-        from .transactions import purge_expired_transaction_history
+        # Authentication cleanup commits before account/document locks: code redemption
+        # locks its code before its account, so these rows must not span both phases.
         with cfg.connect(maintenance=True) as db:
             db.execute("DELETE FROM wealthlens.sessions WHERE expires_at <= now()")
             db.execute("DELETE FROM wealthlens.access_codes WHERE expires_at <= now()")
-            db.execute("DELETE FROM wealthlens.auth_limits WHERE started_at < now() - %s", (timedelta(days=1),))
-            purge_expired_history(db)
-            purge_expired_transaction_history(db)
-            purge_expired_budget_history(db)
-            purge_expired_audit(db)
+            db.execute(
+                "DELETE FROM wealthlens.auth_limits WHERE started_at < now() - %s",
+                (timedelta(days=1),),
+            )
+        with cfg.connect(maintenance=True) as db:
+            purge_owner_documents(db)
     else:
         try:
             code = issue_code(cfg, args.email, args.command)

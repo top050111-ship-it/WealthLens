@@ -377,3 +377,87 @@ def test_active_share_limit_and_audit_retention_are_bounded(
             ]
             == 0
         )
+
+
+def test_older_active_share_remains_manageable_and_exported(
+    hosted_database, monkeypatch
+):
+    from app import shares
+
+    monkeypatch.setattr(shares, "MAX_ENTRIES", 2)
+    owner, recipient, _, _, _ = setup(hosted_database)
+    oldest, _, _ = create(owner)
+    for _ in range(3):
+        recent, _, _ = create(owner)
+        assert (
+            owner.request(
+                "DELETE", "/api/v1/shares/" + recent["id"], headers=WRITE, json={}
+            ).status_code
+            == 200
+        )
+    entries = owner.get("/api/v1/shares").json()["entries"]
+    assert len(entries) == 3 and oldest["id"] in {e["id"] for e in entries}
+    exported = owner.post(
+        "/api/v1/shares/export", headers=WRITE, json={"password": PASSWORD}
+    ).json()
+    assert oldest["id"] in {e["id"] for e in exported["shares"]}
+    assert (
+        owner.request(
+            "DELETE", "/api/v1/shares/" + oldest["id"], headers=WRITE, json={}
+        ).status_code
+        == 200
+    )
+    assert open_link(recipient, oldest["token"]).status_code == 404
+
+
+def test_maintenance_waits_for_account_without_holding_workspace_lock(hosted_database):
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic, sleep
+    from app.hosted_cli import purge_owner_documents
+    from app.workspace import archive_document
+
+    owner, _, _, _, _ = setup(hosted_database)
+    owner_id = owner.get("/api/v1/auth/session").json()["owner_id"]
+    with hosted_database.connect() as db:
+        row = db.execute(
+            "SELECT revision,document,updated_at FROM wealthlens.workspaces WHERE owner_id=%s",
+            (owner_id,),
+        ).fetchone()
+        archive_document(db, owner_id, row)
+        db.execute(
+            "UPDATE wealthlens.workspace_history SET archived_at=now()-interval '31 days' WHERE owner_id=%s",
+            (owner_id,),
+        )
+        db.execute(
+            "UPDATE wealthlens.security_audit SET created_at=now()-interval '366 days' WHERE owner_id=%s",
+            (owner_id,),
+        )
+
+    def purge():
+        with hosted_database.connect(maintenance=True) as db:
+            purge_owner_documents(db)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with hosted_database.connect() as writer:
+            writer.execute(
+                "SELECT id FROM wealthlens.accounts WHERE id=%s FOR UPDATE", (owner_id,)
+            )
+            pending = pool.submit(purge)
+            with hosted_database.connect() as probe:
+                deadline = monotonic() + 2
+                while monotonic() < deadline:
+                    probe.execute("SELECT pg_stat_clear_snapshot()")
+                    waiting = probe.execute(
+                        "SELECT count(*) n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'"
+                    ).fetchone()["n"]
+                    if waiting:
+                        break
+                    sleep(0.01)
+                assert waiting, "Synthetic maintenance should wait on the account lock"
+                # A reversed purge would already own this row and fail NOWAIT here.
+                probe.execute(
+                    "SELECT owner_id FROM wealthlens.workspaces WHERE owner_id=%s FOR UPDATE NOWAIT",
+                    (owner_id,),
+                )
+        pending.result(timeout=5)
+    assert owner.get("/api/v1/workspace/history").json()["entries"] == []

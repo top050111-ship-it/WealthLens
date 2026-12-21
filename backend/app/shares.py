@@ -180,8 +180,8 @@ def create(data: ShareInput, owner: Owner, cfg: Config):
 
 def list_rows(db, owner):
     rows = db.execute(
-        "SELECT id,mode,scopes,hide_amounts,created_at,expires_at,revoked_at FROM wealthlens.shares WHERE owner_id=%s ORDER BY created_at DESC,id DESC LIMIT %s",
-        (owner, MAX_ENTRIES),
+        "SELECT id,mode,scopes,hide_amounts,created_at,expires_at,revoked_at FROM wealthlens.shares WHERE owner_id=%s AND ((revoked_at IS NULL AND expires_at>now()) OR id IN(SELECT id FROM wealthlens.shares WHERE owner_id=%s ORDER BY created_at DESC,id DESC LIMIT %s)) ORDER BY created_at DESC,id DESC",
+        (owner, owner, MAX_ENTRIES),
     ).fetchall()
     people = db.execute(
         "SELECT r.share_id,a.email FROM wealthlens.share_recipients r JOIN wealthlens.shares s ON s.id=r.share_id JOIN wealthlens.accounts a ON a.id=r.recipient_id WHERE s.owner_id=%s",
@@ -206,7 +206,7 @@ def read(owner: Owner, cfg: Config):
         "max_active": MAX_ACTIVE,
         "max_entries": MAX_ENTRIES,
         "pruned_count": pruned["share_pruned_count"],
-        "notice": "비밀 토큰은 재조회할 수 없습니다. 최근200개를 보존하며 생성 시 오래된 종료 링크만 정리합니다.",
+        "notice": "비밀 토큰은 재조회할 수 없습니다. 최근200개와 모든 활성 링크를 표시하며 생성 시 오래된 종료 링크만 정리합니다.",
     }
 
 
