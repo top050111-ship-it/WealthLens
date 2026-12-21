@@ -45,3 +45,9 @@ test('transaction contracts reject malformed opening and history data before ren
  expect(validResponse('/transactions/options','GET',{ledger_revision:'l',workspace:blank(),cash_asset_ids:[null],tax_slots:[]})).toBe(false)
  expect(validResponse('/transactions/assets/a','GET',{asset:null,trades:[],journals:[],note:'합성'})).toBe(false)
 })
+
+test('budget response guards reject malformed records and missing ratio/amount fields',()=>{
+ expect(validResponse('/budgets','GET',{revision:null,ledger_revision:null,transaction_revision:null,plan:{version:1,categories:[null]},analysis:null,pruned_count:0})).toBe(false)
+ expect(validResponse('/budgets/options','GET',{ledger_revision:null,transaction_revision:null,buckets:[],transactions:[{id:'t',day:'2026-11-01',kind:'buy',amounts_krw:{saving:null}}],csv_headers:[],budget_csv_headers:[],csv_template:'',budget_csv_template:'',notice:'합성'})).toBe(false)
+ expect(validResponse('/budgets/preview','POST',{plan:{version:1},analysis:{months:[null]},digest:'a'})).toBe(false)
+})

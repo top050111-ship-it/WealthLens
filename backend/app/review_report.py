@@ -36,6 +36,8 @@ class Settings(Input):
     stale_warn_days: Annotated[int, Field(strict=True, ge=0, le=3650)] = 30
     stale_check_days: Annotated[int, Field(strict=True, ge=0, le=3650)] = 60
     current_essential_monthly_krw: Money | None = None
+    current_expense_source: Literal["manual","budget"] = "manual"
+    budget_actual_month: Annotated[str,Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")] | None = None
     emergency_bucket_ids: list[UUID] = Field(default_factory=list, max_length=100)
     security_ids: dict[str, Text] = Field(default_factory=dict, max_length=200)
     theme_tags: dict[str, list[Text]] = Field(default_factory=dict, max_length=200)
@@ -45,6 +47,8 @@ class Settings(Input):
 
     @model_validator(mode="after")
     def bounds(self):
+        if self.budget_actual_month:
+            date.fromisoformat(self.budget_actual_month + "-01")
         if (
             self.version != 1
             or self.single_warn_bps > self.single_check_bps
@@ -101,7 +105,7 @@ def save_settings(data: Update, owner: Owner, cfg: Config):
     return row
 
 
-def evaluate(book, settings, today=None, last_saved_at=None, settings_revision=None):
+def evaluate(book, settings, today=None, last_saved_at=None, settings_revision=None, actual_expense=None):
     today = today or date.today()
     measured = measure(
         book, "current", settings.model_dump(mode="json"), settings_revision
@@ -217,6 +221,11 @@ def evaluate(book, settings, today=None, last_saved_at=None, settings_revision=N
     ]
     emergency_value = sum(values[key] or 0 for key in emergency)
     expense = settings.current_essential_monthly_krw
+    expense_source = {"status":"manual_input","month":None,"note":"현재 월 필수지출 사용자 입력. P3 은퇴 지출은 사용하지 않습니다."}
+    if settings.current_expense_source == "budget":
+        expense_source = actual_expense or {"status":"manual_fallback","month":settings.budget_actual_month,"note":"완료 실제 월이 없어 수동 입력값을 사용합니다."}
+        if expense_source.get("amount_krw") is not None:
+            expense = expense_source["amount_krw"]
     months = (
         emergency_value / expense
         if expense
@@ -236,7 +245,8 @@ def evaluate(book, settings, today=None, last_saved_at=None, settings_revision=N
             "numerator_krw": emergency_value,
             "denominator_krw": expense,
             "months": months,
-            "source": "현재 월 필수지출 사용자 입력; P3 은퇴 지출/P7 실제 지출 자동 추정 없음",
+            "source": expense_source["note"],
+            "expense_provenance": expense_source,
             "min_months": settings.emergency_min_months,
             "normal_months": settings.emergency_normal_months,
         },
@@ -471,9 +481,25 @@ def report(owner: Owner, cfg: Config):
         ).fetchone()
     if not row:
         raise HTTPException(404, "저장 장부가 없습니다. 먼저 장부를 저장하세요.")
+    checked_settings = Settings.model_validate(settings["settings"]) if settings else Settings()
+    expense = None
+    if checked_settings.current_expense_source == "budget":
+        from .budget_engine import essential_source
+        from .budget_model import BudgetPlan
+        from .transaction_model import TransactionPlan
+        with cfg.connect() as db:
+            budget = db.execute("SELECT document,revision FROM wealthlens.budget_books WHERE owner_id=%s",(owner,)).fetchone()
+            tx = db.execute("SELECT document FROM wealthlens.transaction_books WHERE owner_id=%s",(owner,)).fetchone()
+        if budget:
+            try:
+                expense = essential_source(BudgetPlan.model_validate(budget["document"]),read_document(row["document"])[0],TransactionPlan.model_validate(tx["document"]) if tx else None,checked_settings.budget_actual_month)
+                expense["budget_revision"] = str(budget["revision"])
+            except ValueError:
+                expense = {"status":"manual_fallback","month":checked_settings.budget_actual_month,"amount_krw":None,"note":"예산·거래 저장본 규격을 확인할 수 없어 수동 필수지출로 대체합니다."}
     result = evaluate(
         read_document(row["document"])[0],
-        Settings.model_validate(settings["settings"]) if settings else Settings(),
+        checked_settings,
+        actual_expense=expense,
     )
     result.update(
         {
