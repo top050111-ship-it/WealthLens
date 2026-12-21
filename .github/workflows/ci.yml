@@ -27,6 +27,8 @@ jobs:
         working-directory: tests/browser
         run: npm ci --ignore-scripts
       - run: npm test
+      - run: node scripts/demo-route.check.mjs
+        working-directory: frontend
       - run: npm run typecheck
       - run: npm run build
       - run: npm audit --audit-level=low

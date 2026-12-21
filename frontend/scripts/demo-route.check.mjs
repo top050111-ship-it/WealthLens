@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url'
 import {build} from 'vite'
 
 test('Sites Worker serves memory demo without calling account database',async()=>{
- const result=await build({configFile:false,plugins:[{name:'synthetic-static-assets',resolveId(id){if(id==='./assets.mjs')return '\0assets'},load(id){if(id==='\0assets')return 'export const assets = new Map([["/",["text/html","<html>synthetic</html>"]]])'}}],build:{write:false,lib:{entry:fileURLToPath(new URL('./index.mjs',import.meta.url)),formats:['es']},minify:false}})
+ const result=await build({configFile:false,plugins:[{name:'synthetic-static-assets',resolveId(id){if(id==='./assets.mjs')return '\0assets'},load(id){if(id==='\0assets')return 'export const assets = new Map([["/",["text/html","<html>synthetic</html>"]]])'}}],build:{write:false,lib:{entry:fileURLToPath(new URL('../worker/index.mjs',import.meta.url)),formats:['es']},minify:false}})
  const output=Array.isArray(result)?result[0]:result
  assert.ok('output' in output)
  const worker=(await import('data:text/javascript;base64,'+Buffer.from(output.output[0].code).toString('base64'))).default
