@@ -1,4 +1,5 @@
 import pytest
+from psycopg.errors import RaiseException
 from test_hosted import activate, WRITE, PASSWORD, workbook
 from test_workspace_recovery import put
 
@@ -74,7 +75,7 @@ def test_snapshot_month_end_corrections_immutable_owner_and_export(hosted_databa
     )
     assert c.get(endpoint + "/" + first["id"]).json() == first
     with hosted_database.connect() as db:
-        with pytest.raises(Exception):
+        with pytest.raises(RaiseException, match="immutable"):
             db.execute(
                 "UPDATE wealthlens.monthly_snapshots SET report=%s WHERE id=%s",
                 (__import__("psycopg").types.json.Jsonb({}), first["id"]),
