@@ -1,3 +1,4 @@
+import HostedSnapshots from './HostedSnapshots'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import App from './App'
 import { downloadJson } from './download'
@@ -512,8 +513,8 @@ function Ledger({ active }: { active: boolean }) {
   </main>
 }
 
-type View = 'simulation' | 'spending' | 'income' | 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
-const viewTitles: Record<View, string> = { simulation: '통합 시뮬레이션', spending: '은퇴 지출', income: '은퇴 소득원', ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
+type View = 'snapshots' | 'simulation' | 'spending' | 'income' | 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
+const viewTitles: Record<View, string> = { snapshots:'월간 스냅샷', simulation: '통합 시뮬레이션', spending: '은퇴 지출', income: '은퇴 소득원', ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
 
 export default function HostedWorkspace() {
   const [session, setSession] = useState<Session | null>()
@@ -628,6 +629,7 @@ export default function HostedWorkspace() {
       {notice && <p className="shell" role="status">{notice}</p>}
       <div hidden={!active('ledger')}><Ledger active={active('ledger')} /></div>
       {visited.has('forecast') && <div hidden={!active('forecast')}><HostedForecast active={active('forecast')} /></div>}
+      {visited.has('snapshots') && <div hidden={!active('snapshots')}><HostedSnapshots active={active('snapshots')} /></div>}
       {visited.has('simulation') && <div hidden={!active('simulation')}><HostedSimulation active={active('simulation')} /></div>}
       {visited.has('spending') && <div hidden={!active('spending')}><HostedSpending active={active('spending')} /></div>}
       {visited.has('income') && <div hidden={!active('income')}><HostedIncome active={active('income')} /></div>}
