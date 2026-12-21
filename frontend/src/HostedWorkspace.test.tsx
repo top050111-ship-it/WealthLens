@@ -30,7 +30,7 @@ beforeEach(() => {
     if (url.endsWith('/auth/session')) return Response.json(session)
     if (url.endsWith('/auth/login')) return Response.json({ email: session.email })
     if (url.endsWith('/auth/sessions')) return Response.json([])
-    if (url.endsWith('/workspace/export')) return Response.json({ workspace: JSON.parse(body).workspace })
+    if (url.endsWith('/workspace/export')) return Response.json({ workspace: saved.workspace,metadata:{basis:'saved',revision:saved.revision} })
     if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
     if (url.endsWith('/workspace')) {
       if (method === 'PUT') saved = { revision: 'saved', workspace: JSON.parse(body).workspace, summary: null }

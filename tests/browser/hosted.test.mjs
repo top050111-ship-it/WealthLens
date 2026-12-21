@@ -70,6 +70,7 @@ test('hosted invitation, PostgreSQL ledger and retirement vault', { skip: !origi
   assert.equal(original.assets[0].minor_value, 10500000)
   assert.match(originalFile.suggestedFilename(), /^wealthlens-original-.+\.json$/)
   await page.getByRole('dialog', { name: '저장 원본 다운로드 재인증' }).waitFor({ state: 'hidden' })
+  page.once('dialog', dialog => dialog.accept())
   await button('이 기록으로 복원').click()
   await page.getByLabel('장부 계정 암호').fill('synthetic browser login phrase')
   const restored = page.waitForResponse(response => response.url().endsWith('/api/v1/workspace/restore'))

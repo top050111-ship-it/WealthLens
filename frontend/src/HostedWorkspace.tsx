@@ -500,11 +500,12 @@ function Ledger({ active }: { active: boolean }) {
         <button className="primary" disabled={formDirty || oversized || Boolean(rootError)} onClick={save}>장부 저장</button>
         <button className="outlined" onClick={() => { if (!dirty || window.confirm('저장되지 않은 변경을 버리고 서버에 저장된 장부로 다시 읽을까요?')) void read() }}>저장본 다시 읽기</button>
         <button className="outlined" disabled={formDirty} onClick={() => setExporting(true)}>장부 파일 내려받기</button>
+        <button className="outlined" disabled={formDirty} onClick={()=>downloadJson(`wealthlens-ledger-draft-${today()}.json`,JSON.stringify({workspace:book,metadata:{schema_version:book.version,exported_at:new Date().toISOString(),app_version:'0.1.0',revision:null,basis:'draft'}}))}>미저장 초안 파일 내려받기</button>
       </div>
     </fieldset> : <button className="outlined" disabled={busy} onClick={read}>{busy ? '불러오는 중…' : '다시 읽기'}</button>}
     <WorkspaceRecovery active={active} busy={busy} beforeRestore={() => !dirty || window.confirm('미저장 입력을 버리고 서버 기록으로 복원할까요?')} restored={read} />
     {exporting && book && <ReauthDialog active={active} close={() => setExporting(false)} submit={async password => {
-      const result = await api<{ workspace: Workbook }>('/workspace/export', 'POST', { password, workspace: book })
+      const result = await api<{ workspace: Workbook }>('/workspace/export', 'POST', { password, basis:'saved' })
       downloadJson(`wealthlens-ledger-${today()}.json`, JSON.stringify(result))
       setNotice('파일 내려받기를 요청했습니다. 브라우저 다운로드를 확인하세요.')
     }} />}

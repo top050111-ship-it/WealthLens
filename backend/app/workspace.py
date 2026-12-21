@@ -68,14 +68,16 @@ def archive_document(db, owner, row):
            VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (owner_id, revision) DO NOTHING""",
         (owner, row["revision"], row["updated_at"], Jsonb(row["document"]), hashlib.sha256(encoded).hexdigest(), valid),
     )
-    db.execute(
-        """DELETE FROM wealthlens.workspace_history WHERE owner_id = %s AND revision NOT IN (
+    removed = db.execute(
+        """DELETE FROM wealthlens.workspace_history WHERE owner_id = %s AND
+           (archived_at < now() - %s OR revision NOT IN (
              SELECT revision FROM wealthlens.workspace_history WHERE owner_id = %s
-             ORDER BY archived_at DESC, revision LIMIT %s
-           )""", (owner, owner, HISTORY_MAX_ENTRIES),
-    )
-    db.execute("DELETE FROM wealthlens.workspace_history WHERE owner_id = %s AND archived_at < now() - %s",
-               (owner, timedelta(days=HISTORY_RETENTION_DAYS)))
+             ORDER BY archived_at DESC, revision LIMIT %s)) RETURNING revision""",
+        (owner, timedelta(days=HISTORY_RETENTION_DAYS), owner, HISTORY_MAX_ENTRIES),
+    ).fetchall()
+    if removed:
+        db.execute("UPDATE wealthlens.workspaces SET history_pruned_count=history_pruned_count+%s, history_pruned_at=now() WHERE owner_id=%s", (len(removed), owner))
+
 
 
 @router.get("/workspace/analysis")
@@ -213,13 +215,21 @@ def merge_workspace_journal(data: Update, owner: Owner, cfg: Config):
 
 class ExportWorkspace(Input):
     password: SecretStr
-    workspace: VersionedWorkspace
+    workspace: VersionedWorkspace | None = None
+    basis: str = "saved"
 
 
 @router.post("/workspace/export")
 def export_workspace(data: ExportWorkspace, owner: Owner, cfg: Config):
     verify_account_password(cfg, owner, data.password)
-    return {"workspace": data.workspace, "metadata": {"schema_version": data.workspace.version, "exported_at": datetime.now(timezone.utc).isoformat(), "app_version": "0.1.0"}}
+    if data.basis not in ("saved", "draft"):
+        raise HTTPException(422, "내보내기 기준은 saved/draft입니다.")
+    current = read_workspace(owner, cfg)
+    workspace = data.workspace if data.basis == "draft" else current["workspace"]
+    if workspace is None:
+        raise HTTPException(404, "내보낼 저장본/초안이 없습니다.")
+    return {"workspace": workspace, "metadata": {"schema_version": workspace.version, "exported_at": datetime.now(timezone.utc).isoformat(), "app_version": "0.1.0", "revision": current["revision"] if data.basis == "saved" else None, "basis": data.basis}}
+
 
 
 class RawWorkspace(Input):
@@ -236,13 +246,23 @@ class RestoreWorkspace(Input):
 @router.get("/workspace/history")
 def workspace_history(owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        row = db.execute("SELECT revision, document FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
+        row = db.execute("SELECT revision, document, updated_at, history_pruned_count, history_pruned_at FROM wealthlens.workspaces WHERE owner_id = %s", (owner,)).fetchone()
         entries = db.execute(
-            """SELECT revision, saved_at, archived_at, document_hash, schema_valid
+            """SELECT revision, saved_at, archived_at, document_hash, schema_valid, document
                FROM wealthlens.workspace_history WHERE owner_id = %s AND archived_at >= now() - %s
                ORDER BY archived_at DESC, revision LIMIT %s""",
             (owner, timedelta(days=HISTORY_RETENTION_DAYS), HISTORY_MAX_ENTRIES),
         ).fetchall()
+    def metadata(document):
+        return {"schema_version": document.get("version") if isinstance(document, dict) else None,
+                "item_counts": {key: len(document.get(key, [])) if isinstance(document.get(key), list) else None for key in ("accounts","assets","buckets","liabilities","deposits","journal")} if isinstance(document, dict) else {}}
+    for entry in entries:
+        entry.update(metadata(entry.pop("document")))
+    previous_counts = None
+    for entry in reversed(entries):
+        counts = entry["item_counts"]
+        entry["count_changes"] = {key: counts[key]-previous_counts[key] if counts[key] is not None and previous_counts.get(key) is not None else None for key in counts} if previous_counts else None
+        previous_counts = counts
     supported, valid = False, False
     if row:
         try:
@@ -252,7 +272,8 @@ def workspace_history(owner: Owner, cfg: Config):
             valid = True
         except ValueError:
             pass
-    return {"current": {"revision": row["revision"], "supported": supported, "readable": valid} if row else None,
+    return {"current": {"revision": row["revision"], "supported": supported, "readable": valid, "saved_at": row["updated_at"], **metadata(row["document"]), "document_hash": hashlib.sha256(json.dumps(row["document"], ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()} if row else None,
+            "pruned_count": row["history_pruned_count"] if row else 0, "pruned_at": row["history_pruned_at"] if row else None,
             "entries": entries, "max_entries": HISTORY_MAX_ENTRIES, "retention_days": HISTORY_RETENTION_DAYS}
 
 
