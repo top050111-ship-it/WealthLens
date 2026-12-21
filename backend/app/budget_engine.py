@@ -168,7 +168,14 @@ def essential_source(plan, book, transactions, month=None, today=None):
     today = today or date.today()
     target = month or (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
     analysis = analyze_budget(plan, book, transactions, today)
-    eligible = [m for m in analysis["months"] if m["complete"] and m["month"] == target]
+    expense_months = {
+        a.day.strftime("%Y-%m") for a in plan.actuals if a.flow == "expense"
+    }
+    eligible = [
+        m
+        for m in analysis["months"]
+        if m["complete"] and m["month"] == target and m["month"] in expense_months
+    ]
     chosen = eligible[-1] if eligible else None
     return {
         "amount_krw": chosen["essential_krw"] if chosen else None,

@@ -469,3 +469,27 @@ def test_expired_budget_history_is_filtered_purged_and_future_raw_export_remains
         ).status_code
         == 409
     )
+
+
+def test_completed_month_without_actual_expenses_uses_manual_fallback():
+    from app.review_report import Settings, evaluate
+    from test_p5_review import book
+
+    p = plan()
+    p.actuals = []
+    source = essential_source(p, None, None, month="2026-11")
+    assert source["amount_krw"] is None and source["status"] == "manual_fallback"
+    p.actuals = [
+        Actual(id=uuid4(), day=date(2026, 11, 1), flow="income", amount_krw=100)
+    ]
+    source = essential_source(p, None, None, month="2026-11")
+    evidence = rules(
+        evaluate(
+            book(),
+            Settings(
+                current_expense_source="budget", current_essential_monthly_krw=200
+            ),
+            actual_expense=source,
+        )
+    )["emergency"]["evidence"]
+    assert evidence["denominator_krw"] == 200 and evidence["months"] == 3

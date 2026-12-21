@@ -52,3 +52,27 @@ test('stale source preserves a draft and explicit reload advances the baseline',
  expect((screen.getByLabelText('합성 필수 이름') as HTMLInputElement).value).toBe('합성 필수')
  confirm.mockRestore()
 })
+
+test('known zero income is manually editable while expense amounts stay positive',async()=>{
+ mock();render(<HostedBudget active/>);await screen.findByLabelText('현금흐름 유형')
+ fireEvent.change(screen.getByLabelText('현금흐름 유형'),{target:{value:'income'}})
+ const amount=screen.getByLabelText('실제 금액 (KRW 원)') as HTMLInputElement
+ fireEvent.change(amount,{target:{value:'0'}})
+ expect(amount.min).toBe('0');expect(amount.checkValidity()).toBe(true)
+ fireEvent.submit(screen.getByRole('button',{name:'실제 기록 추가'}).closest('form')!)
+ fireEvent.click(screen.getByRole('button',{name:'예산 변경 미리보기'}))
+ await screen.findByRole('button',{name:'미리보기한 예산 변경 확정·백업'})
+ expect(vi.mocked(api).mock.calls.find(([url])=>url==='/budgets/preview')?.[2]).toMatchObject({plan:{actuals:[{flow:'income',amount_krw:0}]}})
+ expect((screen.getByLabelText('실제 금액 (KRW 원)') as HTMLInputElement).min).toBe('1')
+})
+test('actual pagination exposes and edits records after the first 200',async()=>{
+ mock();const original=vi.mocked(api).getMockImplementation()!
+ vi.mocked(api).mockImplementation(async(url,method,data)=>{const value=await original(url,method,data);if(url==='/budgets'){const state=value as {plan:typeof plan&{actuals:unknown[]}};state.plan.actuals=Array.from({length:201},(_,i)=>({id:String(i),day:'2026-11-01',flow:'expense',category_id:'category',amount_krw:i+1,transaction_id:null,bucket_id:null,memo:'합성기록'+(i+1),source:'manual'}))}return value})
+ render(<HostedBudget active/>);await screen.findByLabelText('예산·실제 기준 월')
+ fireEvent.change(screen.getByLabelText('예산·실제 기준 월'),{target:{value:'2026-11'}})
+ expect(screen.queryByText(/합성기록201/)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'다음 실제 페이지'}))
+ expect(screen.getByText(/합성기록201/)).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'실제 기록 수정',exact:true}))
+ expect((screen.getByLabelText('실제 금액 (KRW 원)') as HTMLInputElement).value).toBe('201')
+})
