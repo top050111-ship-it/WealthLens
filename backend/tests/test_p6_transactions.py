@@ -444,7 +444,9 @@ def test_stamped_size_budget_and_expired_history_enforced_without_new_commits(
     assert client.get("/api/v1/transactions/history").json()["entries"] == []
     assert (
         client.post(
-            "/api/v1/transactions/export", headers=WRITE, json={"password": PASSWORD}
+            "/api/v1/transactions/export",
+            headers=WRITE,
+            json={"password": PASSWORD, "include_history": True},
         ).json()["history"]
         == []
     )

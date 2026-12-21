@@ -97,6 +97,7 @@ class HostedBoundary:
                                                headers=error.headers)(scope, receive, send_private)
             data = bytearray()
             maximum = LEDGER_BODY_LIMIT if (scope["method"], scope["path"]) in {
+                ("POST", "/api/v1/transactions/export"),
                 ("POST", "/api/v1/transactions/preview"),
                 ("POST", "/api/v1/transactions/commit"),
                 ("POST", "/api/v1/workspace/migrate"),
