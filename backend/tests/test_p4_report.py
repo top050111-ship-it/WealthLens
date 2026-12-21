@@ -374,3 +374,13 @@ def test_engine5_report_and_tax_counterfactual_performance():
         "months seconds",
         round(elapsed, 3),
     )
+
+
+def test_saving_sensitivity_preserves_multi_cell_allocation_and_total_floor():
+    p = report_plan(
+        cells=[cell(), cell("other")],
+        flows=[{"month": 1, "contributions": {"cash": 40000, "other": 160000}}],
+    )
+    changed = variant_plan(p, Variant(change="saving", value=-100000))
+    assert changed.flows[0].contributions == {"cash": 20000, "other": 80000}
+    assert p.flows[0].contributions == {"cash": 40000, "other": 160000}

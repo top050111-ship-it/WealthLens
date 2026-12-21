@@ -47,12 +47,22 @@ def _apply_direct(p, changes):
                 422, "적립 입력 없음: 기존 양수 적립월을 먼저 설정하세요."
             )
         for flow in active:
-            ident = next(iter(flow.contributions))
-            if flow.contributions[ident] + saving < 0:
+            total = sum(flow.contributions.values())
+            target = total + saving
+            if target < 0:
                 raise HTTPException(
                     422, "적립액0원 하한을 넘습니다. 변화액을 줄이세요."
                 )
-            flow.contributions[ident] += saving
+            # Preserve the existing allocation without applying a total delta to one small cell.
+            allocation = {
+                key: amount * target // total
+                for key, amount in flow.contributions.items()
+            }
+            first = next(
+                key for key, amount in flow.contributions.items() if amount > 0
+            )
+            allocation[first] += target - sum(allocation.values())
+            flow.contributions = allocation
     factor = changes.get("national_factor_bps", 10000)
     if factor != 10000:
         found = False
