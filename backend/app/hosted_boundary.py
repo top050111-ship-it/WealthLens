@@ -21,6 +21,8 @@ BODY_TIMEOUT_SECONDS = 3
 PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
 # Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
 OWNER_QUOTAS = {
+    ("POST", "/api/v1/snapshots"): ("snapshot-create",20),
+    ("POST", "/api/v1/snapshots/export"): ("snapshot-export",10),
     ("POST", "/api/v1/simulation/legacy-preview"): ("legacy-preview",30),
     ("POST", "/api/v1/simulation/compile"): ("simulation-compile", 30),
     ("PUT", "/api/v1/spending-plan"): ("spending-write", 30),
