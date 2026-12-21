@@ -145,6 +145,7 @@ def compile_plan(request, book, household, spending):
             unlock_month=0,
         )
     )
+    property_costs = 0
     asset_cell = {}
     groups = {}
 
@@ -308,14 +309,23 @@ def compile_plan(request, book, household, spending):
                 )
         if (
             asset.asset_class == "real_estate_investment"
-            and asset.details.monthly_rent_krw
+            and asset.details.monthly_rent_krw is not None
         ):
-            # Rent is an income-return component, not extra income on top of total return.
-            if value and asset.income_yield_bps is None:
-                missing.append(
-                    "투자 주택 임대료는 총수익 소득수익률 분해가 필요합니다: "
-                    + str(asset.id)
+            if (
+                asset.details.vacancy_bps is None
+                or asset.details.monthly_management_krw is None
+            ):
+                missing.append("임대 공실/운영비 미입력: " + str(asset.id))
+            else:
+                net = (
+                    round(
+                        asset.details.monthly_rent_krw
+                        * (1 - asset.details.vacancy_bps / 10000)
+                    )
+                    - asset.details.monthly_management_krw
                 )
+                c["monthly_income_krw"] = c.get("monthly_income_krw", 0) + max(0, net)
+                property_costs += max(0, -net)
     housing = spending.housing
     if housing.enabled and housing.deposit_asset_id in asset_cell:
         ident = asset_cell[housing.deposit_asset_id]
@@ -553,6 +563,11 @@ def compile_plan(request, book, household, spending):
             month_components = {key: value[offset] for key, value in core_parts.items()}
             for part in ("principal", "interest", "fees"):
                 month_components["debt_" + part] = debt_cost[part] or 0
+            if property_costs:
+                month_components["property_operations"] = round(
+                    property_costs
+                    * (1 + h.inflation_bps / 10000) ** (year - book.as_of.year)
+                )
             monthly.append(
                 dict(
                     month=month,

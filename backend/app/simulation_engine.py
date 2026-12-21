@@ -183,6 +183,20 @@ def run_cells(plan, active=lambda: True):
             sources[group(i)] += net
         return net
 
+    def transfer(i, j, month):
+        reserve = plan.cells[i].reserve_krw * (1 + plan.inflation_bps / 10000) ** (
+            month / 12
+        )
+        amount = np.maximum(0, balances[:, i] - reserve)
+        ratio = np.divide(
+            amount, balances[:, i], out=np.zeros(p), where=balances[:, i] > 0
+        )
+        moved_basis = basis[:, i] * ratio
+        balances[:, j] += amount
+        balances[:, i] -= amount
+        basis[:, j] += moved_basis
+        basis[:, i] -= moved_basis
+
     def withdraw(amount, month, track=True):
         remaining = np.maximum(0, np.broadcast_to(amount, (p,))).astype(float).copy()
         candidates = [i for i in ordered(month) if eligible(i, month)]
@@ -292,12 +306,18 @@ def run_cells(plan, active=lambda: True):
             if c.deterministic:
                 continue
             income = np.minimum(
-                balances[:, i], before[:, i] * (c.income_yield_bps or 0) / 120000
+                balances[:, i],
+                c.monthly_income_krw
+                * (1 + plan.inflation_bps / 10000) ** ((month - 1) / 12)
+                if c.monthly_income_krw is not None
+                else before[:, i] * (c.income_yield_bps or 0) / 120000,
             )
             balances[:, i] -= income
             balances[:, cash] += income
             basis[:, cash] += income
             totals["income_return"] += income
+            if c.asset_class in PROPERTY:
+                sources["rental"] += income
             fee = balances[:, i] * (c.annual_fee_bps or 0) / 120000
             balances[:, i] -= fee
             totals["fees"] += fee
@@ -308,10 +328,7 @@ def run_cells(plan, active=lambda: True):
             if event.kind == "unlock":
                 if event.target_cell_id:
                     j = ids[event.target_cell_id]
-                    balances[:, j] += balances[:, i]
-                    basis[:, j] += basis[:, i]
-                    balances[:, i] = 0
-                    basis[:, i] = 0
+                    transfer(i, j, month)
                 matured.add(i)
             elif event.kind == "interest":
                 balances[:, cash] += event.interest_krw
@@ -325,14 +342,12 @@ def run_cells(plan, active=lambda: True):
                     else np.full(p, event.interest_krw)
                 )
                 balances[:, i] += interest
+                basis[:, i] += interest
                 totals["income_return"] += interest
                 matured.add(i)
                 if event.target_cell_id:
                     j = ids[event.target_cell_id]
-                    balances[:, j] += balances[:, i]
-                    basis[:, j] += basis[:, i] + interest
-                    balances[:, i] = 0
-                    basis[:, i] = 0
+                    transfer(i, j, month)
             elif event.kind in ("sale", "downsizing", "reinvest"):
                 amount = (
                     balances[:, i] * event.fraction_bps / 10000
@@ -340,7 +355,12 @@ def run_cells(plan, active=lambda: True):
                     else np.minimum(balances[:, i], event.amount_krw)
                 )
                 # Explicit property event bypasses automatic waterfall prohibition only here.
-                net = sell(i, amount, month, False)
+                fee_rate = (
+                    (plan.early_deposit_cost_bps or 0) / 10000
+                    if plan.cells[i].deterministic and i not in matured
+                    else plan.cells[i].sale_cost_bps / 10000
+                )
+                net = sell(i, amount * (1 - fee_rate), month, False)
                 j = ids[event.target_cell_id] if event.target_cell_id else cash
                 balances[:, j] += net
                 basis[:, j] += net

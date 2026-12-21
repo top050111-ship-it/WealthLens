@@ -289,3 +289,47 @@ def test_compiler_preserves_p2_start_month_partial_year_and_p3_debt_month():
     compiled = compile_plan(request, book, h, spending())
     assert compiled.flows[0].income_krw == 1000
     assert len([f for f in compiled.flows if f.month <= 6]) == 6
+
+
+def test_unlock_preserves_reserve_and_rent_is_split_from_total_return():
+    p = plan(
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell(
+                "refund",
+                deterministic=True,
+                liquidity_lock="L2",
+                unlock_month=1,
+                reserve_krw=900,
+            ),
+        ],
+        events=[
+            {
+                "cell_id": "refund",
+                "month": 1,
+                "kind": "unlock",
+                "target_cell_id": "cash",
+            }
+        ],
+        flows=[{"month": 1, "essential_krw": 200}],
+    )
+    r = run_cells(p)
+    assert r["shortfalls"][0]["p50"] == 100
+    assert r["distribution"][-1]["net_worth_nominal"]["p50"] == 900
+    p = plan(
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell(
+                "rental",
+                asset_class="real_estate_investment",
+                liquidity_lock="L3",
+                monthly_income_krw=10,
+                initial_krw=1000,
+            ),
+        ],
+        flows=[],
+    )
+    r = run_cells(p)
+    assert r["totals"]["income_return"]["p50"] == 120
+    assert r["distribution"][-1]["net_worth_nominal"]["p50"] == 1000
+    assert r["withdrawal_sources"]["rental"]["p50"] == 120

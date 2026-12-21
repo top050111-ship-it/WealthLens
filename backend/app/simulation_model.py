@@ -29,6 +29,7 @@ class Cell(Input):
     initial_krw: Amount
     cost_basis_krw: Amount | None = None
     income_yield_bps: BasisPoints | None = None
+    monthly_income_krw: Amount | None = None
     annual_fee_bps: BasisPoints | None = None
     sale_cost_bps: BasisPoints = 0
     exposures: dict[Text, BasisPoints] = Field(default_factory=dict, max_length=12)
