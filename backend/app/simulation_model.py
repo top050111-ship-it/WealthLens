@@ -9,7 +9,7 @@ from .ledger import Text, BasisPoints
 from .forecast import correlation_factor
 from .ledger_v2 import ContributionBasis
 
-SIMULATION_ENGINE = 4
+SIMULATION_ENGINE = 5
 MAX_CELL_WORK = 30_000_000
 MAX_CELL_WORK_V4 = 300_000_000
 
@@ -162,9 +162,23 @@ class TaxSettings(Input):
     health: HealthSettings = Field(default_factory=HealthSettings)
 
 
+class StressSettings(Input):
+    mode: Literal["base", "student_t", "crisis_correlation"] = "base"
+    degrees_of_freedom: Annotated[int, Field(strict=True, ge=3, le=30)] = 5
+    clip_sigma: Annotated[int, Field(strict=True, ge=3, le=12)] = 8
+    crisis_blend_bps: BasisPoints = 6000
+    market_keys: list[Text] = Field(default_factory=list, max_length=12)
+
+
+class GuardrailSettings(Input):
+    enabled: bool = False
+    drawdown_bps: Annotated[int, Field(strict=True, ge=1, le=10000)] = 2000
+    discretionary_reduction_bps: BasisPoints = 1000
+
+
 class CellForecast(Input):
     version: Literal[2]
-    engine_version: Literal[3, 4] = SIMULATION_ENGINE
+    engine_version: Literal[3, 4, 5] = SIMULATION_ENGINE
     as_of: date
     months: Annotated[int, Field(strict=True, ge=1, le=720)]
     paths: Annotated[int, Field(strict=True, ge=1000, le=10000)] = 2000
@@ -189,6 +203,12 @@ class CellForecast(Input):
     band_relative_bps: BasisPoints = 2000
     allow_early_deposit: bool = False
     early_deposit_cost_bps: BasisPoints | None = None
+    scenario_changes: dict[
+        Text,
+        Annotated[int, Field(strict=True, ge=-100_000_000_000, le=100_000_000_000)],
+    ] = Field(default_factory=dict, max_length=16)
+    stress: StressSettings = Field(default_factory=StressSettings)
+    guardrail: GuardrailSettings = Field(default_factory=GuardrailSettings)
     tax: TaxSettings = Field(default_factory=TaxSettings)
     initial_debt_krw: Amount = 0
     legacy_target_krw: Amount | None = 0
@@ -202,6 +222,8 @@ class CellForecast(Input):
             {c.id for c in self.cells}
         ) != len(self.cells):
             raise ValueError("셀과 시장 키는 중복될 수 없습니다.")
+        if set(self.stress.market_keys) - {m.key for m in self.markets}:
+            raise ValueError("스트레스 시장 키를 확인하세요.")
         if n:
             if len(self.correlations_bps) != n or any(
                 len(r) != n for r in self.correlations_bps

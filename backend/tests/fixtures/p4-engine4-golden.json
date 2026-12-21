@@ -1,0 +1,637 @@
+{
+  "input": {
+    "version": 2,
+    "engine_version": 4,
+    "as_of": "2024-01-01",
+    "months": 12,
+    "paths": 1000,
+    "seed": 7,
+    "inflation_bps": 0,
+    "markets": [
+      {
+        "key": "equity",
+        "annual_return_bps": 600,
+        "annual_volatility_bps": 2000
+      }
+    ],
+    "correlations_bps": [
+      [
+        10000
+      ]
+    ],
+    "cells": [
+      {
+        "id": "cash",
+        "asset_class": "cash",
+        "wrapper": "general",
+        "account_id": "a",
+        "liquidity_lock": "L0",
+        "initial_krw": 0,
+        "cost_basis_krw": 0,
+        "income_yield_bps": 0,
+        "monthly_income_krw": null,
+        "annual_fee_bps": 0,
+        "sale_cost_bps": 0,
+        "exposures": {},
+        "unlock_month": 0,
+        "target_weight_bps": 0,
+        "reserve_krw": 0,
+        "source_ids": [],
+        "deterministic": false,
+        "primary_home": false,
+        "person": "self",
+        "receipt_start_year": null,
+        "annual_withdrawal_cap_krw": null,
+        "owner_birth_year": null,
+        "isa_variant": "standard",
+        "isa_exemption_used_krw": null,
+        "lifetime_contributed_krw": null,
+        "contribution_credit_bps": null,
+        "contribution_basis": {
+          "credited_principal_krw": null,
+          "uncredited_principal_krw": null,
+          "retirement_principal_krw": null,
+          "estimated_gains_krw": null
+        }
+      },
+      {
+        "id": "stock",
+        "asset_class": "global_equity",
+        "wrapper": "general",
+        "account_id": "a",
+        "liquidity_lock": "L0",
+        "initial_krw": 1000,
+        "cost_basis_krw": 700,
+        "income_yield_bps": 0,
+        "monthly_income_krw": null,
+        "annual_fee_bps": 0,
+        "sale_cost_bps": 0,
+        "exposures": {
+          "equity": 10000
+        },
+        "unlock_month": 0,
+        "target_weight_bps": 0,
+        "reserve_krw": 0,
+        "source_ids": [],
+        "deterministic": false,
+        "primary_home": false,
+        "person": "self",
+        "receipt_start_year": null,
+        "annual_withdrawal_cap_krw": null,
+        "owner_birth_year": null,
+        "isa_variant": "standard",
+        "isa_exemption_used_krw": null,
+        "lifetime_contributed_krw": null,
+        "contribution_credit_bps": null,
+        "contribution_basis": {
+          "credited_principal_krw": null,
+          "uncredited_principal_krw": null,
+          "retirement_principal_krw": null,
+          "estimated_gains_krw": null
+        }
+      }
+    ],
+    "flows": [],
+    "events": [
+      {
+        "month": 6,
+        "cell_id": "stock",
+        "kind": "sale",
+        "amount_krw": null,
+        "interest_krw": 0,
+        "fraction_bps": 5000,
+        "target_cell_id": null
+      }
+    ],
+    "buffer_target_krw": null,
+    "returns_include_fees": false,
+    "contribution_funding": "cash",
+    "strategy": "rules",
+    "user_order": [],
+    "rebalance": "contribution_only",
+    "band_absolute_bps": 500,
+    "band_relative_bps": 2000,
+    "allow_early_deposit": false,
+    "early_deposit_cost_bps": null,
+    "tax": {
+      "bound_at": "2024-01-01",
+      "enabled": true,
+      "freeze_current_policy": false,
+      "private_tax_choice": "unknown",
+      "prior_ytd_confirmed": false,
+      "prior_income_by_cell": {},
+      "prior_gains_by_cell": {},
+      "prior_external_by_person": {},
+      "prior_withheld_krw": 0,
+      "credit_enabled": false,
+      "cap_private_threshold": true,
+      "contributions_before_start": {},
+      "rule_snapshot": [
+        {
+          "id": "synthetic-investment",
+          "version": "synthetic-v1",
+          "kind": "investment",
+          "year": 2024,
+          "effective_from": "2024-01-01",
+          "effective_to": "2024-12-31",
+          "official_source": "https://www.nts.go.kr/",
+          "legal_basis": "Synthetic algorithm test only",
+          "verified_at": "2024-01-01",
+          "wrapper_type": "general",
+          "asset_class": "global_equity",
+          "income_tax_bps": 1000,
+          "realized_gain_tax_bps": 2000
+        },
+        {
+          "id": "synthetic-retirement",
+          "version": "synthetic-v1",
+          "kind": "retirement",
+          "year": 2024,
+          "effective_from": "2024-01-01",
+          "effective_to": "2024-12-31",
+          "official_source": "https://www.nts.go.kr/",
+          "legal_basis": "Synthetic algorithm test only",
+          "verified_at": "2024-01-01",
+          "policy": "financial_income",
+          "parameters": {
+            "foreign_equity_annual_exemption_krw": 100
+          },
+          "scope": "Synthetic unit-test parameters only"
+        }
+      ],
+      "health": {
+        "enabled": false,
+        "current_membership": "unknown",
+        "after_retirement": "unknown",
+        "retirement_month": null,
+        "property_tax_base_krw": null,
+        "property_points": null,
+        "business_income_krw": null,
+        "business_registered": null,
+        "current_monthly_premium_krw": null,
+        "voluntary_monthly_premium_krw": null,
+        "person": "self",
+        "conservative_private_inclusion": true
+      }
+    },
+    "initial_debt_krw": 0,
+    "legacy_target_krw": 0,
+    "legacy_target_bps": null,
+    "provenance": {
+      "ledger_revision": null,
+      "income_revision": null,
+      "spending_revision": null,
+      "assumption_version": "synthetic",
+      "excluded": [],
+      "missing": [],
+      "notes": [],
+      "source_snapshot": {}
+    }
+  },
+  "result": {
+    "version": 4,
+    "schema_version": 2,
+    "seed": 7,
+    "paths": 1000,
+    "currency": "KRW",
+    "basis": "nominal_and_real",
+    "pretax": false,
+    "tax_status": "estimated",
+    "annual_settlement": [
+      {
+        "year": 2024,
+        "status": "estimated",
+        "unknown": [],
+        "tax_krw": {
+          "p10": 0,
+          "p25": 2,
+          "p50": 11,
+          "p75": 21,
+          "p90": 33
+        },
+        "known_tax_subtotal_krw": {
+          "p10": 0,
+          "p25": 2,
+          "p50": 11,
+          "p75": 21,
+          "p90": 33
+        },
+        "health_krw": {
+          "p10": 0,
+          "p25": 0,
+          "p50": 0,
+          "p75": 0,
+          "p90": 0
+        },
+        "health": {
+          "status": "disabled",
+          "note": "건보료는 별도 범위로 제외"
+        },
+        "paid_tax_krw": {
+          "p10": 0,
+          "p25": 2,
+          "p50": 11,
+          "p75": 21,
+          "p90": 33
+        },
+        "paid_health_krw": {
+          "p10": 0,
+          "p25": 0,
+          "p50": 0,
+          "p75": 0,
+          "p90": 0
+        },
+        "unpaid_krw": {
+          "p10": 0,
+          "p25": 0,
+          "p50": 0,
+          "p75": 0,
+          "p90": 0
+        },
+        "credit_krw": {
+          "p10": 0,
+          "p25": 0,
+          "p50": 0,
+          "p75": 0,
+          "p90": 0
+        },
+        "crossings": []
+      }
+    ],
+    "cumulative_tax_krw": {
+      "p10": 0,
+      "p25": 2,
+      "p50": 11,
+      "p75": 21,
+      "p90": 33
+    },
+    "cumulative_health_krw": {
+      "p10": 0,
+      "p25": 0,
+      "p50": 0,
+      "p75": 0,
+      "p90": 0
+    },
+    "cumulative_credit_krw": {
+      "p10": 0,
+      "p25": 0,
+      "p50": 0,
+      "p75": 0,
+      "p90": 0
+    },
+    "unpaid_tax_health_krw": {
+      "p10": 0,
+      "p25": 0,
+      "p50": 0,
+      "p75": 0,
+      "p90": 0
+    },
+    "liquidation_after_tax_krw": {
+      "p10": 831,
+      "p25": 894,
+      "p50": 974,
+      "p75": 1072,
+      "p90": 1170
+    },
+    "buffer_target_real_krw": null,
+    "buffer_target_status": "missing_P1_reserved_buckets_only",
+    "fully_funded_paths": 1000,
+    "goal_reached_paths": 1000,
+    "depletion_probability": 0.0,
+    "distribution": [
+      {
+        "month": 0,
+        "year": 2024,
+        "net_worth_nominal": {
+          "p10": 1000,
+          "p25": 1000,
+          "p50": 1000,
+          "p75": 1000,
+          "p90": 1000
+        },
+        "net_worth_real": {
+          "p10": 1000,
+          "p25": 1000,
+          "p50": 1000,
+          "p75": 1000,
+          "p90": 1000
+        },
+        "spendable_nominal": {
+          "p10": 1000,
+          "p25": 1000,
+          "p50": 1000,
+          "p75": 1000,
+          "p90": 1000
+        },
+        "spendable_real": {
+          "p10": 1000,
+          "p25": 1000,
+          "p50": 1000,
+          "p75": 1000,
+          "p90": 1000
+        },
+        "home_equity_median_krw": 0,
+        "pension_median_krw": 0,
+        "liquid_median_krw": 1000
+      },
+      {
+        "month": 12,
+        "year": 2024,
+        "net_worth_nominal": {
+          "p10": 839,
+          "p25": 915,
+          "p50": 1007,
+          "p75": 1115,
+          "p90": 1230
+        },
+        "net_worth_real": {
+          "p10": 839,
+          "p25": 915,
+          "p50": 1007,
+          "p75": 1115,
+          "p90": 1230
+        },
+        "spendable_nominal": {
+          "p10": 839,
+          "p25": 915,
+          "p50": 1007,
+          "p75": 1115,
+          "p90": 1230
+        },
+        "spendable_real": {
+          "p10": 839,
+          "p25": 915,
+          "p50": 1007,
+          "p75": 1115,
+          "p90": 1230
+        },
+        "home_equity_median_krw": 0,
+        "pension_median_krw": 0,
+        "liquid_median_krw": 1007
+      }
+    ],
+    "shortfalls": [],
+    "first_shortfall_month": null,
+    "totals": {
+      "contributions": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "market_return": {
+        "p10": -161,
+        "p25": -82,
+        "p50": 18,
+        "p75": 140,
+        "p90": 262
+      },
+      "income_return": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "fees": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "realized_gains": {
+        "p10": 74,
+        "p25": 108,
+        "p50": 153,
+        "p75": 206,
+        "p90": 265
+      },
+      "income": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "spending": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "shortfall": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "housing_borrowing": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      }
+    },
+    "withdrawal_sources": {
+      "cash": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "deposit_maturity": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "general_sales": {
+        "p10": 424,
+        "p25": 458,
+        "p50": 503,
+        "p75": 556,
+        "p90": 615
+      },
+      "isa": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "pension": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "property_sales": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      },
+      "rental": {
+        "p10": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 0,
+        "p90": 0
+      }
+    },
+    "rebalance_events": [],
+    "rebalance_denominator": "unlocked_listed_financial_within_wrapper_excluding_buffer",
+    "provenance": {
+      "ledger_revision": null,
+      "income_revision": null,
+      "spending_revision": null,
+      "assumption_version": "synthetic",
+      "excluded": [],
+      "missing": [],
+      "notes": [],
+      "source_snapshot": {}
+    },
+    "return_assumptions": [
+      {
+        "key": "equity",
+        "arithmetic_bps": 600,
+        "geometric_median_bps": 390,
+        "real_arithmetic_bps": 600
+      }
+    ],
+    "cost_basis_missing": false,
+    "numpy_version": "2.5.5",
+    "correlation_adjusted": false,
+    "max_correlation_adjustment": 0.0,
+    "stress_slots": {
+      "student_t": "not_run",
+      "crisis_correlation": "not_run",
+      "historical_replay": "input_data_required"
+    },
+    "limitations": [
+      "추정이며 보장 아님. 일반 정보이며 개인 재무 자문이 아닙니다.",
+      "월별 로그정규는 급락 꼬리와 변동성 군집을 과소평가할 수 있습니다.",
+      "규칙·원가·건보 입력이 미확인이면 세후 결과를 확정하지 않습니다. 주택연금 보증료·대출이자 및 미실현 청산세액은 별도 확인 필요.",
+      "인출 순서는 사용자 계산 가정이며 추천이 아닙니다."
+    ],
+    "deferred_liquidation": {
+      "status": "estimated",
+      "net_krw": {
+        "p10": 831,
+        "p25": 894,
+        "p50": 974,
+        "p75": 1072,
+        "p90": 1170
+      },
+      "deferred_tax_and_cost_krw": {
+        "p10": 7,
+        "p25": 18,
+        "p50": 33,
+        "p75": 48,
+        "p90": 63
+      },
+      "unknown": [],
+      "note": "종료 시점 모든 자산 일시 청산 가정의 추가 세금·매각 비용. 실제 인출 재원 또는 주택 매각 지시가 아닙니다."
+    },
+    "pretax_distribution": [
+      {
+        "month": 0,
+        "year": 2024,
+        "net_worth_nominal": {
+          "p10": 1000,
+          "p25": 1000,
+          "p50": 1000,
+          "p75": 1000,
+          "p90": 1000
+        },
+        "net_worth_real": {
+          "p10": 1000,
+          "p25": 1000,
+          "p50": 1000,
+          "p75": 1000,
+          "p90": 1000
+        },
+        "spendable_nominal": {
+          "p10": 1000,
+          "p25": 1000,
+          "p50": 1000,
+          "p75": 1000,
+          "p90": 1000
+        },
+        "spendable_real": {
+          "p10": 1000,
+          "p25": 1000,
+          "p50": 1000,
+          "p75": 1000,
+          "p90": 1000
+        },
+        "home_equity_median_krw": 0,
+        "pension_median_krw": 0,
+        "liquid_median_krw": 1000
+      },
+      {
+        "month": 12,
+        "year": 2024,
+        "net_worth_nominal": {
+          "p10": 839,
+          "p25": 918,
+          "p50": 1018,
+          "p75": 1140,
+          "p90": 1262
+        },
+        "net_worth_real": {
+          "p10": 839,
+          "p25": 918,
+          "p50": 1018,
+          "p75": 1140,
+          "p90": 1262
+        },
+        "spendable_nominal": {
+          "p10": 839,
+          "p25": 918,
+          "p50": 1018,
+          "p75": 1140,
+          "p90": 1262
+        },
+        "spendable_real": {
+          "p10": 839,
+          "p25": 918,
+          "p50": 1018,
+          "p75": 1140,
+          "p90": 1262
+        },
+        "home_equity_median_krw": 0,
+        "pension_median_krw": 0,
+        "liquid_median_krw": 1018
+      }
+    ],
+    "known_tax_and_health_effect_krw": 11,
+    "contribution_limit_excess": [],
+    "tax_rule_versions": [
+      {
+        "id": "synthetic-investment",
+        "version": "synthetic-v1",
+        "year": 2024,
+        "official_source": "https://www.nts.go.kr/",
+        "verified_at": "2024-01-01"
+      },
+      {
+        "id": "synthetic-retirement",
+        "version": "synthetic-v1",
+        "year": 2024,
+        "official_source": "https://www.nts.go.kr/",
+        "verified_at": "2024-01-01"
+      }
+    ],
+    "tax_scope_note": "세후는 입력 재원·확인된 규칙 범위의 추정이며, needs_rule이면 차이는 알려진 세금/건보/납입 한도 효과만 표시합니다. 미실현 청산세액은 미확정."
+  }
+}

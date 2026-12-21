@@ -6,6 +6,7 @@ import numpy as np
 from .forecast import ForecastInterrupted, correlation_factor
 from .simulation_model import return_summary
 from .simulation_tax import TaxBook
+from .simulation_report import Diagnostics
 from .simulation_engine_v3 import run_cells_v3
 
 PENSION = {"pension", "irp", "dc"}
@@ -35,6 +36,7 @@ def quantiles(values):
 def run_cells(plan, active=lambda: True):
     if plan.engine_version == 3:
         return run_cells_v3(plan, active)
+    report = Diagnostics(plan) if plan.engine_version >= 5 else None
     rng = np.random.default_rng(plan.seed)
     p, n = plan.paths, len(plan.cells)
     k = len(plan.markets)
@@ -71,6 +73,32 @@ def run_cells(plan, active=lambda: True):
         else ([], {"correlation_adjusted": False, "max_correlation_adjustment": 0})
     )
     root = np.asarray(root)
+    stress_meta = {
+        "mode": plan.stress.mode,
+        "clipped_innovations": 0,
+        "note": "기본 결과를 대체하지 않는 별도 스트레스 가정.",
+    }
+    if report and plan.stress.mode == "crisis_correlation" and k:
+        selected = set(plan.stress.market_keys) or {
+            key
+            for c in plan.cells
+            if c.asset_class
+            not in PROPERTY | {"cash", "time_deposit", "installment_savings"}
+            for key in c.exposures
+        }
+        rho = plan.stress.crisis_blend_bps / 10000
+        mask = np.array([m.key in selected for m in plan.markets])
+        d = np.where(mask, np.sqrt(1 - rho), 1)
+        v = np.where(mask, np.sqrt(rho), 0)
+        original = root @ root.T
+        crisis = original * d[:, None] * d[None, :] + np.outer(v, v)
+        new_root, new_info = correlation_factor(
+            np.rint(crisis * 10000).astype(int).tolist()
+        )
+        root = np.asarray(new_root)
+        info.update(new_info)
+        stress_meta["max_correlation_change"] = float(np.max(np.abs(crisis - original)))
+
     exposures = np.array(
         [[c.exposures.get(m.key, 0) / 10000 for m in plan.markets] for c in plan.cells]
     )
@@ -99,6 +127,19 @@ def run_cells(plan, active=lambda: True):
             "housing_borrowing",
         ]
     }
+    if report:
+        totals["market_income_return"] = np.zeros(p)
+    guard_index = np.ones(p)
+    guard_peak = np.ones(p)
+    guard_saved = np.zeros(p)
+    guard_events = []
+    risk_indices = [
+        i
+        for i, c in enumerate(plan.cells)
+        if c.exposures
+        and not c.deterministic
+        and c.asset_class not in PROPERTY | {"cash"}
+    ]
     sources = {
         key: np.zeros(p)
         for key in [
@@ -304,6 +345,8 @@ def run_cells(plan, active=lambda: True):
             - (taxbook.cumulative_unpaid if taxbook else 0)
         )
         inflation = (1 + plan.inflation_bps / 10000) ** (month / 12)
+        if report:
+            report.observe(month, total, usable)
         yearly.append(
             {
                 "month": month,
@@ -332,6 +375,8 @@ def run_cells(plan, active=lambda: True):
         )
 
     observe(0, None)
+    if report:
+        report.zero |= free_balances(0).sum(axis=1) <= 0.5
     for month in range(1, plan.months + 1):
         if monotonic() > deadline:
             raise ForecastInterrupted("deadline")
@@ -341,11 +386,40 @@ def run_cells(plan, active=lambda: True):
             taxbook.opening(month, balances)
         before = balances.copy()
         if k:
-            shocks = rng.standard_normal((p, k)) @ root.T
+            if report and plan.stress.mode == "student_t":
+                raw = rng.standard_t(plan.stress.degrees_of_freedom, (p, k)) * np.sqrt(
+                    (plan.stress.degrees_of_freedom - 2)
+                    / plan.stress.degrees_of_freedom
+                )
+                stress_meta["clipped_innovations"] += int(
+                    (np.abs(raw) > plan.stress.clip_sigma).sum()
+                )
+                shocks = (
+                    np.clip(raw, -plan.stress.clip_sigma, plan.stress.clip_sigma)
+                    @ root.T
+                )
+                stress_meta["note"] = (
+                    "분산 정규화·명시 절단 Student-t 로그충격. 정규 로그정규 산술 기대 보정과 같은 평균을 보장하지 않는 별도 스트레스."
+                )
+            else:
+                shocks = rng.standard_normal((p, k)) @ root.T
             market_returns = np.expm1(drift + sig * shocks)
             returns = market_returns @ exposures.T
             balances *= 1 + returns
         totals["market_return"] += (balances - before).sum(axis=1)
+        guard_trigger = np.zeros(p, dtype=bool)
+        if report and plan.guardrail.enabled and risk_indices:
+            prior = before[:, risk_indices].sum(axis=1)
+            current = balances[:, risk_indices].sum(axis=1)
+            real_factor = np.divide(current, prior, out=np.ones(p), where=prior > 0) / (
+                1 + plan.inflation_bps / 10000
+            ) ** (1 / 12)
+            guard_index *= np.where(prior > 0, real_factor, 1)
+            guard_peak = np.maximum(guard_peak, guard_index)
+            guard_trigger = (prior > 0) & (
+                1 - guard_index / guard_peak >= plan.guardrail.drawdown_bps / 10000
+            )
+
         # Income return is separated FROM total return, never added a second time.
         for i, c in enumerate(plan.cells):
             if c.deterministic:
@@ -365,6 +439,8 @@ def run_cells(plan, active=lambda: True):
                 withholding = taxbook.income(i, income, month)
                 balances[:, cash] -= withholding
             totals["income_return"] += income
+            if report:
+                totals["market_income_return"] += income
             if c.asset_class in PROPERTY:
                 sources["rental"] += income
             fee = (
@@ -415,6 +491,8 @@ def run_cells(plan, active=lambda: True):
                         taxbook.contribute(i, amount, month)
                 totals["contributions"] += paid
                 totals["shortfall"] += missing
+                if report:
+                    report.record(missing, month, "contribution_funding")
                 newly = (missing > 0.5) & ~fail
                 first_fail[newly] = month
                 fail |= missing > 0.5
@@ -512,11 +590,33 @@ def run_cells(plan, active=lambda: True):
                         taxbook.contribute(i, amount, month)
                 totals["contributions"] += paid
                 totals["shortfall"] += missing
+                if report:
+                    report.record(missing, month, "contribution_funding")
                 newly = (missing > 0.5) & ~fail
                 first_fail[newly] = month
                 fail |= missing > 0.5
-            spending = flow.essential_krw + flow.discretionary_krw
+            discretionary = np.full(p, flow.discretionary_krw, dtype=float)
+            if report and plan.guardrail.enabled:
+                saved = (
+                    discretionary
+                    * guard_trigger
+                    * plan.guardrail.discretionary_reduction_bps
+                    / 10000
+                )
+                discretionary -= saved
+                guard_saved += saved
+                if np.any(saved > 0.5):
+                    guard_events.append(
+                        {
+                            "month": month,
+                            "paths": int((saved > 0.5).sum()),
+                            "saved_krw": quantiles(saved),
+                        }
+                    )
+            spending = flow.essential_krw + discretionary
             missing = withdraw(spending, month)
+            if report:
+                report.record(missing, month, "spending", flow, spending)
             newly = (missing > 0.5) & ~fail
             first_fail[newly] = month
             fail |= missing > 0.5
@@ -620,11 +720,15 @@ def run_cells(plan, active=lambda: True):
             first_fail[newly] = month
             fail |= unpaid > 0.5
             totals["shortfall"] += unpaid
+            if report:
+                report.record(unpaid, month, "tax_and_health")
         if (
             not np.all(np.isfinite(balances))
             or np.max(balances) > 9_007_199_254_740_991
         ):
             raise ValueError("잔액 계산 범위를 넘습니다.")
+        if report:
+            report.zero |= free_balances(month).sum(axis=1) <= 0.5
         if month % 12 == 0 or month == plan.months:
             observe(month, flow)
     total = (
@@ -697,6 +801,15 @@ def run_cells(plan, active=lambda: True):
         ],
     }
 
+    if report:
+        result["diagnostics"] = report.result(
+            totals, fail, total, guard_saved, guard_events, stress_meta
+        )
+        if plan.legacy_target_bps is not None:
+            result["goal_reached_paths"] = None
+            result["legacy_goal_status"] = (
+                "terminal_asset_share_constraint_only_amount_basis_required"
+            )
     if taxbook:
         liquidation = taxbook.liquidation(
             balances, basis, total, plan.months, quantiles
