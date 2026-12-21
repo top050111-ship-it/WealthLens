@@ -106,9 +106,6 @@ def prepare(data, ledger, current):
         )
     book = read_document(ledger["document"])[0]
     plan = normalize(data.plan, current)
-    encoded = canonical(plan.model_dump(mode="json"))
-    if len(encoded.encode()) > MAX_TRANSACTION_BYTES:
-        raise HTTPException(413, "거래 입력은8MiB·5000건 이하여야 합니다.")
     try:
         result = replay(plan, book)
     except TransactionError as e:
@@ -117,6 +114,15 @@ def prepare(data, ledger, current):
     for t in digest_plan["trades"]:
         t.pop("created_at", None)
         t.pop("updated_at", None)
+    input_bytes = len(
+        json.dumps(
+            digest_plan, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+    )
+    if input_bytes > MAX_TRANSACTION_BYTES:
+        raise HTTPException(
+            413, "서버 관리 시각을 제외한 거래 입력은8MiB·5000건 이하여야 합니다."
+        )
     digest = hashlib.sha256(
         canonical(
             [str(data.revision), str(data.ledger_revision), digest_plan, result]
@@ -256,8 +262,8 @@ def commit(data: Mutation, owner: Owner, cfg: Config):
 def history(owner: Owner, cfg: Config):
     with cfg.connect() as db:
         rows = db.execute(
-            "SELECT id,created_at,before_revision,after_revision,workspace_revision,change_counts FROM wealthlens.transaction_history WHERE owner_id=%s ORDER BY created_at DESC,id DESC LIMIT %s",
-            (owner, HISTORY_MAX_ENTRIES),
+            "SELECT id,created_at,before_revision,after_revision,workspace_revision,change_counts FROM wealthlens.transaction_history WHERE owner_id=%s AND created_at>=now()-%s ORDER BY created_at DESC,id DESC LIMIT %s",
+            (owner, timedelta(days=HISTORY_RETENTION_DAYS), HISTORY_MAX_ENTRIES),
         ).fetchall()
     return {
         "entries": rows,
@@ -266,14 +272,32 @@ def history(owner: Owner, cfg: Config):
     }
 
 
+def purge_expired_transaction_history(db):
+    db.execute(
+        """WITH locked AS MATERIALIZED (
+      SELECT owner_id FROM wealthlens.transaction_books WHERE owner_id IN (
+       SELECT owner_id FROM wealthlens.transaction_history WHERE created_at<now()-%s)
+      ORDER BY owner_id FOR UPDATE
+    ), removed AS (
+      DELETE FROM wealthlens.transaction_history h USING locked l
+      WHERE h.owner_id=l.owner_id AND h.created_at<now()-%s RETURNING h.owner_id
+    ), counts AS (SELECT owner_id,count(*) n FROM removed GROUP BY owner_id)
+    UPDATE wealthlens.transaction_books b SET pruned_count=b.pruned_count+c.n FROM counts c WHERE b.owner_id=c.owner_id""",
+        (
+            timedelta(days=HISTORY_RETENTION_DAYS),
+            timedelta(days=HISTORY_RETENTION_DAYS),
+        ),
+    )
+
+
 @router.post("/export")
 def export(data: RawWorkspace, owner: Owner, cfg: Config):
     verify_account_password(cfg, owner, data.password)
     with cfg.connect() as db:
         _, current = sources(db, owner)
         histories = db.execute(
-            "SELECT * FROM wealthlens.transaction_history WHERE owner_id=%s ORDER BY created_at,id",
-            (owner,),
+            "SELECT * FROM wealthlens.transaction_history WHERE owner_id=%s AND created_at>=now()-%s ORDER BY created_at DESC,id DESC LIMIT %s",
+            (owner, timedelta(days=HISTORY_RETENTION_DAYS), HISTORY_MAX_ENTRIES),
         ).fetchall()
     return {
         "transactions": current,

@@ -10,6 +10,18 @@ class TransactionError(ValueError):
     pass
 
 
+def is_cash(asset):
+    return getattr(asset, "asset_class", asset.type) == "cash"
+
+
+def is_deposit(asset):
+    return getattr(asset, "asset_class", asset.type) in (
+        "deposit",
+        "time_deposit",
+        "installment_savings",
+    )
+
+
 def replay(plan, book):
     with localcontext() as context:
         context.prec = 64
@@ -32,16 +44,16 @@ def _replay(plan, book):
     }
     balances = dict(plan.liability_balances)
     for key in cash:
-        if key not in assets or assets[key].type != "cash":
+        if key not in assets or not is_cash(assets[key]):
             raise TransactionError("초기 현금 참조를 확인하세요.")
     for key in positions:
-        if key not in assets or assets[key].type == "cash":
+        if key not in assets or is_cash(assets[key]):
             raise TransactionError(
                 "초기 포지션은 저장 장부의 비현금 자산이어야 합니다."
             )
     for key, position in positions.items():
         units = position["quantity"] * (100 if assets[key].currency == "USD" else 1)
-        if assets[key].type == "deposit" and units != units.to_integral_value():
+        if is_deposit(assets[key]) and units != units.to_integral_value():
             raise TransactionError(
                 "예적금 초기 원금 수량은 통화 최소단위로 표시 가능해야 합니다."
             )
@@ -53,6 +65,7 @@ def _replay(plan, book):
     for key, mark in marks.items():
         if (assets[key].currency == "USD") != (mark.quote is not None):
             raise TransactionError("평가 단가의 통화·환율을 확인하세요.")
+    invalidated = set()
     rows = []
     warnings = []
     income = []
@@ -90,11 +103,12 @@ def _replay(plan, book):
                 and t.asset_id not in positions
             ):
                 raise TransactionError("대상 자산의 초기 수량·원가를 확인하세요.")
-        if (
-            t.kind in ("deposit_contribution", "deposit_maturity")
-            and assets[t.asset_id].type != "deposit"
+        if t.kind in ("deposit_contribution", "deposit_maturity") and not is_deposit(
+            assets[t.asset_id]
         ):
             raise TransactionError("예적금 거래는 예금성 자산에만 기록하세요.")
+        if t.kind in ("buy", "sell") and is_deposit(assets[t.asset_id]):
+            raise TransactionError("예적금은 납입/만기 유형으로 원금을 기록하세요.")
         if t.kind == "transfer":
             if (
                 t.to_cash_asset_id not in cash
@@ -121,7 +135,11 @@ def _replay(plan, book):
         realized = None
         income_krw = None
         if t.kind == "buy":
-            if p["quantity"] == 0 and p["basis"] is None:
+            if (
+                p["quantity"] == 0
+                and p["basis"] is None
+                and t.asset_id not in invalidated
+            ):
                 p["basis"] = Decimal(0)
             p["quantity"] += t.quantity
             if p["basis"] is not None:
@@ -152,7 +170,11 @@ def _replay(plan, book):
             cash[t.to_cash_asset_id] += t.amount_minor
         elif t.kind == "deposit_contribution":
             units = Decimal(t.amount_minor) / (100 if t.currency == "USD" else 1)
-            if p["quantity"] == 0 and p["basis"] is None:
+            if (
+                p["quantity"] == 0
+                and p["basis"] is None
+                and t.asset_id not in invalidated
+            ):
                 p["basis"] = Decimal(0)
             p["quantity"] += units
             if p["basis"] is not None:
@@ -194,6 +216,7 @@ def _replay(plan, book):
                 )
             if p:
                 p["basis"] = None
+                invalidated.add(t.asset_id)
         if any(
             v is not None and abs(v) > SAFE
             for v in (old_basis, p["basis"] if p else None)

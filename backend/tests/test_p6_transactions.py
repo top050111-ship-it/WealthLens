@@ -345,3 +345,116 @@ def test_calculated_valuation_overflow_is_not_returned_as_an_inexact_ui_number()
     p.marks[0].unit_price = Decimal("1000000000000000")
     with pytest.raises(TransactionError, match="정수 상한"):
         replay(p, b)
+
+
+@pytest.mark.parametrize("deposit_mode", [False, True])
+def test_gap_invalidated_basis_does_not_restart_after_quantity_returns_to_zero(
+    deposit_mode,
+):
+    b, p = fixture()
+    p.positions[0].quantity = Decimal(0)
+    p.positions[0].cost_basis_krw = 0
+    p.allow_backdated_gaps = True
+    if deposit_mode:
+        b.assets[0].type = "deposit"
+        b.assets[0].asset_class = "time_deposit"
+        p.trades = [
+            trade(b, "deposit_maturity", asset_id=b.assets[0].id, amount_minor=2),
+            trade(
+                b,
+                "deposit_contribution",
+                asset_id=b.assets[0].id,
+                amount_minor=2,
+                traded_on="2026-02-02",
+            ),
+            trade(
+                b,
+                "deposit_contribution",
+                asset_id=b.assets[0].id,
+                amount_minor=1,
+                traded_on="2026-02-03",
+            ),
+        ]
+    else:
+        p.trades = [
+            trade(b, "sell"),
+            trade(b, traded_on="2026-02-02"),
+            trade(b, quantity="1", amount_minor=10, traded_on="2026-02-03"),
+            trade(b, "sell", quantity="1", amount_minor=10, traded_on="2026-02-04"),
+        ]
+    result = replay(p, b)
+    assert result["positions"][0]["cost_basis_krw"] is None
+    assert result["missing_cost_basis_assets"] == [str(b.assets[0].id)]
+    assert all(
+        r["realized_gain_krw"] is None for r in result["rows"] if r["kind"] == "sell"
+    )
+
+
+def test_deposit_buy_and_legacy_type_mismatch_cannot_bypass_class_validation():
+    b, p = fixture()
+    b.assets[0].asset_class = "time_deposit"
+    b.assets[0].type = "deposit"
+    p.trades = [trade(b, quantity=".5", unit_price="2", amount_minor=1)]
+    with pytest.raises(TransactionError, match="예적금"):
+        replay(p, b)
+    b, p = fixture()
+    b.assets[-1].type = "equity"
+    b.assets[0].type = "cash"
+    p.trades = [trade(b)]
+    assert replay(p, b)["cash"][str(b.assets[-1].id)] == 580
+
+
+def test_stamped_size_budget_and_expired_history_enforced_without_new_commits(
+    hosted_database, monkeypatch
+):
+    import app.transactions as transactions
+
+    b, p = fixture()
+    p.trades = [trade(b)]
+    client = activate(hosted_database, "p6-size-retention@example.org")
+    saved = put(client, None, b.model_dump(mode="json")).json()
+    # Leave less room than the server timestamps add to the accepted document.
+    monkeypatch.setattr(
+        transactions,
+        "MAX_TRANSACTION_BYTES",
+        len(transactions.canonical(p.model_dump(mode="json")).encode()) + 5,
+    )
+    body = {
+        "revision": None,
+        "ledger_revision": saved["revision"],
+        "plan": p.model_dump(mode="json"),
+    }
+    preview = client.post("/api/v1/transactions/preview", headers=WRITE, json=body)
+    assert preview.status_code == 200, preview.text
+    body["expected_digest"] = preview.json()["digest"]
+    committed = client.post("/api/v1/transactions/commit", headers=WRITE, json=body)
+    assert committed.status_code == 200, committed.text
+    body = {
+        "revision": committed.json()["revision"],
+        "ledger_revision": saved["revision"],
+        "plan": committed.json()["plan"],
+    }
+    assert (
+        client.post(
+            "/api/v1/transactions/preview", headers=WRITE, json=body
+        ).status_code
+        == 200
+    )
+    monkeypatch.setattr(transactions, "HISTORY_RETENTION_DAYS", 0)
+    assert client.get("/api/v1/transactions/history").json()["entries"] == []
+    assert (
+        client.post(
+            "/api/v1/transactions/export", headers=WRITE, json={"password": PASSWORD}
+        ).json()["history"]
+        == []
+    )
+    with hosted_database.connect() as db:
+        transactions.purge_expired_transaction_history(db)
+    assert client.get("/api/v1/transactions").json()["pruned_count"] == 1
+    with hosted_database.connect() as db:
+        assert (
+            db.execute(
+                "SELECT count(*) n FROM wealthlens.transaction_history"
+            ).fetchone()["n"]
+            == 0
+        )
