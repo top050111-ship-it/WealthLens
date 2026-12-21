@@ -79,6 +79,7 @@ function Login({ done, resume }: { done: (session: Session) => void, resume?: st
     <section className="panel hosted-login">
       <h1>{resume ? '세션 만료 · 다시 로그인' : 'WealthLens 계정'}</h1>
       {resume && <p role="alert">로그인 세션이 만료됐습니다. 미저장 초안과 원래 화면을 이 창에 보관했습니다. {resume} 계정으로 다시 로그인하세요. 새로고침하면 초안이 사라집니다.</p>}
+      {!resume && <p><a href="/demo" target="_blank" rel="noreferrer noopener">합성 데모 체험</a></p>}
       {!resume && <div className="segmented">
         {(['login', 'activate', 'reset'] as const).map(item => <button key={item} disabled={busy}
           aria-pressed={item === mode} onClick={() => { setMode(item); setError('') }}>{modeLabels[item]}</button>)}
@@ -623,6 +624,7 @@ export default function HostedWorkspace() {
           aria-pressed={view === pane} onClick={() => { if (!busy) { setVisited(previous => new Set([...previous, pane])); setView(pane) } }}>
           {viewTitles[pane]}{statuses[pane]?.dirty && ' · 미저장'}
         </button>)}
+        <a href="/demo" target="_blank" rel="noreferrer noopener">합성 데모 체험</a>
         <button disabled={busy} onClick={logout}>장부 계정 로그아웃</button>
       </nav>
       {busy && <p className="shell" role="status">요청 처리 중입니다. 완료 후 화면을 이동할 수 있습니다.</p>}

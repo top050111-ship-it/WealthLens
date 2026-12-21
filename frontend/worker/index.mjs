@@ -16,7 +16,7 @@ export default {
     const path = new URL(request.url).pathname
     try {
       if (path === '/api/profile') return await account(request, env.DB)
-      const asset = assets.get(path)
+      const asset = assets.get(path === '/demo' ? '/' : path)
       if (!asset || !['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 404, headers })
       const [type, content] = asset
       const bytes = type === 'font/woff2' ? Uint8Array.from(atob(content), c => c.charCodeAt(0)) : content
