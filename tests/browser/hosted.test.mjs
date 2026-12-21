@@ -394,6 +394,7 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   const csvSavedResponse=await csvCommitted
   assert.equal(csvSavedResponse.status(),200,await csvSavedResponse.text())
   const historyPanel=page.locator('section').filter({has:page.getByRole('heading',{name:'변경 이력',exact:true})})
+  await historyPanel.locator('details').nth(1).waitFor()
   await historyPanel.locator('details').first().locator('summary').click()
   const restorePreviewResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/transactions/restore-preview'))
   await historyPanel.getByRole('button',{name:'이 변경 전 상태 복원 미리보기'}).first().click()
