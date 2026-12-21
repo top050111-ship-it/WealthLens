@@ -256,7 +256,7 @@ function Ledger({ active }: { active: boolean }) {
   const [notice, setNotice] = useState('')
   const [previewNotice, setPreviewNotice] = useState('')
   const [importAccount, setImportAccount] = useState('')
-  const [exporting, setExporting] = useState(false)
+  const [exporting, setExporting] = useState<'saved'|'draft'>()
   const [replaceCsv, setReplaceCsv] = useState(false)
   const [conflict, setConflict] = useState<Saved>()
   const [fieldErrors, setFieldErrors] = useState<{ path: (string | number)[], reason: string }[]>([])
@@ -499,13 +499,14 @@ function Ledger({ active }: { active: boolean }) {
       <div className="row-actions hosted-actions">
         <button className="primary" disabled={formDirty || oversized || Boolean(rootError)} onClick={save}>장부 저장</button>
         <button className="outlined" onClick={() => { if (!dirty || window.confirm('저장되지 않은 변경을 버리고 서버에 저장된 장부로 다시 읽을까요?')) void read() }}>저장본 다시 읽기</button>
-        <button className="outlined" disabled={formDirty} onClick={() => setExporting(true)}>장부 파일 내려받기</button>
+        <button className="outlined" disabled={formDirty} onClick={() => setExporting('saved')}>장부 파일 내려받기</button>
+        <button className="outlined" disabled={formDirty} onClick={()=>setExporting('draft')}>미저장 초안 파일 내려받기</button>
       </div>
     </fieldset> : <button className="outlined" disabled={busy} onClick={read}>{busy ? '불러오는 중…' : '다시 읽기'}</button>}
     <WorkspaceRecovery active={active} busy={busy} beforeRestore={() => !dirty || window.confirm('미저장 입력을 버리고 서버 기록으로 복원할까요?')} restored={read} />
-    {exporting && book && <ReauthDialog active={active} close={() => setExporting(false)} submit={async password => {
-      const result = await api<{ workspace: Workbook }>('/workspace/export', 'POST', { password, workspace: book })
-      downloadJson(`wealthlens-ledger-${today()}.json`, JSON.stringify(result))
+    {exporting && book && <ReauthDialog active={active} close={() => setExporting(undefined)} description={exporting==='saved'?'서버에 저장된 장부만 내려받습니다. 미저장 변경을 보존하려면 초안 파일 내려받기를 사용하세요.':'미저장 장부 초안을 포함한 평문 JSON입니다. 안전하게 보관하세요.'} submit={async password => {
+      const result = await api<{ workspace: Workbook }>('/workspace/export', 'POST', { password, basis:exporting,...(exporting==='draft'?{workspace:book}:{}) })
+      downloadJson(`wealthlens-ledger-${exporting}-${today()}.json`, JSON.stringify(result))
       setNotice('파일 내려받기를 요청했습니다. 브라우저 다운로드를 확인하세요.')
     }} />}
   </main>

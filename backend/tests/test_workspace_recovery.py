@@ -126,3 +126,40 @@ def test_history_retention_is_configurable_and_account_deletion_cascades(hosted_
                           json={'password': PASSWORD, 'confirmation': 'DELETE'}).status_code == 204
     with hosted_database.connect() as db:
         assert db.execute('SELECT count(*) AS n FROM wealthlens.workspace_history').fetchone()['n'] == 0
+
+
+def test_history_metadata_pruning_notice_and_saved_export_basis(hosted_database, monkeypatch):
+    import app.workspace as workspace
+    monkeypatch.setattr(workspace, 'HISTORY_MAX_ENTRIES', 1)
+    client = activate(hosted_database, 'p5-history@example.org')
+    saved = put(client, None, workbook()).json()
+    old = saved['revision']
+    draft = dict(saved['workspace'], spending_krw=345)
+    saved = put(client, old, draft).json()
+    conflict = put(client, old, dict(draft, spending_krw=678))
+    assert conflict.status_code == 409
+    history = client.get('/api/v1/workspace/history').json()
+    assert len(history['entries']) == 1 and history['pruned_count'] == 0
+    assert history['current']['schema_version'] == 1
+    assert history['entries'][0]['item_counts']['assets'] == len(draft['assets'])
+    saved = put(client, saved['revision'], draft).json()
+    history = client.get('/api/v1/workspace/history').json()
+    assert history['pruned_count'] == 1 and history['pruned_at']
+    result = client.post('/api/v1/workspace/export', headers=WRITE, json={'password':PASSWORD,'workspace':dict(draft,spending_krw=999)}).json()
+    assert result['workspace']['spending_krw'] == 345
+    assert result['metadata']['revision'] == saved['revision'] and result['metadata']['basis'] == 'saved'
+    result = client.post('/api/v1/workspace/export', headers=WRITE, json={'password':PASSWORD,'workspace':dict(draft,spending_krw=999),'basis':'draft'}).json()
+    assert result['workspace']['spending_krw'] == 999 and result['metadata']['revision'] is None
+
+
+def test_maintenance_retention_updates_owner_cleanup_notice(hosted_database):
+    from app.workspace import purge_expired_history
+    client=activate(hosted_database,'p5-maintenance@example.org')
+    saved=put(client,None,workbook()).json()
+    put(client,saved['revision'],saved['workspace'])
+    with hosted_database.connect() as db:
+        db.execute("UPDATE wealthlens.workspace_history SET archived_at=now()-interval '31 days'")
+        purge_expired_history(db)
+    history=client.get('/api/v1/workspace/history').json()
+    assert history['pruned_count']==1 and history['pruned_at']
+    assert history['entries']==[]

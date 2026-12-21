@@ -99,7 +99,8 @@ def test_export_and_vault_delete_require_reauthentication(hosted_database):
     client = activate(hosted_database, "reauth@example.org")
     assert client.post("/api/v1/workspace/export", headers=WRITE, json={"workspace": workbook()}).status_code == 422
     assert client.post("/api/v1/workspace/export", headers=WRITE, json={"workspace": workbook(), "password": "synthetic wrong password"}).status_code == 403
-    assert client.post("/api/v1/workspace/export", headers=WRITE, json={"workspace": workbook(), "password": PASSWORD}).status_code == 200
+    assert client.post("/api/v1/workspace/export", headers=WRITE, json={"workspace": workbook(), "password": PASSWORD}).status_code == 404
+    assert client.post("/api/v1/workspace/export", headers=WRITE, json={"workspace": workbook(), "password": PASSWORD, "basis": "draft"}).status_code == 200
     vault = client.post("/api/profile", headers=VAULT_WRITE, json={"consentVersion": 1}).json()["profile"]
     assert client.request("DELETE", "/api/profile", headers=VAULT_WRITE, json={"revision": vault["revision"]}).status_code == 422
     assert client.request("DELETE", "/api/profile", headers=VAULT_WRITE, json={"revision": vault["revision"], "password": PASSWORD}).status_code == 200

@@ -6,8 +6,8 @@ import ReauthDialog from './ReauthDialog'
 
 type History = {
   current: { revision: string, supported: boolean, readable: boolean } | null
-  entries: { revision: string, saved_at: string, archived_at: string, document_hash: string, schema_valid: boolean }[]
-  max_entries: number, retention_days: number
+  entries: { revision: string, saved_at: string, archived_at: string, document_hash: string, schema_valid: boolean,schema_version?:number,item_counts?:Record<string,number|null>,count_changes?:Record<string,number|null>|null }[]
+  pruned_count?:number, pruned_at?:string|null, max_entries: number, retention_days: number
 }
 export default function WorkspaceRecovery({ active, busy: parentBusy, beforeRestore, restored }: {
   active: boolean, busy: boolean, beforeRestore: () => boolean, restored: () => Promise<void>
@@ -29,16 +29,17 @@ export default function WorkspaceRecovery({ active, busy: parentBusy, beforeRest
     {error && <p role="alert" className="error">{error}</p>}
     {history && <fieldset disabled={busy || parentBusy}>
       <p>덮어쓰기 전 원본을 최대 {history.max_entries}개, {history.retention_days}일 보존합니다. 복원은 새 리비전을 만들며 기존 저널은 보존합니다. 원본 파일은 평문 JSON이므로 안전하게 보관하세요.</p>
+      {Boolean(history.pruned_count)&&<p role="status">보존 정책에 따라 이전 기록 {history.pruned_count}개가 정리됐습니다. 마지막 정리 {history.pruned_at}.</p>}
       {history.current && <>
         {!history.current.supported && <p role="alert">지원하지 않는 장부 버전입니다. 호환 버전을 확인할 때까지 저장·복원이 차단됩니다.</p>}
         <button onClick={() => setAction({ kind: 'raw', revision: history.current!.revision })}>현재 저장 원본 내려받기</button>
       </>}
       {!history.entries.length && <p>보존된 이전 기록이 없습니다.</p>}
       <ul>{history.entries.map(entry => <li key={entry.revision}>
-        <p>{entry.saved_at} · 리비전 {entry.revision}{!entry.schema_valid && ' · 형식 확인 필요'}</p>
+        <p>{entry.saved_at} · 리비전 {entry.revision}{!entry.schema_valid && ' · 형식 확인 필요'} · 스키마 {entry.schema_version??'미확인'} · 원본 해시 {entry.document_hash}</p><p>항목 수 {JSON.stringify(entry.item_counts??{})} · 직전 보존본 대비 {entry.count_changes?JSON.stringify(entry.count_changes):'비교 원본 없음'}</p>
         <button onClick={() => setAction({ kind: 'raw', revision: entry.revision })}>이전 원본 내려받기</button>
         <button disabled={!history.current?.supported} onClick={() => {
-          if (beforeRestore()) setAction({ kind: 'restore', revision: entry.revision })
+          if (beforeRestore() && window.confirm('선택한 기록으로 서버 장부를 되돌릴까요? 새 리비전을 만들고 현재본은 보존합니다.')) setAction({ kind: 'restore', revision: entry.revision })
         }}>이 기록으로 복원</button>
       </li>)}</ul>
     </fieldset>}
