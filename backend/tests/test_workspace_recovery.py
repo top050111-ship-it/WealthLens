@@ -150,3 +150,16 @@ def test_history_metadata_pruning_notice_and_saved_export_basis(hosted_database,
     assert result['metadata']['revision'] == saved['revision'] and result['metadata']['basis'] == 'saved'
     result = client.post('/api/v1/workspace/export', headers=WRITE, json={'password':PASSWORD,'workspace':dict(draft,spending_krw=999),'basis':'draft'}).json()
     assert result['workspace']['spending_krw'] == 999 and result['metadata']['revision'] is None
+
+
+def test_maintenance_retention_updates_owner_cleanup_notice(hosted_database):
+    from app.workspace import purge_expired_history
+    client=activate(hosted_database,'p5-maintenance@example.org')
+    saved=put(client,None,workbook()).json()
+    put(client,saved['revision'],saved['workspace'])
+    with hosted_database.connect() as db:
+        db.execute("UPDATE wealthlens.workspace_history SET archived_at=now()-interval '31 days'")
+        purge_expired_history(db)
+    history=client.get('/api/v1/workspace/history').json()
+    assert history['pruned_count']==1 and history['pruned_at']
+    assert history['entries']==[]

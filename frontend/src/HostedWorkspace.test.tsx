@@ -463,3 +463,14 @@ test('summary displays debt interest, negative amortization and past maturity wa
   expect(screen.getByText(/역상각: 상환액이 이자보다 적습니다/)).toBeTruthy()
   expect(screen.getByText(/부채 만기일이 지났습니다/)).toBeTruthy()
 })
+
+test('draft export requires reauthentication and saved export describes its actual basis',async()=>{
+ const user=await start()
+ await user.click(button('미저장 초안 파일 내려받기'))
+ expect(screen.getByRole('dialog').textContent).toContain('미저장 장부 초안')
+ expect(requests.some(r=>r.url.endsWith('/workspace/export'))).toBe(false)
+ await user.click(button('취소'))
+ await user.click(button('장부 파일 내려받기'))
+ expect(screen.getByRole('dialog').textContent).toContain('서버에 저장된 장부만')
+ expect(requests.some(r=>r.url.endsWith('/workspace/export'))).toBe(false)
+})

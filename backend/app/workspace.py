@@ -80,6 +80,14 @@ def archive_document(db, owner, row):
 
 
 
+def purge_expired_history(db):
+    db.execute("""WITH removed AS (
+      DELETE FROM wealthlens.workspace_history WHERE archived_at < now() - %s RETURNING owner_id
+    ), counts AS (SELECT owner_id,count(*) n FROM removed GROUP BY owner_id)
+    UPDATE wealthlens.workspaces w SET history_pruned_count=w.history_pruned_count+c.n, history_pruned_at=now()
+    FROM counts c WHERE w.owner_id=c.owner_id""", (timedelta(days=HISTORY_RETENTION_DAYS),))
+
+
 @router.get("/workspace/analysis")
 def analyze_saved(owner: Owner, cfg: Config):
     current = read_workspace(owner, cfg)
