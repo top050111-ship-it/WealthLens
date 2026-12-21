@@ -38,7 +38,8 @@ def enqueue(data, owner, cfg, frozen=False):
         data = attach_rules(data)
     document = data.model_dump(mode="json")
     if isinstance(data, CellForecast) and data.engine_version < 5:
-        document.pop("scenario_changes", None)
+        if not document.get("scenario_changes"):
+            document.pop("scenario_changes", None)
         document.pop("stress", None)
         document.pop("guardrail", None)
         for flow in document["flows"]:

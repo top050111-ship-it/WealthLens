@@ -122,6 +122,11 @@ def _source_build(original, changes):
         if not streams:
             raise HTTPException(422, "국민연금 입력 없음")
         for stream in streams:
+            if stream.amount_basis == "normal_start":
+                raise HTTPException(
+                    422,
+                    "정상개시 기준액은 개시 변경 시 조기·연기 금액도 달라집니다. 일정만 비교하려면 선택 개시 시점 조회 월액(selected_start)을 명시하세요.",
+                )
             if stream.start_age is None:
                 raise HTTPException(422, "국민연금 개시 나이 입력 없음")
             stream.start_age += shift

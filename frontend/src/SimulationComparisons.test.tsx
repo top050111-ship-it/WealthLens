@@ -30,3 +30,18 @@ test('completed comparisons update the submitted row and use a common observed h
  expect(onRefresh).toHaveBeenCalled()
  expect(base.id).toBe('original')
 })
+
+test('list refresh failure cannot skip a comparison that was never submitted',async()=>{
+ vi.useFakeTimers()
+ const point={p10:0,p25:0,p50:100,p75:200,p90:300}
+ const row={month:12,year:2026,net_worth_real:point,net_worth_nominal:point,spendable_real:point,spendable_nominal:point,home_equity_median_krw:0,pension_median_krw:0,liquid_median_krw:100}
+ const result={paths:1000,fully_funded_paths:900,distribution:[row]}
+ const onRefresh=vi.fn(async()=>{throw new Error('synthetic list failure')})
+ vi.mocked(api).mockResolvedValue({id:'copy',state:'completed',result})
+ render(<SimulationComparisons base={{id:'original',state:'completed',result}} active={true} onRefresh={onRefresh}/>)
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'90·95·100세 비교'})))
+ await act(async()=>vi.advanceTimersByTimeAsync(5000))
+ expect(vi.mocked(api).mock.calls.filter(([,method])=>method==='POST').map(([, ,body])=>(body as {value:number}).value)).toEqual([90,95,100])
+ expect(within(screen.getByRole('table')).getAllByText('completed')).toHaveLength(3)
+ expect(screen.getByText(/저장 목록 조회 실패/)).toBeTruthy()
+})

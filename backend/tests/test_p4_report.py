@@ -388,3 +388,58 @@ def test_saving_sensitivity_preserves_multi_cell_allocation_and_total_floor():
     changed = variant_plan(p, Variant(change="saving", value=-100000))
     assert changed.flows[0].contributions == {"cash": 20000, "other": 80000}
     assert p.flows[0].contributions == {"cash": 40000, "other": 160000}
+    p.flows[0].contributions = {"cash": 0, "other": 200000}
+    changed = variant_plan(p, Variant(change="saving", value=-100000))
+    assert changed.flows[0].contributions == {"cash": 0, "other": 100000}
+
+
+def test_saved_engine4_variants_keep_nonempty_overlays_for_chained_comparisons(
+    hosted_database,
+):
+    client = activate(hosted_database, "report-v4-chain@example.org")
+    p = source_plan()
+    p.engine_version = 4
+    original = client.post(
+        "/api/v1/forecasts", headers=WRITE, json=p.model_dump(mode="json")
+    ).json()
+    assert "scenario_changes" not in original["input"]
+    assert run_next(hosted_database)
+    first = client.post(
+        "/api/v1/simulation/jobs/" + original["id"] + "/variant",
+        headers=WRITE,
+        json={"change": "return", "value": 100},
+    )
+    assert first.status_code == 202, first.text
+    assert first.json()["input"]["scenario_changes"] == {"return": 100}
+    assert run_next(hosted_database)
+    second = client.post(
+        "/api/v1/simulation/jobs/" + first.json()["id"] + "/variant",
+        headers=WRITE,
+        json={"change": "inflation", "value": 50},
+    )
+    assert second.status_code == 202, second.text
+    assert second.json()["input"]["scenario_changes"] == {
+        "return": 100,
+        "inflation": 50,
+    }
+    assert second.json()["input"]["markets"] == first.json()["input"]["markets"]
+
+
+def test_national_schedule_comparison_requires_selected_start_payment_basis():
+    p = source_plan()
+    shifted = variant_plan(p, Variant(change="national_start", value=1))
+    first = next(f for f in p.flows if f.income_components.get("national", 0) > 0)
+    later = next(f for f in shifted.flows if f.income_components.get("national", 0) > 0)
+    assert later.month == first.month + 12
+    assert (
+        later.income_components["national"]
+        == p.flows[later.month - 1].income_components["national"]
+    )
+    # Even verified normal-start adjustment rules would change both timing and amount.
+    p.provenance.source_snapshot["original_household"]["streams"][0]["amount_basis"] = (
+        "normal_start"
+    )
+    from app.simulation_variants import _source_build
+
+    with pytest.raises(HTTPException, match="selected_start"):
+        _source_build(p, {"national_start": 1})
