@@ -333,6 +333,26 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   await button('저장 월말 스냅샷 생성·정정').click()
   assert.equal((await snapshotResponse).status(),201)
   await page.getByRole('img',{name:'월말 순자산 추이'}).waitFor()
+  await button('대시보드·점검').click()
+  await page.getByRole('heading',{name:'자산 대시보드·점검 리포트'}).waitFor()
+  await page.getByRole('heading',{name:'자산 요약',exact:true}).waitFor()
+  await page.getByLabel('현재 월 필수지출 (원)').fill('1000000')
+  const settingsSaved=page.waitForResponse(r=>r.url().endsWith('/api/v1/review/settings')&&r.request().method()==='PUT')
+  await button('점검 설정 저장·재평가').click()
+  const settingsResponse=await settingsSaved
+  assert.equal(settingsResponse.status(),200,await settingsResponse.text())
+  await page.getByText(/설정 변경은 저장 후 반영/).waitFor()
+  const reviewDownload=page.waitForEvent('download')
+  await button('점검·설정·스냅샷 내보내기').click()
+  await page.getByLabel('장부 계정 암호',{exact:true}).fill('synthetic cell browser phrase')
+  await button('재인증하고 내려받기').click()
+  const reportFile=await reviewDownload
+  const reviewExport=JSON.parse((await readFile(await reportFile.path())).toString('utf8'))
+  assert.equal(reviewExport.settings.settings.current_essential_monthly_krw,1000000)
+  assert.equal(reviewExport.report.snapshots.latest_count,2)
+  assert.equal(reviewExport.metadata.basis,'saved')
+  assert.ok(reviewExport.report.rules.some(r=>r.key==='protection'&&r.evidence.status==='needs_rule'))
+
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
 
 })

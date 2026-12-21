@@ -32,3 +32,9 @@ test('P4 variant, legacy adapter and report contracts reject incomplete nested r
  expect(validResponse('/simulation/legacy-preview','POST',{mapping_version:2,execution_engine_version:2,note:'보존',cells:[null]})).toBe(false)
  expect(validResponse('/simulation/legacy-replay','POST',null)).toBe(false)
 })
+
+test('P5 reports and settings reject malformed nested responses before display',()=>{
+ expect(validResponse('/review/report','GET',{rules:[null]})).toBe(false)
+ expect(validResponse('/review/settings','GET',{revision:null,settings:{security_ids:null}})).toBe(false)
+ expect(validResponse('/snapshots','GET',{entries:[null],latest_count:1,max_entries:120,suggestion:'확인',empty_reason:null})).toBe(false)
+})

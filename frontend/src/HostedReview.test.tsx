@@ -16,3 +16,15 @@ test('dashboard distinguishes evaluated signals from missing rules and saves exp
  fireEvent.click(screen.getByRole('button',{name:'점검 설정 저장·재평가'}))
  await waitFor(()=>expect(vi.mocked(api).mock.calls.find(([,method])=>method==='PUT')?.[2]).toMatchObject({revision:null,settings:{current_essential_monthly_krw:123}}))
 })
+
+test('theme entry keeps comma-separated input and malformed advanced JSON cannot crash or save',async()=>{
+ vi.mocked(api).mockImplementation(async url=>url==='/review/report'?{...report,assets:[{id:'a',name:'합성주식',type:'equity',value_krw:100}]}:{revision:null,settings})
+ render(<HostedReview active={true}/>);await screen.findByLabelText('합성주식 테마 태그')
+ fireEvent.change(screen.getByLabelText('합성주식 테마 태그'),{target:{value:'테마1,테마2'}})
+ expect((screen.getByLabelText('합성주식 테마 태그') as HTMLInputElement).value).toBe('테마1,테마2')
+ fireEvent.click(screen.getByRole('button',{name:'점검 설정 저장·재평가'}))
+ await waitFor(()=>expect(vi.mocked(api).mock.calls.find(([,method])=>method==='PUT')?.[2]).toMatchObject({settings:{theme_tags:{a:['테마1','테마2']}}}))
+ fireEvent.change(screen.getByLabelText('종목 식별·테마·버킷 월 적립 JSON'),{target:{value:'{"security_ids":null}'}})
+ expect(screen.getByRole('alert').textContent).toContain('고급 입력 JSON')
+ expect((screen.getByRole('button',{name:'점검 설정 저장·재평가'}) as HTMLButtonElement).disabled).toBe(true)
+})

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from datetime import date, datetime, timezone
 from calendar import monthrange
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, model_validator
@@ -26,7 +26,7 @@ Bps = Annotated[int, Field(strict=True, ge=0, le=10000)]
 
 
 class Settings(Input):
-    version: int = 1
+    version: Literal[1] = 1
     single_warn_bps: Bps = 2500
     single_check_bps: Bps = 5000
     theme_warn_bps: Bps = 4000
@@ -127,6 +127,7 @@ def evaluate(book, settings, today=None, last_saved_at=None):
                 "title": title,
                 "level": level,
                 "status": "needs_input" if missing else "evaluated",
+                "has_verified_signal": not missing and level != "정상",
                 "evidence": evidence,
                 "as_of": book.as_of.isoformat(),
                 "message": "입력·근거를 확인해 보세요."
@@ -359,8 +360,10 @@ def evaluate(book, settings, today=None, last_saved_at=None):
             "installment_savings",
         ):
             institution = accounts[str(a.account_id)].institution
-            institutions[institution] = institutions.get(institution, 0) + (
-                values[key] or 0
+            institutions[institution] = (
+                None
+                if values[key] is None or institutions.get(institution, 0) is None
+                else institutions.get(institution, 0) + values[key]
             )
     add(
         "protection",
@@ -419,6 +422,14 @@ def evaluate(book, settings, today=None, last_saved_at=None):
         },
         True,
     )
+    for rule in rules:
+        if rule["key"] == "goal":
+            rule["has_verified_signal"] = any(
+                r["projected_krw"] is not None and r["projected_krw"] < r["target_krw"]
+                for r in goals
+            )
+        if rule["key"] == "short_term":
+            rule["has_verified_signal"] = any(r["volatile_krw"] > 0 for r in near)
     return {
         "schema_version": 1,
         "ledger_schema_version": book.version,
@@ -437,9 +448,7 @@ def evaluate(book, settings, today=None, last_saved_at=None):
         "analysis": measured["analysis"],
         "allocation_krw": measured["allocation_krw"],
         "rules": rules,
-        "signal_count": sum(
-            r["level"] != "정상" and r["status"] == "evaluated" for r in rules
-        ),
+        "signal_count": sum(r["has_verified_signal"] for r in rules),
         "input_required_count": sum(r["status"] == "needs_input" for r in rules),
         "notice": "일반 정보이며 개인 재무 자문이 아닙니다. 모든 신호는 확인 필요 정보이며 매수·매도 지시가 아닙니다.",
     }

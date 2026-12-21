@@ -20,12 +20,72 @@ class CreateSnapshot(Input):
     corrects: UUID | None = None
 
 
-def measure(book, revision):
+def measure(book, revision, policy=None, policy_revision=None):
     summary = ledger_summary(book)
     analysis = analyze(book) if book.version == 2 else None
     if analysis:
         summary["known_assets_krw"] = analysis["known_assets_krw"]
         summary["net_worth_krw"] = analysis["net_worth_krw"]
+    included = [
+        a
+        for a in book.assets
+        if not (
+            book.version == 2
+            and a.asset_class == "insurance_surrender"
+            and not a.details.include_in_net_worth
+        )
+    ]
+    if (
+        max(
+            summary["known_assets_krw"],
+            summary["total_debt_krw"],
+            abs(summary["net_worth_krw"] or 0),
+        )
+        > 9_007_199_254_740_991
+    ):
+        raise HTTPException(
+            422,
+            "집계 금액이 화면의 정확한 정수 상한을 넘습니다. 저장 원본 내보내기는 유지됩니다.",
+        )
+    for bucket in summary["buckets"]:
+        items = [
+            a.value_krw() for a in included if str(a.bucket_id) == str(bucket["id"])
+        ]
+        bucket["valued_krw"] = sum(v or 0 for v in items)
+        bucket["progress"] = (
+            bucket["valued_krw"] / bucket["target_krw"]
+            if bucket["target_krw"] and all(v is not None for v in items)
+            else None
+        )
+    policy = policy or {}
+    identities = policy.get("security_ids", {})
+    threshold = policy.get("single_warn_bps", book.concentration_bps)
+    groups = {}
+    unmapped = []
+    for asset in included:
+        if asset.type not in ("equity", "fund"):
+            continue
+        ident = identities.get(str(asset.id))
+        value = asset.value_krw()
+        if not ident or value is None:
+            unmapped.append(str(asset.id))
+            continue
+        groups[ident] = groups.get(ident, 0) + value
+    net = summary["net_worth_krw"]
+    can_compare = net is not None and net > 0 and not unmapped and threshold is not None
+    summary["concentration_applicable"] = can_compare
+    summary["concentrated"] = [
+        {
+            "id": key,
+            "name": key,
+            "ratio": value / net,
+            "numerator_krw": value,
+            "denominator_krw": net,
+        }
+        for key, value in sorted(groups.items(), key=lambda item: -item[1])
+        if can_compare and value * 10000 > net * threshold
+    ]
+    summary["concentration_threshold_bps"] = threshold
     allocations = {}
     for asset in book.assets:
         value = asset.value_krw()
@@ -37,7 +97,11 @@ def measure(book, revision):
             key = asset.asset_class if book.version == 2 else asset.type
             allocations[key] = allocations.get(key, 0) + value
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "review_settings_revision": str(policy_revision) if policy_revision else None,
+        "concentration_basis": "explicit_security_id",
+        "concentration_policy": {"security_ids": identities, "warn_bps": threshold},
+        "concentration_input_required": unmapped,
         "ledger_schema_version": book.version,
         "classification_basis": "asset_class" if book.version == 2 else "asset_type",
         "ledger_revision": str(revision),
@@ -114,6 +178,10 @@ def create(data: CreateSnapshot, owner: Owner, cfg: Config):
                 409,
                 "이 저장 리비전의 월말 스냅샷은 이미 있습니다. 장부 정정 후 새 리비전을 저장하세요.",
             )
+        policy = db.execute(
+            "SELECT revision,settings FROM wealthlens.review_settings WHERE owner_id=%s",
+            (owner,),
+        ).fetchone()
         return db.execute(
             "INSERT INTO wealthlens.monthly_snapshots(owner_id,month_end,ledger_revision,supersedes,report) VALUES(%s,%s,%s,%s,%s) RETURNING *",
             (
@@ -124,7 +192,13 @@ def create(data: CreateSnapshot, owner: Owner, cfg: Config):
                 Jsonb(
                     __import__("json").loads(
                         __import__("json").dumps(
-                            measure(book, row["revision"]), default=str
+                            measure(
+                                book,
+                                row["revision"],
+                                policy["settings"] if policy else None,
+                                policy["revision"] if policy else None,
+                            ),
+                            default=str,
                         )
                     )
                 ),
@@ -150,10 +224,14 @@ def listing(owner: Owner, cfg: Config):
         row["basis_changed"] = bool(
             row["latest"]
             and previous
-            and previous != row["report"]["classification_basis"]
+            and previous
+            != (row["report"]["classification_basis"], row["report"]["schema_version"])
         )
         if row["latest"]:
-            previous = row["report"]["classification_basis"]
+            previous = (
+                row["report"]["classification_basis"],
+                row["report"]["schema_version"],
+            )
     suggestion = "월말 기준 장부를 저장하고 수동 스냅샷을 만드세요. 정기 자동 생성은 실행하지 않습니다."
     if current:
         asof = current["document"].get("as_of")

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import uuid4
 import pytest
 from pydantic import ValidationError
@@ -219,3 +219,81 @@ def test_settings_revision_report_owner_export_and_delete(hosted_database):
             ]
             == 0
         )
+
+
+def test_no_evaluated_signals_remain_distinct_from_unverified_rules():
+    b = book()
+    ids = [str(a.id) for a in b.assets[:2]]
+    s = Settings(
+        current_essential_monthly_krw=100,
+        security_ids={i: "same" for i in ids},
+        theme_tags={i: ["theme"] for i in ids},
+    )
+    result = evaluate(b, s, today=b.as_of)
+    assert result["signal_count"] == 0 and result["input_required_count"] == 2
+
+
+def test_maturity_ladder_window_and_optional_v1_emergency_buckets():
+    from app.ledger import Workspace, Deposit
+
+    b = book()
+    asset = b.assets[2]
+    b.deposits = [
+        Deposit(
+            asset_id=asset.id,
+            opens=date(2026, 1, 1),
+            matures=date(2027, 1, 19),
+            annual_rate_bps=0,
+        )
+    ]
+    r = rules(evaluate(b, Settings(), today=b.as_of))
+    assert r["ladder"]["level"] == "주의"
+    # Explicit v1 emergency selection, without guessing a bucket name or using P3 spending.
+    raw = b.model_dump(mode="json")
+    raw["deposits"] = []
+    raw["version"] = 1
+    for a in raw["accounts"]:
+        for key in list(a):
+            if key not in ("id", "name", "institution", "type", "opened", "maturity"):
+                a.pop(key)
+    for a in raw["assets"]:
+        for key in list(a):
+            if key not in (
+                "id",
+                "account_id",
+                "bucket_id",
+                "name",
+                "type",
+                "currency",
+                "minor_value",
+                "valuation_date",
+                "quote",
+                "csv_code",
+            ):
+                a.pop(key)
+    for bucket in raw["buckets"]:
+        for key in list(bucket):
+            if key not in ("id", "name", "target_krw", "due"):
+                bucket.pop(key)
+    old = Workspace.model_validate(raw)
+    s = Settings(
+        current_essential_monthly_krw=100, emergency_bucket_ids=[old.buckets[0].id]
+    )
+    assert (
+        rules(evaluate(old, s, today=old.as_of))["emergency"]["evidence"]["months"] == 6
+    )
+
+
+def test_known_goal_shortfall_is_not_hidden_by_another_missing_goal_input():
+    from app.ledger_v2 import BucketV2
+
+    b = book()
+    b.buckets[0].target_krw = 1000
+    b.buckets.append(
+        BucketV2(id=uuid4(), name="입력미확인", target_krw=100, due=b.buckets[0].due)
+    )
+    s = Settings(bucket_monthly_contributions={str(b.buckets[0].id): 0})
+    result = evaluate(b, s, today=b.as_of)
+    goal = rules(result)["goal"]
+    assert goal["status"] == "needs_input" and goal["has_verified_signal"]
+    assert result["signal_count"] >= 1
