@@ -106,6 +106,8 @@ def run_cells(plan, active=lambda: True):
     fail = np.zeros(p, dtype=bool)
     first_fail = np.zeros(p, dtype=int)
     matured = set()
+    unlocked = set()
+    outstanding_debt = plan.initial_debt_krw
     rebalancings = []
     shortfall_rows = []
     cost_basis_missing = any(
@@ -117,7 +119,7 @@ def run_cells(plan, active=lambda: True):
         c = plan.cells[i]
         if c.primary_home or c.asset_class in PROPERTY or c.liquidity_lock == "LX":
             return False
-        if c.unlock_month is None or month < c.unlock_month:
+        if i not in unlocked and (c.unlock_month is None or month < c.unlock_month):
             return False
         if c.deterministic and i not in matured:
             return plan.allow_early_deposit
@@ -255,11 +257,7 @@ def run_cells(plan, active=lambda: True):
             point([i for i, c in enumerate(plan.cells) if c.primary_home])
             - totals["housing_borrowing"]
         )
-        total = (
-            balances.sum(axis=1)
-            - (flow.debt_balance_krw if flow else plan.initial_debt_krw)
-            - totals["housing_borrowing"]
-        )
+        total = balances.sum(axis=1) - outstanding_debt - totals["housing_borrowing"]
         inflation = (1 + plan.inflation_bps / 10000) ** (month / 12)
         yearly.append(
             {
@@ -322,11 +320,38 @@ def run_cells(plan, active=lambda: True):
             fee = balances[:, i] * (c.annual_fee_bps or 0) / 120000
             balances[:, i] -= fee
             totals["fees"] += fee
+        flow = flows.get(month)
+        if flow:
+            outstanding_debt = flow.debt_balance_krw
+            balances[:, cash] += flow.income_krw + flow.housing_borrowing_krw
+            basis[:, cash] += flow.income_krw + flow.housing_borrowing_krw
+            totals["income"] += flow.income_krw
+            totals["housing_borrowing"] += flow.housing_borrowing_krw
+            amounts = flow.contract_contributions
+            total = sum(amounts.values())
+            if total:
+                missing = (
+                    withdraw(total, month, False)
+                    if plan.contribution_funding == "cash"
+                    else np.zeros(p)
+                )
+                paid = np.maximum(0, total - missing)
+                fraction = paid / total
+                for ident, value in amounts.items():
+                    i = ids[ident]
+                    balances[:, i] += value * fraction
+                    basis[:, i] += value * fraction
+                totals["contributions"] += paid
+                totals["shortfall"] += missing
+                newly = (missing > 0.5) & ~fail
+                first_fail[newly] = month
+                fail |= missing > 0.5
         for event in events.get(month, []):
             i = ids[event.cell_id]
             if event.kind == "home_equity_draw":
                 continue  # Loan balance tracked with P2 receipts below.
             if event.kind == "unlock":
+                unlocked.add(i)
                 if event.target_cell_id:
                     j = ids[event.target_cell_id]
                     transfer(i, j, month)
@@ -373,11 +398,7 @@ def run_cells(plan, active=lambda: True):
                 ] += net
         flow = flows.get(month)
         if flow:
-            balances[:, cash] += flow.income_krw + flow.housing_borrowing_krw
-            basis[:, cash] += flow.income_krw + flow.housing_borrowing_krw
-            totals["income"] += flow.income_krw
-            totals["housing_borrowing"] += flow.housing_borrowing_krw
-            amounts = {**flow.contributions, **flow.contract_contributions}
+            amounts = flow.contributions
             total = sum(amounts.values())
             if total:
                 missing = (
@@ -478,11 +499,7 @@ def run_cells(plan, active=lambda: True):
             raise ValueError("잔액 계산 범위를 넘습니다.")
         if month % 12 == 0 or month == plan.months:
             observe(month, flow)
-    total = (
-        balances.sum(axis=1)
-        - (flows[plan.months].debt_balance_krw if plan.months in flows else 0)
-        - totals["housing_borrowing"]
-    )
+    total = balances.sum(axis=1) - outstanding_debt - totals["housing_borrowing"]
     legacy_met = (
         np.ones(p, dtype=bool)
         if plan.legacy_target_krw is None

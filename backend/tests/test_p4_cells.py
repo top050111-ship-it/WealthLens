@@ -353,3 +353,78 @@ def test_locked_wrapper_income_does_not_escape_to_general_cash():
     assert r["fully_funded_paths"] == 0
     assert r["distribution"][-1]["pension_median_krw"] == 1000
     assert r["distribution"][-1]["spendable_nominal"]["p50"] == 0
+
+
+def test_contract_last_installment_precedes_same_month_maturity():
+    p = plan(
+        cells=[
+            cell(initial_krw=100, cost_basis_krw=100),
+            cell(
+                "deposit",
+                deterministic=True,
+                liquidity_lock="L2",
+                initial_krw=100,
+                cost_basis_krw=100,
+            ),
+        ],
+        events=[
+            {
+                "month": 1,
+                "cell_id": "deposit",
+                "kind": "maturity",
+                "amount_krw": 200,
+                "interest_krw": 20,
+                "target_cell_id": "cash",
+            }
+        ],
+        flows=[{"month": 1, "contract_contributions": {"deposit": 100}}],
+    )
+    r = run_cells(p)
+    assert r["fully_funded_paths"] == 1000
+    assert r["totals"]["income_return"]["p50"] == 20
+    assert r["distribution"][-1]["net_worth_nominal"]["p50"] == 220
+    assert r["distribution"][-1]["spendable_nominal"]["p50"] == 220
+
+
+def test_signed_contribution_gains_and_sparse_terminal_debt():
+    p = plan(
+        cells=[cell(contribution_basis={"estimated_gains_krw": -100})],
+        initial_debt_krw=2000,
+    )
+    assert p.cells[0].contribution_basis.estimated_gains_krw == -100
+    r = run_cells(p)
+    assert r["distribution"][-1]["net_worth_nominal"]["p50"] == -1000
+    assert r["goal_reached_paths"] == 0
+    p = plan(initial_debt_krw=2000, flows=[{"month": 1, "debt_balance_krw": 500}])
+    r = run_cells(p)
+    assert r["distribution"][-1]["net_worth_nominal"]["p50"] == 500
+    assert r["goal_reached_paths"] == 1000
+
+
+def test_explicit_in_place_unlock_and_gross_property_sale():
+    p = plan(
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell("locked", liquidity_lock="L2", unlock_month=None),
+        ],
+        events=[{"month": 2, "cell_id": "locked", "kind": "unlock"}],
+        flows=[{"month": 2, "essential_krw": 1000}],
+    )
+    assert run_cells(p)["fully_funded_paths"] == 1000
+    p = plan(
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell(
+                "home",
+                asset_class="real_estate_primary",
+                primary_home=True,
+                liquidity_lock="LX",
+                sale_cost_bps=1000,
+            ),
+        ],
+        events=[{"month": 1, "cell_id": "home", "kind": "sale", "fraction_bps": 5000}],
+    )
+    r = run_cells(p)
+    assert r["distribution"][-1]["home_equity_median_krw"] == 500
+    assert r["distribution"][-1]["spendable_nominal"]["p50"] == 450
+    assert r["totals"]["fees"]["p50"] == 50

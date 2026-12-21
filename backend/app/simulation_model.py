@@ -7,6 +7,7 @@ from pydantic import Field, model_validator
 from .hosted_auth import Input
 from .ledger import Text, BasisPoints
 from .forecast import correlation_factor
+from .ledger_v2 import ContributionBasis
 
 SIMULATION_ENGINE = 3
 MAX_CELL_WORK = 30_000_000
@@ -40,9 +41,7 @@ class Cell(Input):
     source_ids: list[Text] = Field(default_factory=list, max_length=200)
     deterministic: bool = False
     primary_home: bool = False
-    contribution_basis: dict[Text, Amount | None] = Field(
-        default_factory=dict, max_length=4
-    )
+    contribution_basis: ContributionBasis = Field(default_factory=ContributionBasis)
 
 
 class MonthlyFlow(Input):
