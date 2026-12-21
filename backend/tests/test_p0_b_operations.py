@@ -122,7 +122,8 @@ def test_b17_api_and_maintenance_have_separate_timeouts(hosted_database, monkeyp
     migrate(hosted_database)
     monkeypatch.setattr(sys, 'argv', ['hosted_cli', 'purge-expired'])
     main()
-    assert modes == [True, True]
+    # Maintenance may commit authentication cleanup before account/document locks.
+    assert len(modes) >= 2 and all(modes)
 
 
 def test_b18_standalone_worker_logs_json_failure_reason():

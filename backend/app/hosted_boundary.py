@@ -21,6 +21,13 @@ BODY_TIMEOUT_SECONDS = 3
 PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
 # Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
 OWNER_QUOTAS = {
+    ("POST", "/api/v1/shares"): ("share-create",10),
+    ("POST", "/api/v1/shares/preview"): ("share-preview",30),
+    ("POST", "/api/v1/shares/open"): ("share-open",30),
+    ("POST", "/api/v1/shares/export"): ("share-export",10),
+    ("POST", "/api/v1/shares/manage"): ("share-manage",20),
+    ("POST", "/api/v1/audit/export"): ("audit-export",10),
+    ("POST", "/api/v1/audit/client-export"): ("audit-client-export",20),
     ("POST", "/api/v1/budgets/preview" ): ("budget-preview", 30),
     ("POST", "/api/v1/budgets/commit" ): ("budget-commit", 20),
     ("POST", "/api/v1/budgets/csv-preview" ): ("budget-csv-preview", 20),
@@ -76,17 +83,29 @@ class HostedBoundary:
         if scope["type"] != "http" or not hosted_path(scope["path"]):
             return await self.app(scope, receive, send)
 
+        owner = None
+
         async def send_private(message):
             if message["type"] == "http.response.start":
+                if 200 <= message["status"] < 300 and owner is not None and (scope["path"].endswith("/export") or scope["path"] == "/api/v1/workspace/raw"):
+                    await run_in_threadpool(export_audit, cfg, owner)
                 headers = MutableHeaders(scope=message)
                 headers["Cache-Control"] = "private, no-store"
                 headers["X-Content-Type-Options"] = "nosniff"
+                headers["Referrer-Policy"] = "no-referrer"
+                headers["X-Robots-Tag"] = "noindex, nofollow"
                 headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
             await send(message)
 
         cfg = hosted_config()
         if cfg is None:
             return await JSONResponse({"detail": "계정 서버가 설정되지 않았습니다."}, status_code=503)(scope, receive, send_private)
+        if scope["method"] == "GET" and scope["path"].endswith("/export"):
+            try:
+                owner = await run_in_threadpool(current_owner, Request(scope), cfg)
+                await run_in_threadpool(owner_limit, cfg, owner, "read-export", 10)
+            except HTTPException as error:
+                return await JSONResponse({"detail":error.detail},status_code=error.status_code,headers=error.headers)(scope,receive,send_private)
         if scope["method"] in ("POST", "PUT", "PATCH", "DELETE"):
             headers = Headers(scope=scope)
             action = "profile" if scope["path"] == "/api/profile" else "hosted"
@@ -94,6 +113,8 @@ class HostedBoundary:
                     or headers.getlist("content-type") != ["application/json"]):
                 return await JSONResponse({"detail": "쓰기 요청을 확인할 수 없습니다."}, status_code=403)(scope, receive, send_private)
             route = (scope["method"], scope["path"])
+            if scope["path"].startswith("/api/v1/shares/") and scope["method"] in ("DELETE","PATCH"):
+                route = ("POST", "/api/v1/shares/manage")
             if scope["method"]=="POST" and ((scope["path"].startswith("/api/v1/simulation/jobs/") and scope["path"].endswith("/variant")) or scope["path"]=="/api/v1/simulation/legacy-replay"):
                 route=("POST","/api/v1/forecasts")
             if route not in PUBLIC_MUTATIONS:
@@ -153,3 +174,9 @@ class HostedBoundary:
 
             return await self.app(scope, replay, send_private)
         return await self.app(scope, receive, send_private)
+
+
+def export_audit(cfg, owner):
+    from .security_audit import record
+    with cfg.connect() as db:
+        record(db, owner, "data_export")

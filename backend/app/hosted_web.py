@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 
 from .hosted_db import hosted_config
@@ -19,15 +19,19 @@ headers = {
 }
 
 
+@router.get("/shared")
 @router.get("/")
-def hosted_index():
+def hosted_index(request: Request):
     index = dist / "index.html"
     if hosted_config() is None:
         raise HTTPException(404)
     if not index.is_file():
         raise HTTPException(503, "프런트엔드 빌드를 먼저 실행하세요.")
     html = index.read_text(encoding="utf-8").replace("</head>", '<meta name="wealthlens-mode" content="hosted" /></head>', 1)
-    return HTMLResponse(html, headers=headers)
+    private_headers = {**headers, "Referrer-Policy":"no-referrer", "X-Robots-Tag":"noindex, nofollow"} if request.url.path == "/shared" else headers
+    if request.url.path == "/shared":
+        html=html.replace("</head>",'<meta name="robots" content="noindex,nofollow" /></head>',1)
+    return HTMLResponse(html, headers=private_headers)
 
 
 @router.get("/assets/{name}")

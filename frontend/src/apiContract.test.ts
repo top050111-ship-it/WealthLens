@@ -51,3 +51,12 @@ test('budget response guards reject malformed records and missing ratio/amount f
  expect(validResponse('/budgets/options','GET',{ledger_revision:null,transaction_revision:null,buckets:[],transactions:[{id:'t',day:'2026-11-01',kind:'buy',amounts_krw:{saving:null}}],csv_headers:[],budget_csv_headers:[],csv_template:'',budget_csv_template:'',notice:'합성'})).toBe(false)
  expect(validResponse('/budgets/preview','POST',{plan:{version:1},analysis:{months:[null]},digest:'a'})).toBe(false)
 })
+
+test('hidden shared response guards reject monetary fields, free-form labels and unselected scope payloads',()=>{
+ const base={id:'s',mode:'snapshot',scopes:['buckets'],hide_amounts:true,generated_at:'2026-12-21',expires_at:'2026-12-25',notice:'일반 정보',payload:{as_of:'2026-12-20',valuation_status:'complete',buckets:[{label:'버킷 1',progress:.5}]}}
+ expect(validResponse('/shares/open','POST',base)).toBe(true)
+ expect(validResponse('/shares/open','POST',{...base,payload:{...base.payload,buckets:[{label:'버킷 1',progress:.5,target_krw:123}]}})).toBe(false)
+ expect(validResponse('/shares/open','POST',{...base,payload:{...base.payload,buckets:[{label:'합성 9억원',progress:.5}]}})).toBe(false)
+ expect(validResponse('/shares/open','POST',{...base,payload:{...base.payload,review:[]}})).toBe(false)
+ expect(validResponse('/audit','GET',{events:[{id:'a',kind:'login',outcome:'accepted',share_id:null,created_at:'2026-12-21',memo:'합성 이름'}],max_entries:1000,retention_days:365,note:'합성'})).toBe(false)
+})

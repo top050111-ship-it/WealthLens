@@ -146,6 +146,8 @@ Owner = Annotated[UUID, Depends(current_owner)]
 
 
 def open_session(db, owner: UUID, request: Request, response: Response, cfg: HostedConfig):
+    from .security_audit import record
+    record(db, owner, "login")
     old = session_key(request, cfg)
     if old is not None:
         db.execute("DELETE FROM wealthlens.sessions WHERE digest = %s AND owner_id = %s", (old, owner))

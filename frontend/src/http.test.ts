@@ -25,3 +25,13 @@ test('missing response fields are rejected before changing the workspace', async
   vi.stubGlobal('fetch', async () => Response.json({ revision: null, workspace: null }))
   await expect(api('/workspace')).rejects.toThrow('응답 형식')
 })
+
+test('shared API requests explicitly suppress referrers and keep tokens in the body',async()=>{
+ window.history.replaceState(null,'','/shared')
+ const fetch=vi.fn().mockResolvedValue(Response.json({ok:true}));vi.stubGlobal('fetch',fetch)
+ await requestJson('/api/v1/shares/open','POST',{token:'synthetic-fragment'})
+ expect(fetch.mock.calls[0][0]).toBe('/api/v1/shares/open')
+ expect(fetch.mock.calls[0][1].referrerPolicy).toBe('no-referrer')
+ expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({token:'synthetic-fragment'})
+ window.history.replaceState(null,'','/')
+})

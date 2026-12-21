@@ -170,6 +170,8 @@ def delete_account(data: DeleteAccount, request: Request, owner: Owner, cfg: Con
         account = db.execute("SELECT email, password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
         if not account or not passwords.verify(password, account["password_hash"]):
             raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
+        from .security_audit import record
+        record(db, None, "account_delete")
         db.execute("DELETE FROM wealthlens.access_codes WHERE email = %s", (account["email"],))
         db.execute("DELETE FROM wealthlens.accounts WHERE id = %s", (owner,))
 
