@@ -30,13 +30,24 @@ logger = operations_logger.getChild("worker")
 
 @router.post("", status_code=202)
 def submit(data: ForecastInput, owner: Owner, cfg: Config):
-    if isinstance(data, CellForecast):
+    return enqueue(data, owner, cfg)
+
+
+def enqueue(data, owner, cfg, frozen=False):
+    if isinstance(data, CellForecast) and not frozen:
         data = attach_rules(data)
     document = data.model_dump(mode="json")
+    if isinstance(data, CellForecast) and data.engine_version < 5:
+        if not document.get("scenario_changes"):
+            document.pop("scenario_changes", None)
+        document.pop("stress", None)
+        document.pop("guardrail", None)
+        for flow in document["flows"]:
+            flow.pop("extra_saving_krw", None)
     if isinstance(data, CellForecast) and data.engine_version == 3:
         document.pop("tax", None)
         document.pop("returns_include_fees", None)
-        document.pop("buffer_target_krw",None)
+        document.pop("buffer_target_krw", None)
         for cell in document["cells"]:
             for field in (
                 "receipt_start_year",

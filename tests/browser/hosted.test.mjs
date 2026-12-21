@@ -298,6 +298,20 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   await button('통합 시나리오·결과 내보내기').click()
   const simulationFile=await simulationDownload
   const simulationExport=JSON.parse((await readFile(await simulationFile.path())).toString('utf8'))
+  assert.equal(simulationExport.input.engine_version,5)
+  assert.ok(simulationExport.result.diagnostics.shortfall_by_year.length>0)
+  assert.ok(simulationExport.result.diagnostics.funding_sources.cash)
+  await page.getByRole('img',{name:'순자산 실질 팬 차트',exact:true}).waitFor()
+  await page.getByRole('table',{name:'연도별 부족분 구조'}).waitFor()
+  await page.getByLabel('명목 금액 표시').check()
+  await page.getByRole('img',{name:'지출 가능 자산 명목 팬 차트',exact:true}).waitFor()
+  const variantResponse=page.waitForResponse(r=>r.url().endsWith('/variant'))
+  await button('동일 조건 저장 복제').click()
+  const variant=await variantResponse
+  assert.equal(variant.status(),202,await variant.text())
+  try { await page.getByRole('table',{name:'시나리오 민감도 비교'}).getByText('completed',{exact:true}).waitFor({timeout:20000}) }
+  catch (error) { throw new Error(String(error)+' table: '+await page.getByRole('table',{name:'시나리오 민감도 비교'}).innerText()) }
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
   assert.equal(simulationExport.input.version,2)
   assert.equal(simulationExport.result.pretax,true)
   assert.equal(simulationExport.result.provenance.ledger_revision,ledgerSaved.revision)

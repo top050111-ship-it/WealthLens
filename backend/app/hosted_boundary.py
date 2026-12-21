@@ -21,6 +21,7 @@ BODY_TIMEOUT_SECONDS = 3
 PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
 # Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
 OWNER_QUOTAS = {
+    ("POST", "/api/v1/simulation/legacy-preview"): ("legacy-preview",30),
     ("POST", "/api/v1/simulation/compile"): ("simulation-compile", 30),
     ("PUT", "/api/v1/spending-plan"): ("spending-write", 30),
     ("POST", "/api/v1/spending-plan/preview"): ("spending-preview", 60),
@@ -76,6 +77,8 @@ class HostedBoundary:
                     or headers.getlist("content-type") != ["application/json"]):
                 return await JSONResponse({"detail": "쓰기 요청을 확인할 수 없습니다."}, status_code=403)(scope, receive, send_private)
             route = (scope["method"], scope["path"])
+            if scope["method"]=="POST" and ((scope["path"].startswith("/api/v1/simulation/jobs/") and scope["path"].endswith("/variant")) or scope["path"]=="/api/v1/simulation/legacy-replay"):
+                route=("POST","/api/v1/forecasts")
             if route not in PUBLIC_MUTATIONS:
                 try:
                     owner = await run_in_threadpool(current_owner, Request(scope), cfg)

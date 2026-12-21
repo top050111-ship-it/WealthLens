@@ -382,3 +382,7 @@ footer { padding: 32px 0 45px; justify-content: center; }
 .hosted-book { grid-template-columns: minmax(0, 1fr); }
 .hosted-book > *, .hosted-panel { min-width: 0; }
 .hosted-panel { overflow-wrap: anywhere; }
+
+.simulation-fan { margin: 1rem 0; max-width: 100%; }
+.simulation-fan svg { width: 100%; height: auto; display: block; }
+.simulation-metadata { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
