@@ -11,7 +11,7 @@ export async function requestJson(url: string, method = 'GET', data?: object, ta
       return await Promise.race([
         (async () => {
           const response = await fetch(url, {
-            method, mode: 'same-origin', referrerPolicy: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
+            method, mode: 'same-origin', referrerPolicy: typeof window!=='undefined'&&window.location.pathname==='/shared'?'no-referrer':'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
             headers: { 'Content-Type': 'application/json', 'X-WealthLens': tag }, body: data === undefined ? undefined : JSON.stringify(data),
           })
           if (controller.signal.aborted) throw new ApiError(504, '서버 응답 시간이 초과됐습니다. 저장 결과를 확인한 뒤 다시 시도하세요.')

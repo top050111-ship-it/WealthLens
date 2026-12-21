@@ -20,6 +20,7 @@ def main():
         migrate(cfg)
     elif args.command == "purge-expired":
         from .workspace import purge_expired_history
+        from .security_audit import purge_expired_audit
         from .budgets import purge_expired_budget_history
         from .transactions import purge_expired_transaction_history
         with cfg.connect(maintenance=True) as db:
@@ -29,6 +30,7 @@ def main():
             purge_expired_history(db)
             purge_expired_transaction_history(db)
             purge_expired_budget_history(db)
+            purge_expired_audit(db)
     else:
         try:
             code = issue_code(cfg, args.email, args.command)

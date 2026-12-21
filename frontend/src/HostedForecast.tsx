@@ -232,7 +232,7 @@ export default function HostedForecast({ active = true }: { active?: boolean }) 
         <div className="row-actions hosted-actions">
           <button onClick={() => select(job.id)}>선택 작업 새로고침</button>
           {(job.state === 'running' || job.state === 'queued') && <button onClick={cancel}>작업 취소</button>}
-          <button onClick={()=>downloadJson('wealthlens-forecast.json',JSON.stringify({input:job.input,result:job.result,metadata:{exported_at:new Date().toISOString(),app_version:'0.1.0'}}))}>선택 전망 내보내기</button>
+          <button onClick={()=>{setBusy(true);void api('/audit/client-export','POST',{kind:'forecast'}).then(()=>downloadJson('wealthlens-forecast.json',JSON.stringify({input:job.input,result:job.result,metadata:{exported_at:new Date().toISOString(),app_version:'0.1.0'}}))).catch(e=>setError(errorMessage(e))).finally(()=>setBusy(false))}}>선택 전망 내보내기</button>
           <button onClick={remove}>선택한 작업 삭제</button>
         </div>
       </> : <p>전망을 요청하거나 저장된 작업을 선택하세요.</p>}

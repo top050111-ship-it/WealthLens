@@ -14,6 +14,8 @@ from pydantic import BaseModel
 from .db import database_is_ready
 from .planner import router as planner_router
 from .assumptions import router as assumption_router
+from .shares import router as shares_router
+from .security_audit import router as audit_router
 from .budgets import router as budgets_router
 from .transactions import router as transactions_router
 from .review_report import router as review_router
@@ -68,6 +70,8 @@ app.include_router(snapshots_router)
 app.include_router(review_router)
 app.include_router(transactions_router)
 app.include_router(budgets_router)
+app.include_router(shares_router)
+app.include_router(audit_router)
 app.include_router(assumption_router)
 app.include_router(planner_router)
 app.include_router(web_router)
