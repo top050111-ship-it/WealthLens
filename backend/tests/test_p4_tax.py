@@ -480,3 +480,206 @@ def test_p3_buffer_goal_is_reserved_once_and_catches_future_cash_inflows():
         flows=[{"month": 1, "income_krw": 1000, "essential_krw": 600}],
     )
     assert run_cells(p)["shortfalls"][0]["p50"] == 100
+
+
+def test_review_foreign_losses_offset_other_cells_of_same_taxpayer():
+    p = tax_plan(
+        [
+            investment(),
+            policy("financial_income", {"foreign_equity_annual_exemption_krw": 100}),
+        ],
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell(
+                "gain",
+                asset_class="global_equity",
+                initial_krw=1000,
+                cost_basis_krw=500,
+            ),
+            cell(
+                "loss", asset_class="global_equity", initial_krw=100, cost_basis_krw=500
+            ),
+        ],
+        events=[
+            {"month": 1, "cell_id": "gain", "kind": "sale"},
+            {"month": 1, "cell_id": "loss", "kind": "sale"},
+        ],
+    )
+    r = run_cells(p)
+    assert r["cumulative_tax_krw"]["p50"] == 0
+    assert r["distribution"][-1]["net_worth_nominal"]["p50"] == 1100
+
+
+def test_review_isa_internal_trades_preserve_original_tax_basis():
+    rules = [
+        isa(),
+        isa(2025),
+        policy("isa_transfer", {"withdrawal_gain_recognition_bps": 10000}),
+        policy("isa_transfer", {"withdrawal_gain_recognition_bps": 10000}, 2025),
+    ]
+    p = tax_plan(
+        rules,
+        months=24,
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell(
+                "isa-one",
+                wrapper="isa",
+                account_id="isa",
+                initial_krw=1000,
+                cost_basis_krw=500,
+                target_weight_bps=0,
+                isa_exemption_used_krw=0,
+            ),
+            cell(
+                "isa-two",
+                wrapper="isa",
+                account_id="isa",
+                initial_krw=0,
+                cost_basis_krw=0,
+                target_weight_bps=10000,
+                isa_exemption_used_krw=0,
+            ),
+        ],
+        rebalance="annual_full",
+        events=[{"month": 13, "cell_id": "isa-two", "kind": "sale"}],
+    )
+    r = run_cells(p)
+    assert r["cumulative_tax_krw"]["p50"] == 40
+    assert r["distribution"][-1]["net_worth_nominal"]["p50"] == 960
+
+
+def test_review_partial_tax_sale_reassesses_and_does_not_stop_other_paths():
+    p = tax_plan(
+        pension_rules(),
+        cells=[cell(initial_krw=0, cost_basis_krw=0), pension_cell(650)],
+        flows=[{"month": 1, "essential_krw": 600}],
+    )
+    assert run_cells(p)["unpaid_tax_health_krw"]["p50"] == 80
+    p = tax_plan(
+        pension_rules(), cells=[cell(initial_krw=0, cost_basis_krw=0), pension_cell()]
+    )
+    b = TaxBook(p)
+    b.plan_cash = 0
+    b.opening(1, np.array([[0.0, 1000.0]] * 1000))
+    b.sale(1, np.full(1000, 600.0), np.zeros(1000), np.zeros(1000), 1)
+    capacity = np.concatenate([np.full(500, 50.0), np.full(500, 200.0)])
+
+    def pay(request, month, track):
+        amount = np.minimum(request, capacity)
+        capacity[:] -= amount
+        b.sale(1, amount, np.zeros(1000), np.zeros(1000), month)
+        return request - amount
+
+    from app.simulation_engine import quantiles
+
+    b.finish(2024, np.zeros((1000, 2)), pay, 12, quantiles)
+    assert np.all(b.cumulative_unpaid[:500] == 80)
+    assert np.all(b.cumulative_unpaid[500:] == 0)
+
+
+def complete_health():
+    return {
+        "enabled": True,
+        "current_membership": "employee",
+        "after_retirement": "regional",
+        "retirement_month": 1,
+        "property_tax_base_krw": 0,
+        "property_points": 0,
+        "business_income_krw": 0,
+        "business_registered": False,
+    }
+
+
+def test_review_insurance_covers_months_without_flow_records():
+    p = tax_plan([health_rule()], cells=[cell(initial_krw=1000)])
+    p.tax.health = p.tax.health.model_validate(complete_health())
+    sparse = run_cells(p)
+    from app.simulation_model import MonthlyFlow
+
+    p.flows = [MonthlyFlow(month=m) for m in range(1, 13)]
+    full = run_cells(p)
+    assert sparse["cumulative_health_krw"]["p50"] == 132
+    assert sparse["cumulative_health_krw"] == full["cumulative_health_krw"]
+
+
+def test_review_partial_start_does_not_disable_later_annual_limits():
+    def pr(year):
+        return rule(
+            "pension",
+            year,
+            contribution_limit_krw=100,
+            pension_credit_ceiling_krw=100,
+            combined_credit_ceiling_krw=100,
+            lower_income_threshold_krw=1000,
+            lower_income_credit_bps=1000,
+            regular_credit_bps=1000,
+        )
+
+    p = tax_plan(
+        [pr(2024), pr(2025)],
+        as_of="2024-07-01",
+        months=18,
+        cells=[cell(initial_krw=10000, cost_basis_krw=10000), pension_cell(0)],
+        flows=[{"month": m, "contributions": {"pension": 100}} for m in range(1, 19)],
+    )
+    assert run_cells(p)["totals"]["contributions"]["p50"] == 700
+
+
+def test_review_unclassified_external_income_is_not_treated_as_tax_free():
+    p = tax_plan([health_rule()], flows=[{"month": 1, "income_krw": 1000}])
+    p.tax.health = p.tax.health.model_validate(complete_health())
+    r = run_cells(p)
+    assert r["pretax"] and r["annual_settlement"][0]["health_krw"] is None
+    assert any(
+        "income_components_incomplete" in reason
+        for reason in r["annual_settlement"][0]["unknown"]
+    )
+
+
+def test_external_limit_excess_remains_cash_and_accounts_do_not_rebalance_between_people():
+    p = tax_plan(
+        [isa()],
+        contribution_funding="external",
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell(
+                "isa",
+                wrapper="isa",
+                account_id="isa",
+                initial_krw=0,
+                cost_basis_krw=0,
+                lifetime_contributed_krw=0,
+            ),
+        ],
+        flows=[{"month": 1, "contributions": {"isa": 500}}],
+    )
+    r = run_cells(p)
+    assert r["distribution"][-1]["net_worth_nominal"]["p50"] == 500
+    assert r["distribution"][-1]["spendable_nominal"]["p50"] == 500
+    assert r["contribution_limit_excess"][0]["excess_krw"]["p50"] == 200
+
+    p = tax_plan(
+        [],
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell(
+                "own",
+                asset_class="global_equity",
+                account_id="own",
+                initial_krw=1000,
+                cost_basis_krw=500,
+                target_weight_bps=10000,
+            ),
+            cell(
+                "spouse",
+                account_id="spouse",
+                person="spouse",
+                initial_krw=0,
+                cost_basis_krw=0,
+                target_weight_bps=10000,
+            ),
+        ],
+        rebalance="annual_full",
+    )
+    assert run_cells(p)["totals"]["realized_gains"]["p50"] == 0

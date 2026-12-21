@@ -308,6 +308,8 @@ class TaxBook:
         entry = self.entry(year)
         entry["income"][:, i] += amount
         if c.wrapper != "general":
+            if c.wrapper not in PENSION | {"isa"} and np.any(amount > 0.5):
+                self.unknown(entry, "wrapper_income_rule:" + c.wrapper)
             return np.zeros(self.p)
         rule = self.rule(InvestmentTaxRule, year, c)
         if rule is None:
@@ -347,8 +349,36 @@ class TaxBook:
             entry["retirement"].setdefault(key, np.zeros(self.p))
             entry["retirement"][key] += retire
 
+        elif withdrawal and c.wrapper not in PENSION | {"isa", "general"}:
+            self.unknown(entry, "wrapper_withdrawal_rule:" + c.wrapper)
+
     def external(self, flow, month):
         entry = self.entry(self.year(month))
+        classified = sum(
+            value for kind, value in flow.income_components.items() if kind != "housing"
+        )
+        if classified != flow.income_krw:
+            self.unknown(entry, "income_components_incomplete:" + str(self.year(month)))
+        if flow.income_components.get("housing", 0) != flow.housing_borrowing_krw:
+            self.unknown(
+                entry,
+                "housing_borrowing_components_incomplete:" + str(self.year(month)),
+            )
+        if flow.income_owner_components:
+            by_kind = {}
+            for key, value in flow.income_owner_components.items():
+                owner, kind = key.split(":", 1) if ":" in key else ("unknown", key)
+                if owner not in ("self", "spouse"):
+                    self.unknown(entry, "income_owner_components_invalid")
+                by_kind[kind] = by_kind.get(kind, 0) + value
+            if any(
+                by_kind.get(kind, 0) != value
+                for kind, value in flow.income_components.items()
+            ) or any(
+                kind not in flow.income_components and value
+                for kind, value in by_kind.items()
+            ):
+                self.unknown(entry, "income_owner_components_mismatch")
         entry["months"].add(month)
         for key, amount in flow.income_owner_components.items():
             if not key.endswith(":housing"):
@@ -396,8 +426,10 @@ class TaxBook:
             rule = self.rule(IsaRule if c.wrapper == "isa" else PensionRule, year)
             before = self.plan.tax.contributions_before_start.get(key)
             if rule is None or (
-                (self.plan.as_of.month, self.plan.as_of.day) != (1, 1)
+                year == self.plan.as_of.year
+                and (self.plan.as_of.month, self.plan.as_of.day) != (1, 1)
                 and before is None
+                and not self.plan.tax.prior_ytd_confirmed
             ):
                 self.unknown(
                     entry, "contribution_limit_not_applied:" + key + ":" + str(year)
@@ -616,7 +648,7 @@ class TaxBook:
             income = e["income"][:, i]
             gain = e["gains"][:, i]
             financial[c.person] += income
-            if not np.any(income > 0.5) and not np.any(gain > 0.5):
+            if not np.any(income > 0.5) and not np.any(np.abs(gain) > 0.5):
                 continue
             rule = self.rule(InvestmentTaxRule, year, c)
             if rule is None:
@@ -677,7 +709,7 @@ class TaxBook:
                         else:
                             due_by[owner] += extra
         for key, gain in self.isa_gain.items():
-            if not np.any(gain > 0.5):
+            if not np.any(np.abs(gain) > 0.5):
                 continue
             c = next(c for c in self.plan.cells if c.account_id == key)
             rule = self.rule(IsaRule, year)
@@ -789,6 +821,22 @@ class TaxBook:
             return np.zeros(self.p), {
                 "status": "disabled",
                 "note": "건보료는 별도 범위로 제외",
+            }
+        if any(
+            reason.startswith(
+                (
+                    "income_components",
+                    "income_owner",
+                    "external_income_owner",
+                    "housing_borrowing_components",
+                )
+            )
+            for reason in entry["unknown"]
+        ):
+            return np.zeros(self.p), {
+                "status": "needs_rule",
+                "eligible": None,
+                "monthly_krw": None,
             }
         params, meta = self.params("health_insurance", year)
         required = [
@@ -925,6 +973,7 @@ class TaxBook:
 
     def opening(self, month, balances):
         year = self.year(month)
+        self.entry(year)["months"].add(month)
         if year not in self.opening_balances:
             self.opening_balances[year] = {
                 key: sum(
@@ -1021,12 +1070,13 @@ class TaxBook:
             tax_part = np.minimum(delivered, np.maximum(0, due - paid))
             paid += tax_part
             health_paid += delivered - tax_part
-            if np.any(missing > 0.5):
-                unpaid = np.maximum(unpaid, missing)
+            if not np.any(delivered > 0.5):
                 break
         else:
             self.unknown(e, "tax_settlement_not_converged:" + str(year))
             unpaid = np.maximum(unpaid, np.maximum(0, target - paid - health_paid))
+        due, health, crossings, credit, health_meta = self.assess(year)
+        unpaid = np.maximum(0, due + health - paid - health_paid)
         additional = paid - e["withheld"]
         self.cumulative_tax += additional
         self.cumulative_health += health_paid

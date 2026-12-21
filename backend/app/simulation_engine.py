@@ -393,6 +393,11 @@ def run_cells(plan, active=lambda: True):
                 }
             )
             total = sum(vectors.values(), np.zeros(p))
+            if plan.contribution_funding == "external":
+                excess = np.maximum(0, sum(amounts.values()) - total)
+                balances[:, cash] += excess
+                basis[:, cash] += excess
+                totals["contributions"] += excess
             if np.any(total):
                 missing = (
                     withdraw(total, month, False)
@@ -485,6 +490,11 @@ def run_cells(plan, active=lambda: True):
                 }
             )
             total = sum(vectors.values(), np.zeros(p))
+            if plan.contribution_funding == "external":
+                excess = np.maximum(0, sum(amounts.values()) - total)
+                balances[:, cash] += excess
+                basis[:, cash] += excess
+                totals["contributions"] += excess
             if np.any(total):
                 missing = (
                     withdraw(total, month, False)
@@ -524,11 +534,14 @@ def run_cells(plan, active=lambda: True):
                 )
         # Only currently unlocked listed assets within ONE wrapper can trade.
         if month % 12 == 0 and plan.rebalance in ("annual_band", "annual_full"):
-            for wrapper in sorted({c.wrapper for c in plan.cells}):
+            for wrapper, account in sorted(
+                {(c.wrapper, c.account_id) for c in plan.cells}
+            ):
                 indices = [
                     i
                     for i, c in enumerate(plan.cells)
                     if c.wrapper == wrapper
+                    and c.account_id == account
                     and not c.deterministic
                     and c.asset_class not in PROPERTY
                     and c.liquidity_lock not in ("LX", "L3")
@@ -561,8 +574,10 @@ def run_cells(plan, active=lambda: True):
                 )
                 targets = total[:, None] * weights
                 pool = np.zeros(p)
+                pool_basis = np.zeros(p)
                 for j, i in enumerate(indices):
                     before_sale = balances[:, i].copy()
+                    basis_before = basis[:, i].copy()
                     pool += sell(
                         i,
                         np.where(trigger, np.maximum(0, free[:, i] - targets[:, j]), 0),
@@ -572,6 +587,7 @@ def run_cells(plan, active=lambda: True):
                         available_override=free[:, i],
                     )
                     free[:, i] -= before_sale - balances[:, i]
+                    pool_basis += basis_before - basis[:, i]
                 deficits = np.maximum(0, targets - free[:, indices])
                 sums = deficits.sum(axis=1)
                 for j, i in enumerate(indices):
@@ -579,9 +595,20 @@ def run_cells(plan, active=lambda: True):
                         pool * deficits[:, j], sums, out=np.zeros(p), where=sums > 0
                     )
                     balances[:, i] += purchase
-                    basis[:, i] += purchase
+                    basis[:, i] += (
+                        np.divide(
+                            pool_basis * purchase, pool, out=np.zeros(p), where=pool > 0
+                        )
+                        if wrapper == "isa"
+                        else purchase
+                    )
                 rebalancings.append(
-                    {"month": month, "wrapper": wrapper, "paths": int(trigger.sum())}
+                    {
+                        "month": month,
+                        "wrapper": wrapper,
+                        "account_id": account,
+                        "paths": int(trigger.sum()),
+                    }
                 )
         if taxbook and (
             (plan.as_of.month - 1 + month) % 12 == 0 or month == plan.months
@@ -649,7 +676,7 @@ def run_cells(plan, active=lambda: True):
         "totals": {key: quantiles(value) for key, value in totals.items()},
         "withdrawal_sources": {key: quantiles(value) for key, value in sources.items()},
         "rebalance_events": rebalancings,
-        "rebalance_denominator": "unlocked_listed_financial_within_wrapper_excluding_buffer",
+        "rebalance_denominator": "unlocked_listed_financial_within_account_wrapper_excluding_buffer",
         "provenance": plan.provenance.model_dump(mode="json"),
         "return_assumptions": [
             return_summary(m, plan.inflation_bps) for m in plan.markets
