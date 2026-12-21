@@ -153,3 +153,25 @@ def test_snapshot_two_months_missing_fx_and_basis_change(hosted_database):
         listed["entries"][1]["report"]["valuation_inputs"][0]["valuation_date"]
         == "2026-01-31"
     )
+
+
+def test_new_measurement_preserves_security_policy_and_optout_bucket_scope():
+    from test_p5_review import book
+    from app.snapshots import measure
+
+    b = book()
+    ids = [str(a.id) for a in b.assets[:2]]
+    b.assets[-1].type = "insurance"
+    b.assets[-1].asset_class = "insurance_surrender"
+    b.assets[-1].details.include_in_net_worth = False
+    result = measure(
+        b,
+        "synthetic",
+        {"security_ids": {i: "same" for i in ids}, "single_warn_bps": 2499},
+        "settings-revision",
+    )
+    assert result["schema_version"] == 2
+    assert result["summary"]["buckets"][0]["valued_krw"] == 0
+    assert result["summary"]["concentrated"][0]["numerator_krw"] == 200
+    assert result["concentration_policy"]["security_ids"] == {i: "same" for i in ids}
+    assert result["review_settings_revision"] == "settings-revision"
