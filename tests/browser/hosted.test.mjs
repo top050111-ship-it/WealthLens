@@ -513,6 +513,19 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   assert.equal(await recipientPage.getByRole('heading',{name:'공유 버킷',exact:true}).count(),0)
   await button('공유·기록 다시 조회').click()
   await page.getByRole('cell',{name:'공유 접근',exact:true}).first().waitFor()
+  // P7: locale changes preserve source revisions and cover the full hosted navigation.
+  const localeSourceBefore=await (await page.request.get(origin+'/api/v1/workspace')).json()
+  await page.getByRole('combobox',{name:'Language / 언어'}).selectOption('en')
+  for(const name of ['Ledger','Dashboard and review','Budget and cash flow','Transactions and costs','Retirement income','Retirement expenses','Integrated simulation','Multi-asset forecast','Tax review','Monthly snapshots','Sharing and security events','Retirement calculator']){
+    await page.getByRole('navigation',{name:'Ledger menu'}).getByRole('button',{name,exact:true}).click()
+    await page.locator('main:visible h1').first().waitFor()
+    const headings=await page.locator('main:visible h1, main:visible h2').allTextContents()
+    assert.equal(headings.some(text=>/[가-힣]/.test(text)),false,JSON.stringify({name,headings}))
+  }
+  const localeSourceAfter=await (await page.request.get(origin+'/api/v1/workspace')).json()
+  assert.equal(localeSourceAfter.revision,localeSourceBefore.revision)
+  assert.deepEqual(localeSourceAfter.workspace,localeSourceBefore.workspace)
+  await page.getByRole('combobox',{name:'Language / 언어'}).selectOption('ko')
   // The synthetic profile never uses the signed-in hosted API, vault, or cookies.
   await page.waitForLoadState('networkidle')
   await page.evaluate(()=>localStorage.setItem('synthetic-real-profile-sentinel','preserve'))

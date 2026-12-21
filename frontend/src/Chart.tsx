@@ -1,13 +1,14 @@
+import { localized, t as tr, localeTag } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { ChartNoAxesCombined, Table2 } from 'lucide-react'
 import { adjust, money, type Basis, type Forecast, type Plan, type Point } from './model'
 
 type Props = { plan: Plan, result: Forecast, basis: Basis }
 type Band = Exclude<keyof Point, 'age'>
-const bands: [Band, string][] = [
+const bands: [Band, string][] = localized([
   ['p90', '상위 10%'], ['p75', '상위 25%'], ['median', '중앙값'],
   ['p25', '하위 25%'], ['p10', '하위 10%'],
-]
+])
 
 function chartScale(maximum: number) {
   const ideal = Math.max(1, maximum / 4)
@@ -70,26 +71,25 @@ function Timeline({ plan, result, basis }: Props) {
   const dot = (p: Point) => `${100 - p.median * adjust(plan, basis, p.age) / upper * 100}%`
   return <>
     <div className="legend">
-      <span><i className="line" />중앙값</span>
-      <span><i className="inner-band" />중간 50%</span>
-      <span><i className="outer-band" />중간 80%</span>
-      <span className="chart-unit">단위 · {unit === 1 ? '만 원' : '억 원'}</span>
+      <span><i className="line" />{tr("중앙값")}</span>
+      <span><i className="inner-band" />{tr("중간 50%")}</span>
+      <span><i className="outer-band" />{tr("중간 80%")}</span>
+      <span className="chart-unit">{tr("단위 · ")}{unit === 1 ? tr("만 원") : tr("억 원")}</span>
     </div>
     <div className="plot">
       {[0, 1, 2, 3, 4].map(i =>
         <div key={i} className="gridline" style={{ bottom: i * 25 + '%' }}>
-          <span>{Number((upper / unit * i / 4).toPrecision(4)).toLocaleString('ko-KR')}</span>
+          <span>{Number((upper / unit * i / 4).toPrecision(4)).toLocaleString(localeTag())}</span>
         </div>)}
       <canvas ref={ref} aria-hidden="true" />
-      {ages.map(age => <span key={age} className="age-tick" style={{ left: toX(age) * 100 + '%' }}>{age}세</span>)}
+      {ages.map(age => <span key={age} className="age-tick" style={{ left: toX(age) * 100 + '%' }}>{age}{tr("세")}</span>)}
       <div className="retire-line" style={{ left: marker * 100 + '%' }}>
         <i style={{ top: dot(points[plan.retirement - plan.age]) }} />
       </div>
       <b className="retire-label" style={{ left: `clamp(34px, ${marker * 100}%, 100% - 34px)` }}>
-        {plan.retirement}세 은퇴
-      </b>
-      <input type="range" className="chart-input" aria-label="나이별 자산 확인" min={plan.age} max={plan.end}
-        aria-valuetext={point ? `${point.age}세 중앙값 ${money(point.median * adjust(plan, basis, point.age))} 원` : undefined}
+        {plan.retirement}{tr("세 은퇴")}</b>
+      <input type="range" className="chart-input" aria-label={tr("나이별 자산 확인")} min={plan.age} max={plan.end}
+        aria-valuetext={point ? tr("{0}세 중앙값 {1} 원", point.age, money(point.median * adjust(plan, basis, point.age))) : undefined}
         value={point?.age ?? plan.retirement}
         onChange={e => select(Number(e.target.value))}
         onFocus={() => select(plan.retirement)} onBlur={() => select(null)}
@@ -106,9 +106,9 @@ function Timeline({ plan, result, basis }: Props) {
         <div className="tooltip" style={toX(point.age) > 0.5
           ? { right: `min(100% - 166px, ${(1 - toX(point.age)) * 100}% + 12px)` }
           : { left: `min(100% - 166px, ${toX(point.age) * 100}% + 12px)` }}>
-          <strong>{point.age}세</strong>
+          <strong>{point.age}{tr("세")}</strong>
           {bands.map(([key, label]) => <div key={key}><span>{label}</span>
-            <b>{money(point[key] * adjust(plan, basis, point.age))} 원</b></div>)}
+            <b>{money(point[key] * adjust(plan, basis, point.age))}{tr(" 원")}</b></div>)}
         </div>
       </>}
     </div>
@@ -119,26 +119,26 @@ export default function Chart({ plan, result, basis }: Props) {
   const [table, toggle] = useState(false)
   return <section className="panel chart-panel">
     <div className="section-title">
-      <h2>나이별 자산 전망</h2>
+      <h2>{tr("나이별 자산 전망")}</h2>
       <div className="icon-tabs">
-        <button aria-label="그래프 보기" aria-pressed={!table} onClick={() => toggle(false)}><ChartNoAxesCombined /></button>
-        <button aria-label="표 보기" aria-pressed={table} onClick={() => toggle(true)}><Table2 /></button>
+        <button aria-label={tr("그래프 보기")} aria-pressed={!table} onClick={() => toggle(false)}><ChartNoAxesCombined /></button>
+        <button aria-label={tr("표 보기")} aria-pressed={table} onClick={() => toggle(true)}><Table2 /></button>
       </div>
     </div>
     {table ? <div className="table-wrap" tabIndex={0}>
       <table>
-        <thead><tr><th>나이</th><th>하위 10%</th><th>중앙값</th><th>상위 10%</th></tr></thead>
+        <thead><tr><th>{tr("나이")}</th><th>{tr("하위 10%")}</th><th>{tr("중앙값")}</th><th>{tr("상위 10%")}</th></tr></thead>
         <tbody>{result.points.map(p => <tr key={p.age} className={p.age === plan.retirement ? 'highlight' : ''}>
-          <th>{p.age}세</th>
+          <th>{p.age}{tr("세")}</th>
           {([p.p10, p.median, p.p90]).map((value, i) =>
-            <td key={i}>{money(value * adjust(plan, basis, p.age))} 원</td>)}
+            <td key={i}>{money(value * adjust(plan, basis, p.age))}{tr(" 원")}</td>)}
         </tr>)}</tbody>
       </table>
     </div> : <Timeline plan={plan} result={result} basis={basis} />}
     <div className="chart-bottom">
-      <span><i />{plan.retirement}세 은퇴 시점의 중간 80% 범위</span>
+      <span><i />{plan.retirement}{tr("세 은퇴 시점의 중간 80% 범위")}</span>
       <strong>{['p10', 'p90'].map(key => money(result.points[plan.retirement - plan.age][key as Band] *
-        adjust(plan, basis, plan.retirement)) + ' 원').join(' ~ ')}</strong>
+        adjust(plan, basis, plan.retirement)) + tr(" 원")).join(' ~ ')}</strong>
     </div>
   </section>
 }

@@ -1,3 +1,4 @@
+import { t as tr } from './i18n'
 const columns = ['asset_code', 'name', 'type', 'currency', 'minor_value', 'valuation_date']
 export const csvHeader = columns.join(',')
 const assetTypes = ['cash', 'deposit', 'bond', 'equity', 'fund', 'pension', 'alternative', 'property', 'insurance']
@@ -21,11 +22,11 @@ function parseCsv(text: string) {
       if (char === '\r' && text[i + 1] === '\n') i++
       finishRow()
     } else if (state === 'closed' || (char === '"' && field.length)) {
-      throw new Error('CSV 따옴표 형식을 확인하세요.')
+      throw new Error(tr("CSV 따옴표 형식을 확인하세요."))
     } else if (char === '"') state = 'quoted'
     else field += char
   }
-  if (state === 'quoted') throw new Error('CSV 따옴표가 닫혀 있지 않습니다.')
+  if (state === 'quoted') throw new Error(tr("CSV 따옴표가 닫혀 있지 않습니다."))
   if (row.length || field || state === 'closed') finishRow()
   return rows
 }
@@ -42,9 +43,9 @@ async function assetId(account: string, code: string) {
 export async function parseLedgerCsv(text: string, accountId: string, asOf: string) {
   const [header, ...rows] = parseCsv(text.replace(/^\uFEFF/, ''))
   if (!header || header.length !== columns.length || columns.some((key, i) => key !== header[i])) {
-    throw new Error('CSV 열 이름과 순서를 확인하세요. 기대 헤더: ' + csvHeader)
+    throw new Error(tr("CSV 열 이름과 순서를 확인하세요. 기대 헤더: ") + csvHeader)
   }
-  if (rows.length < 1 || rows.length > 200) throw new Error('CSV 자산 행은 1~200개까지 가능합니다.')
+  if (rows.length < 1 || rows.length > 200) throw new Error(tr("CSV 자산 행은 1~200개까지 가능합니다."))
   const codes = new Set<string>()
   return Promise.all(rows.map(async (row, index) => {
     const [code, name, type, currency, value, day] = row.map(value => value.trim())
@@ -54,9 +55,9 @@ export async function parseLedgerCsv(text: string, accountId: string, asOf: stri
         (currency !== 'KRW' && currency !== 'USD') || !/^\d+$/.test(value) || Number(value) > 100_000_000_000 ||
         !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(date.getTime()) ||
         date.toISOString().slice(0, 10) !== day || day > asOf) {
-      throw new Error(`CSV ${index + 2}행의 코드·평가액·통화·날짜를 확인하세요.`)
+      throw new Error(tr("CSV {0}행의 코드·평가액·통화·날짜를 확인하세요.", index + 2))
     }
-    if (codes.has(code)) throw new Error(`CSV ${index + 2}행의 자산 코드가 중복됩니다.`)
+    if (codes.has(code)) throw new Error(tr("CSV {0}행의 자산 코드가 중복됩니다.", index + 2))
     codes.add(code)
     return { id: await assetId(accountId, code), csv_code: code, account_id: accountId, bucket_id: null, name, type,
       currency, minor_value: Number(value), valuation_date: day, quote: null }
@@ -75,7 +76,7 @@ export function decodeLedgerCsv(bytes: ArrayBuffer): string {
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(data) }
       catch { text = new TextDecoder('euc-kr', { fatal: true }).decode(data) }
     }
-  } catch { throw new Error('CSV 인코딩을 확인하세요. UTF-8, EUC-KR/CP949 또는 BOM이 있는 UTF-16을 사용하세요.') }
-  if (text.includes('\uFFFD') || text.includes('\0')) throw new Error('CSV에 손상된 문자 또는 NUL이 있습니다. 원본 인코딩을 확인하세요.')
+  } catch { throw new Error(tr("CSV 인코딩을 확인하세요. UTF-8, EUC-KR/CP949 또는 BOM이 있는 UTF-16을 사용하세요.")) }
+  if (text.includes('\uFFFD') || text.includes('\0')) throw new Error(tr("CSV에 손상된 문자 또는 NUL이 있습니다. 원본 인코딩을 확인하세요."))
   return text.replace(/^\uFEFF/, '')
 }

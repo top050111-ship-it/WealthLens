@@ -1,3 +1,4 @@
+import { t as tr } from './i18n'
 import { modelVersion, validPlan, type Plan } from './model'
 import { validSavedPortfolio, type SavedPortfolio } from './portfolio'
 import { ApiError } from './apiError'
@@ -11,9 +12,9 @@ export type Profile = {
 export async function requestProfile(method = 'GET', body?: object): Promise<Profile | null> {
   try {
     const value = await requestJson('/api/profile', method, body, 'profile')
-    if (!value || typeof value !== 'object' || !('profile' in value)) throw new ApiError(502, '보관함 응답 형식을 확인할 수 없습니다.')
+    if (!value || typeof value !== 'object' || !('profile' in value)) throw new ApiError(502, tr("보관함 응답 형식을 확인할 수 없습니다."))
     const profile = (value as { profile: Profile | null }).profile
-    if (profile !== null && (!profile || typeof profile.revision !== 'string' || typeof profile.updatedAt !== 'number' || !Number.isFinite(profile.updatedAt) || (profile.portfolioCiphertext !== undefined && profile.portfolioCiphertext !== null && typeof profile.portfolioCiphertext !== 'string') || !(profile.ciphertext === null || typeof profile.ciphertext === 'string'))) throw new ApiError(502, '보관함 응답 형식을 확인할 수 없습니다.')
+    if (profile !== null && (!profile || typeof profile.revision !== 'string' || typeof profile.updatedAt !== 'number' || !Number.isFinite(profile.updatedAt) || (profile.portfolioCiphertext !== undefined && profile.portfolioCiphertext !== null && typeof profile.portfolioCiphertext !== 'string') || !(profile.ciphertext === null || typeof profile.ciphertext === 'string'))) throw new ApiError(502, tr("보관함 응답 형식을 확인할 수 없습니다."))
     return profile
   } catch (reason) {
     if (reason instanceof ApiError && reason.status === 401) throw new Error('signin')
