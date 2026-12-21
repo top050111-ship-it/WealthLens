@@ -4,7 +4,9 @@ from math import log1p, sqrt
 from time import monotonic
 import numpy as np
 from .forecast import ForecastInterrupted, correlation_factor
-from .simulation_model import SIMULATION_ENGINE, return_summary
+from .simulation_model import return_summary
+from .simulation_tax import TaxBook
+from .simulation_engine_v3 import run_cells_v3
 
 PENSION = {"pension", "irp", "dc"}
 PROPERTY = {"real_estate_primary", "real_estate_investment"}
@@ -13,6 +15,8 @@ PROPERTY = {"real_estate_primary", "real_estate_investment"}
 def quantiles(values):
     # Same order-statistic convention as Forecast v1 (including even-N midpoint).
     v = np.sort(np.asarray(values))
+    if not np.all(np.isfinite(v)) or np.any(np.abs(v) > 9_007_199_254_740_991):
+        raise ValueError("산출액이 정확한 정수 범위를 넘습니다.")
     n = len(v)
     return dict(
         zip(
@@ -29,6 +33,8 @@ def quantiles(values):
 
 
 def run_cells(plan, active=lambda: True):
+    if plan.engine_version == 3:
+        return run_cells_v3(plan, active)
     rng = np.random.default_rng(plan.seed)
     p, n = plan.paths, len(plan.cells)
     k = len(plan.markets)
@@ -56,6 +62,9 @@ def run_cells(plan, active=lambda: True):
     )
     if cash is None:
         raise ValueError("인출·정산용 일반 L0 현금 셀이 필요합니다.")
+    taxbook = TaxBook(plan) if plan.engine_version >= 4 and plan.tax.enabled else None
+    if taxbook:
+        taxbook.plan_cash = cash
     root, info = (
         correlation_factor(plan.correlations_bps)
         if k
@@ -162,16 +171,60 @@ def run_cells(plan, active=lambda: True):
 
         return sorted(range(n), key=rank)
 
-    def sell(i, needed, month, track=True):
+    def free_balances(month):
+        inflation = (1 + plan.inflation_bps / 10000) ** (month / 12)
+        free = np.zeros_like(balances)
+        protected = np.zeros(p)
+        for i, c in enumerate(plan.cells):
+            if not eligible(i, month):
+                continue
+            protected += np.minimum(balances[:, i], c.reserve_krw * inflation)
+            free[:, i] = np.maximum(0, balances[:, i] - c.reserve_krw * inflation)
+        remaining = np.maximum(0, (plan.buffer_target_krw or 0) * inflation - protected)
+        # Fixed reverse priority reserves the target exactly once across all cash cells.
+        for i in reversed(ordered(month)):
+            c = plan.cells[i]
+            if (
+                c.asset_class != "cash"
+                or c.wrapper != "general"
+                or c.liquidity_lock != "L0"
+            ):
+                continue
+            reserved = np.minimum(free[:, i], remaining)
+            free[:, i] -= reserved
+            remaining -= reserved
+        return free
+
+    def sell(
+        i,
+        needed,
+        month,
+        track=True,
+        gross_amount=None,
+        withdrawal=True,
+        available_override=None,
+    ):
+        if gross_amount is None and not np.any(np.asarray(needed) > 0.0000001):
+            return np.zeros(p)
         c = plan.cells[i]
         reserve = c.reserve_krw * (1 + plan.inflation_bps / 10000) ** (month / 12)
         available = np.maximum(0, balances[:, i] - reserve)
+        if available_override is not None:
+            available = np.minimum(available, available_override)
+        if taxbook and gross_amount is None:
+            available = taxbook.withdrawal_cap(i, available, month)
         fee = (
             (plan.early_deposit_cost_bps or 0) / 10000
             if c.deterministic and i not in matured
             else c.sale_cost_bps / 10000
         )
-        gross = np.minimum(available, needed / (1 - fee)) if fee < 1 else np.zeros(p)
+        gross = (
+            np.minimum(available, gross_amount)
+            if gross_amount is not None
+            else np.minimum(available, needed / (1 - fee))
+            if fee < 1
+            else np.zeros(p)
+        )
         ratio = np.divide(
             gross, balances[:, i], out=np.zeros(p), where=balances[:, i] > 0
         )
@@ -180,6 +233,8 @@ def run_cells(plan, active=lambda: True):
         balances[:, i] -= gross
         totals["fees"] += gross * fee
         totals["realized_gains"] += realized
+        if taxbook:
+            taxbook.sale(i, gross, realized, gross * fee, month, withdrawal)
         net = gross * (1 - fee)
         if track:
             sources[group(i)] += net
@@ -194,6 +249,15 @@ def run_cells(plan, active=lambda: True):
             amount, balances[:, i], out=np.zeros(p), where=balances[:, i] > 0
         )
         moved_basis = basis[:, i] * ratio
+        if taxbook:
+            taxbook.sale(
+                i,
+                amount,
+                amount - moved_basis,
+                np.zeros(p),
+                month,
+                plan.cells[i].wrapper != plan.cells[j].wrapper,
+            )
         balances[:, j] += amount
         balances[:, i] -= amount
         basis[:, j] += moved_basis
@@ -202,23 +266,9 @@ def run_cells(plan, active=lambda: True):
     def withdraw(amount, month, track=True):
         remaining = np.maximum(0, np.broadcast_to(amount, (p,))).astype(float).copy()
         candidates = [i for i in ordered(month) if eligible(i, month)]
+        free = free_balances(month)
         if plan.strategy == "legacy_proportional":
-            avail = (
-                np.stack(
-                    [
-                        np.maximum(
-                            0,
-                            balances[:, i]
-                            - plan.cells[i].reserve_krw
-                            * (1 + plan.inflation_bps / 10000) ** (month / 12),
-                        )
-                        for i in candidates
-                    ],
-                    axis=1,
-                )
-                if candidates
-                else np.zeros((p, 0))
-            )
+            avail = free[:, candidates]
             total = avail.sum(axis=1)
             original = remaining.copy()
             for j, i in enumerate(candidates):
@@ -229,35 +279,30 @@ def run_cells(plan, active=lambda: True):
                     ),
                     month,
                     track,
+                    available_override=avail[:, j],
                 )
         else:
             for i in candidates:
-                remaining -= sell(i, remaining, month, track)
+                remaining -= sell(
+                    i, remaining, month, track, available_override=free[:, i]
+                )
         return np.maximum(0, remaining)
 
     def observe(month, flow):
         def point(mask):
             return balances[:, mask].sum(axis=1)
 
-        available = [i for i in range(n) if eligible(i, month)]
-        # Buffer and restricted balances never hide spendable depletion.
-        usable = sum(
-            (
-                np.maximum(
-                    0,
-                    balances[:, i]
-                    - plan.cells[i].reserve_krw
-                    * (1 + plan.inflation_bps / 10000) ** (month / 12),
-                )
-                for i in available
-            ),
-            np.zeros(p),
-        )
+        usable = free_balances(month).sum(axis=1)
         homes = (
             point([i for i, c in enumerate(plan.cells) if c.primary_home])
             - totals["housing_borrowing"]
         )
-        total = balances.sum(axis=1) - outstanding_debt - totals["housing_borrowing"]
+        total = (
+            balances.sum(axis=1)
+            - outstanding_debt
+            - totals["housing_borrowing"]
+            - (taxbook.cumulative_unpaid if taxbook else 0)
+        )
         inflation = (1 + plan.inflation_bps / 10000) ** (month / 12)
         yearly.append(
             {
@@ -292,6 +337,8 @@ def run_cells(plan, active=lambda: True):
             raise ForecastInterrupted("deadline")
         if month % 3 == 1 and not active():
             raise ForecastInterrupted("cancelled")
+        if taxbook:
+            taxbook.opening(month, balances)
         before = balances.copy()
         if k:
             shocks = rng.standard_normal((p, k)) @ root.T
@@ -314,33 +361,58 @@ def run_cells(plan, active=lambda: True):
                 balances[:, i] -= income
                 balances[:, cash] += income
                 basis[:, cash] += income
+            if taxbook:
+                withholding = taxbook.income(i, income, month)
+                balances[:, cash] -= withholding
             totals["income_return"] += income
             if c.asset_class in PROPERTY:
                 sources["rental"] += income
-            fee = balances[:, i] * (c.annual_fee_bps or 0) / 120000
+            fee = (
+                balances[:, i]
+                * (0 if plan.returns_include_fees else (c.annual_fee_bps or 0))
+                / 120000
+            )
             balances[:, i] -= fee
             totals["fees"] += fee
         flow = flows.get(month)
         if flow:
             outstanding_debt = flow.debt_balance_krw
+            if taxbook:
+                taxbook.external(flow, month)
             balances[:, cash] += flow.income_krw + flow.housing_borrowing_krw
             basis[:, cash] += flow.income_krw + flow.housing_borrowing_krw
             totals["income"] += flow.income_krw
             totals["housing_borrowing"] += flow.housing_borrowing_krw
             amounts = flow.contract_contributions
-            total = sum(amounts.values())
-            if total:
+            vectors = (
+                taxbook.cap(amounts, month, True)
+                if taxbook
+                else {
+                    ident: np.full(p, value, dtype=float)
+                    for ident, value in amounts.items()
+                }
+            )
+            total = sum(vectors.values(), np.zeros(p))
+            if plan.contribution_funding == "external":
+                excess = np.maximum(0, sum(amounts.values()) - total)
+                balances[:, cash] += excess
+                basis[:, cash] += excess
+                totals["contributions"] += excess
+            if np.any(total):
                 missing = (
                     withdraw(total, month, False)
                     if plan.contribution_funding == "cash"
                     else np.zeros(p)
                 )
                 paid = np.maximum(0, total - missing)
-                fraction = paid / total
-                for ident, value in amounts.items():
+                fraction = np.divide(paid, total, out=np.zeros(p), where=total > 0)
+                for ident, value in vectors.items():
                     i = ids[ident]
-                    balances[:, i] += value * fraction
-                    basis[:, i] += value * fraction
+                    amount = value * fraction
+                    balances[:, i] += amount
+                    basis[:, i] += amount
+                    if taxbook:
+                        taxbook.contribute(i, amount, month)
                 totals["contributions"] += paid
                 totals["shortfall"] += missing
                 newly = (missing > 0.5) & ~fail
@@ -360,6 +432,10 @@ def run_cells(plan, active=lambda: True):
                 target = cash if plan.cells[i].wrapper == "general" else i
                 balances[:, target] += event.interest_krw
                 basis[:, target] += event.interest_krw
+                if taxbook:
+                    balances[:, target] -= taxbook.income(
+                        i, np.full(p, event.interest_krw), month
+                    )
                 totals["income_return"] += event.interest_krw
             elif event.kind == "maturity":
                 interest = (
@@ -370,6 +446,8 @@ def run_cells(plan, active=lambda: True):
                 )
                 balances[:, i] += interest
                 basis[:, i] += interest
+                if taxbook:
+                    balances[:, i] -= taxbook.income(i, interest, month)
                 totals["income_return"] += interest
                 matured.add(i)
                 if event.target_cell_id:
@@ -382,12 +460,16 @@ def run_cells(plan, active=lambda: True):
                     else np.minimum(balances[:, i], event.amount_krw)
                 )
                 # Explicit property event bypasses automatic waterfall prohibition only here.
-                fee_rate = (
-                    (plan.early_deposit_cost_bps or 0) / 10000
-                    if plan.cells[i].deterministic and i not in matured
-                    else plan.cells[i].sale_cost_bps / 10000
+                net = sell(
+                    i,
+                    np.zeros(p),
+                    month,
+                    False,
+                    gross_amount=amount,
+                    withdrawal=not event.target_cell_id
+                    or plan.cells[i].wrapper
+                    != plan.cells[ids[event.target_cell_id]].wrapper,
                 )
-                net = sell(i, amount * (1 - fee_rate), month, False)
                 j = ids[event.target_cell_id] if event.target_cell_id else cash
                 balances[:, j] += net
                 basis[:, j] += net
@@ -399,19 +481,35 @@ def run_cells(plan, active=lambda: True):
         flow = flows.get(month)
         if flow:
             amounts = flow.contributions
-            total = sum(amounts.values())
-            if total:
+            vectors = (
+                taxbook.cap(amounts, month)
+                if taxbook
+                else {
+                    ident: np.full(p, value, dtype=float)
+                    for ident, value in amounts.items()
+                }
+            )
+            total = sum(vectors.values(), np.zeros(p))
+            if plan.contribution_funding == "external":
+                excess = np.maximum(0, sum(amounts.values()) - total)
+                balances[:, cash] += excess
+                basis[:, cash] += excess
+                totals["contributions"] += excess
+            if np.any(total):
                 missing = (
                     withdraw(total, month, False)
                     if plan.contribution_funding == "cash"
                     else np.zeros(p)
                 )
                 paid = np.maximum(0, total - missing)
-                fraction = paid / total
-                for ident, value in amounts.items():
+                fraction = np.divide(paid, total, out=np.zeros(p), where=total > 0)
+                for ident, value in vectors.items():
                     i = ids[ident]
-                    balances[:, i] += value * fraction
-                    basis[:, i] += value * fraction
+                    amount = value * fraction
+                    balances[:, i] += amount
+                    basis[:, i] += amount
+                    if taxbook:
+                        taxbook.contribute(i, amount, month)
                 totals["contributions"] += paid
                 totals["shortfall"] += missing
                 newly = (missing > 0.5) & ~fail
@@ -436,11 +534,14 @@ def run_cells(plan, active=lambda: True):
                 )
         # Only currently unlocked listed assets within ONE wrapper can trade.
         if month % 12 == 0 and plan.rebalance in ("annual_band", "annual_full"):
-            for wrapper in sorted({c.wrapper for c in plan.cells}):
+            for wrapper, account in sorted(
+                {(c.wrapper, c.account_id) for c in plan.cells}
+            ):
                 indices = [
                     i
                     for i, c in enumerate(plan.cells)
                     if c.wrapper == wrapper
+                    and c.account_id == account
                     and not c.deterministic
                     and c.asset_class not in PROPERTY
                     and c.liquidity_lock not in ("LX", "L3")
@@ -453,9 +554,10 @@ def run_cells(plan, active=lambda: True):
                 if not len(indices) or not weights.sum():
                     continue
                 weights /= weights.sum()
-                total = balances[:, indices].sum(axis=1)
+                free = free_balances(month)
+                total = free[:, indices].sum(axis=1)
                 current = np.divide(
-                    balances[:, indices],
+                    free[:, indices],
                     total[:, None],
                     out=np.zeros((p, len(indices))),
                     where=total[:, None] > 0,
@@ -472,26 +574,52 @@ def run_cells(plan, active=lambda: True):
                 )
                 targets = total[:, None] * weights
                 pool = np.zeros(p)
+                pool_basis = np.zeros(p)
                 for j, i in enumerate(indices):
+                    before_sale = balances[:, i].copy()
+                    basis_before = basis[:, i].copy()
                     pool += sell(
                         i,
-                        np.where(
-                            trigger, np.maximum(0, balances[:, i] - targets[:, j]), 0
-                        ),
+                        np.where(trigger, np.maximum(0, free[:, i] - targets[:, j]), 0),
                         month,
                         False,
+                        withdrawal=wrapper == "general",
+                        available_override=free[:, i],
                     )
-                deficits = np.maximum(0, targets - balances[:, indices])
+                    free[:, i] -= before_sale - balances[:, i]
+                    pool_basis += basis_before - basis[:, i]
+                deficits = np.maximum(0, targets - free[:, indices])
                 sums = deficits.sum(axis=1)
                 for j, i in enumerate(indices):
                     purchase = np.divide(
                         pool * deficits[:, j], sums, out=np.zeros(p), where=sums > 0
                     )
                     balances[:, i] += purchase
-                    basis[:, i] += purchase
+                    basis[:, i] += (
+                        np.divide(
+                            pool_basis * purchase, pool, out=np.zeros(p), where=pool > 0
+                        )
+                        if wrapper == "isa"
+                        else purchase
+                    )
                 rebalancings.append(
-                    {"month": month, "wrapper": wrapper, "paths": int(trigger.sum())}
+                    {
+                        "month": month,
+                        "wrapper": wrapper,
+                        "account_id": account,
+                        "paths": int(trigger.sum()),
+                    }
                 )
+        if taxbook and (
+            (plan.as_of.month - 1 + month) % 12 == 0 or month == plan.months
+        ):
+            unpaid = taxbook.finish(
+                taxbook.year(month), balances, withdraw, month, quantiles
+            )
+            newly = (unpaid > 0.5) & ~fail
+            first_fail[newly] = month
+            fail |= unpaid > 0.5
+            totals["shortfall"] += unpaid
         if (
             not np.all(np.isfinite(balances))
             or np.max(balances) > 9_007_199_254_740_991
@@ -499,7 +627,12 @@ def run_cells(plan, active=lambda: True):
             raise ValueError("잔액 계산 범위를 넘습니다.")
         if month % 12 == 0 or month == plan.months:
             observe(month, flow)
-    total = balances.sum(axis=1) - outstanding_debt - totals["housing_borrowing"]
+    total = (
+        balances.sum(axis=1)
+        - outstanding_debt
+        - totals["housing_borrowing"]
+        - (taxbook.cumulative_unpaid if taxbook else 0)
+    )
     legacy_met = (
         np.ones(p, dtype=bool)
         if plan.legacy_target_krw is None
@@ -507,15 +640,31 @@ def run_cells(plan, active=lambda: True):
     )
     if plan.legacy_target_bps is not None:
         legacy_met &= total * (1 - plan.legacy_target_bps / 10000) >= 0
-    return {
-        "version": SIMULATION_ENGINE,
+    result = {
+        "version": plan.engine_version,
         "schema_version": 2,
         "seed": plan.seed,
         "paths": p,
         "currency": "KRW",
         "basis": "nominal_and_real",
-        "pretax": True,
-        "tax_status": "needs_rule",
+        "pretax": not taxbook or bool(taxbook.missing),
+        "tax_status": "needs_rule" if not taxbook or taxbook.missing else "estimated",
+        "annual_settlement": taxbook.rows if taxbook else [],
+        "cumulative_tax_krw": quantiles(taxbook.cumulative_tax) if taxbook else None,
+        "cumulative_health_krw": quantiles(taxbook.cumulative_health)
+        if taxbook
+        else None,
+        "cumulative_credit_krw": quantiles(taxbook.cumulative_credit)
+        if taxbook
+        else None,
+        "unpaid_tax_health_krw": quantiles(taxbook.cumulative_unpaid)
+        if taxbook
+        else None,
+        "liquidation_after_tax_krw": None,
+        "buffer_target_real_krw": plan.buffer_target_krw,
+        "buffer_target_status": "missing_P1_reserved_buckets_only"
+        if plan.buffer_target_krw is None
+        else "explicit_P3_or_user_target",
         "fully_funded_paths": int((~fail).sum()),
         "goal_reached_paths": int((~fail & legacy_met).sum()),
         "depletion_probability": float(fail.mean()),
@@ -527,7 +676,7 @@ def run_cells(plan, active=lambda: True):
         "totals": {key: quantiles(value) for key, value in totals.items()},
         "withdrawal_sources": {key: quantiles(value) for key, value in sources.items()},
         "rebalance_events": rebalancings,
-        "rebalance_denominator": "unlocked_listed_financial_within_wrapper_excluding_buffer",
+        "rebalance_denominator": "unlocked_listed_financial_within_account_wrapper_excluding_buffer",
         "provenance": plan.provenance.model_dump(mode="json"),
         "return_assumptions": [
             return_summary(m, plan.inflation_bps) for m in plan.markets
@@ -543,7 +692,47 @@ def run_cells(plan, active=lambda: True):
         "limitations": [
             "추정이며 보장 아님. 일반 정보이며 개인 재무 자문이 아닙니다.",
             "월별 로그정규는 급락 꼬리와 변동성 군집을 과소평가할 수 있습니다.",
-            "단계1은 세전·needs_rule. 주택연금 누적 원금만 부채로 반영하며 보증료·대출이자는 규칙 확인 필요.",
+            "규칙·원가·건보 입력이 미확인이면 세후 결과를 확정하지 않습니다. 주택연금 보증료·대출이자 및 미실현 청산세액은 별도 확인 필요.",
             "인출 순서는 사용자 계산 가정이며 추천이 아닙니다.",
         ],
     }
+
+    if taxbook:
+        liquidation = taxbook.liquidation(
+            balances, basis, total, plan.months, quantiles
+        )
+        result["deferred_liquidation"] = liquidation
+        result["liquidation_after_tax_krw"] = liquidation["net_krw"]
+        pretax_plan = plan.model_copy(deep=True)
+        pretax_plan.tax.enabled = False
+        baseline = run_cells(pretax_plan, active)
+        result["pretax_distribution"] = baseline["distribution"]
+        result["known_tax_and_health_effect_krw"] = (
+            baseline["distribution"][-1]["net_worth_nominal"]["p50"]
+            - result["distribution"][-1]["net_worth_nominal"]["p50"]
+        )
+        result["contribution_limit_excess"] = [
+            {
+                "year": year,
+                "account_id": account,
+                "excess_krw": quantiles(values),
+                "handling": "keep_in_funding_cash",
+            }
+            for (year, account), values in sorted(taxbook.contribution_excess.items())
+        ]
+        result["tax_rule_versions"] = [
+            {
+                "id": r.id,
+                "version": r.version,
+                "year": r.year,
+                "official_source": str(r.official_source),
+                "verified_at": r.verified_at.isoformat(),
+            }
+            for r in taxbook.rules
+        ]
+        result["tax_scope_note"] = (
+            "세후는 입력 재원·확인된 규칙 범위의 추정이며, needs_rule이면 차이는 알려진 세금/건보/납입 한도 효과만 표시합니다. 미실현 청산세액은 미확정."
+        )
+        if monotonic() > deadline:
+            raise ForecastInterrupted("deadline")
+    return result

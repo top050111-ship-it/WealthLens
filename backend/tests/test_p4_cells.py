@@ -34,6 +34,7 @@ def plan(**changes):
     return CellForecast.model_validate(
         dict(
             version=2,
+            engine_version=3,
             as_of="2024-01-01",
             months=12,
             paths=1000,

@@ -13,9 +13,10 @@ from .spending_plan import (
     evaluate_spending,
     project_debts,
 )
-from .income_plan import evaluate_plan, BALANCE_KINDS
+from .income_plan import evaluate_plan, BALANCE_KINDS, POLICY
 from .ledger_analysis import liquidity
-from .simulation_model import CellForecast
+from .tax_rules import read_rules, RetirementRule
+from .simulation_model import CellForecast, TaxSettings, MAX_CELL_WORK_V4, work_budget
 
 router = APIRouter(prefix="/api/v1/simulation")
 
@@ -40,6 +41,7 @@ class CompileRequest(Input):
     rebalance: Literal["none", "contribution_only", "annual_band", "annual_full"] = (
         "contribution_only"
     )
+    tax: TaxSettings = Field(default_factory=TaxSettings)
     # Monthly contributions are external savings ONLY if explicitly selected in advanced v2.
     account_contributions: dict[
         str, Annotated[int, Field(strict=True, ge=0, le=100_000_000_000)]
@@ -79,7 +81,7 @@ def options(owner: Owner, cfg: Config):
         "as_of": source[0].as_of,
         "assumption_version": p.assumption_set.version,
         "end_ages": [90, 95, 100],
-        "limits": {"markets": 12, "cells": 24, "work": 30_000_000},
+        "limits": {"markets": 12, "cells": 24, "work": MAX_CELL_WORK_V4},
         "pretax": True,
         "tax_status": "needs_rule",
     }
@@ -97,7 +99,8 @@ def compile_saved(data: CompileRequest, owner: Owner, cfg: Config):
     return {"plan": compile_plan(data, source[1], source[0], p)}
 
 
-def compile_plan(request, book, household, spending):
+def compile_plan(request, book, household, spending, rules=None):
+    rules = read_rules() if rules is None else rules
     if book.as_of != household.as_of:
         raise HTTPException(422, "P1 장부와 P2 가구 기준일을 맞춰 주세요.")
     h = household.model_copy(deep=True)
@@ -111,7 +114,7 @@ def compile_plan(request, book, household, spending):
         if spending.inflation_override_bps is not None
         else spending.assumption_set.inflation_bps
     )
-    income = evaluate_plan(h, book, include_monthly=True)
+    income = evaluate_plan(h, book, rules=rules, include_monthly=True)
     expense = evaluate_spending(spending, h, book)["scenarios"][0]
     end_year = expense["end_year"]
     months = (end_year - book.as_of.year) * 12 + 13 - book.as_of.month
@@ -345,6 +348,43 @@ def compile_plan(request, book, household, spending):
     # Remove unused assumptions introduced while rejecting mixed look-through assets.
     used = {key for c in cells for key in c.get("exposures", {})}
     markets = {key: value for key, value in markets.items() if key in used}
+    units, maximum = work_budget(
+        request.paths, months, len(cells), len(markets), tax=request.tax.enabled
+    )
+    if len(cells) > 24 or len(markets) > 12 or units > maximum:
+        raise HTTPException(
+            422, "셀/시장/계산량 상한을 넘습니다. 경로 수·기간·세부 분류를 줄이세요."
+        )
+    for c in cells:
+        if c["account_id"] == "system":
+            continue
+        account = accounts[UUID(c["account_id"])]
+        c["isa_variant"] = account.isa_variant or "standard"
+        linked = next(
+            (
+                s
+                for s in household.streams
+                if s.enabled and str(s.linked_account_id) == c["account_id"]
+            ),
+            None,
+        )
+        if linked:
+            person = (
+                household.self_person if linked.person == "self" else household.spouse
+            )
+            c["owner_birth_year"] = person.birth_year
+            c["person"] = linked.person
+            c["receipt_start_year"] = (
+                person.birth_year + linked.start_age
+                if linked.start_age is not None
+                else None
+            )
+            c["annual_withdrawal_cap_krw"] = linked.annual_target_krw
+            c["contribution_credit_bps"] = (
+                linked.credited_basis_ratio_bps
+                if linked.ratio_assumption_confirmed
+                else None
+            )
     keys = sorted(markets)
     correlation_keys = {key: slv[key].correlation_key for key in keys}
     corr = []
@@ -464,6 +504,7 @@ def compile_plan(request, book, household, spending):
                     not source.enabled
                     or source.kind not in BALANCE_KINDS
                     or not source.annual_contribution_krw
+                    or request.asset_contributions
                 ):
                     continue
                 person = h.self_person if source.person == "self" else h.spouse
@@ -548,6 +589,7 @@ def compile_plan(request, book, household, spending):
                 if not members:
                     raise HTTPException(422, "적립할 자산군 셀이 없습니다.")
                 contributions[members[0]["id"]] = amount
+            income_owner_components = {}
             income_components = {kind: 0 for kind in inc["composition_krw"]}
             for stream in income["streams"]:
                 entry = next(row for row in stream["schedule"] if row["year"] == year)
@@ -556,6 +598,13 @@ def compile_plan(request, book, household, spending):
                     missing.append("월 소득 미입력: " + str(year))
                 else:
                     income_components[stream["kind"]] += value
+                    source = next(
+                        s for s in h.streams if str(s.id) == str(stream["id"])
+                    )
+                    key = source.person + ":" + source.kind
+                    income_owner_components[key] = (
+                        income_owner_components.get(key, 0) + value
+                    )
             debt_cost = debts["monthly_costs"].get(
                 year * 12 + calendar_month - 1,
                 {key: 0 for key in ("principal", "interest", "fees")},
@@ -577,6 +626,7 @@ def compile_plan(request, book, household, spending):
                     - income_components["housing"],
                     housing_borrowing_krw=income_components["housing"],
                     income_components=income_components,
+                    income_owner_components=income_owner_components,
                     spending_components={**month_components, "events": event_amount},
                     contributions=contributions,
                     contract_contributions=contract_contributions,
@@ -606,6 +656,7 @@ def compile_plan(request, book, household, spending):
                         ),
                     )
                 )
+    notes.extend(income["warnings"])
     if excluded:
         notes.append(
             "제외 자산은 순자산/지출 가능 분포에 포함되지 않습니다. 금액과 이유를 따로 표시합니다."
@@ -626,9 +677,14 @@ def compile_plan(request, book, household, spending):
             "외부 소득은 월 균등 근사. 목돈은 원본 연월 보존. 예적금 계약 납입은 현금에서 한 번만 이동.",
         ]
     )
+    if expense["emergency"]["target_real_krw"] is None:
+        notes.append(
+            "비상금 목표 미입력: P1 지정 버킷만 보호하며 추가 목표는 적용하지 않습니다."
+        )
     legacy = expense["legacy_goal"]
     result = dict(
         version=2,
+        tax=request.tax,
         as_of=book.as_of,
         months=months,
         paths=request.paths,
@@ -641,6 +697,7 @@ def compile_plan(request, book, household, spending):
         events=events,
         strategy=request.strategy,
         rebalance=request.rebalance,
+        buffer_target_krw=expense["emergency"]["target_real_krw"],
         initial_debt_krw=sum(d.balance_krw for d in book.liabilities),
         legacy_target_krw=legacy["target_nominal_krw"],
         legacy_target_bps=legacy["percentage_bps"]
@@ -655,6 +712,30 @@ def compile_plan(request, book, household, spending):
             notes=notes,
             source_snapshot={
                 "household": h.model_dump(mode="json"),
+                "original_household": household.model_dump(mode="json"),
+                "income_rule_snapshot": [
+                    r.model_dump(mode="json")
+                    for r in rules
+                    if isinstance(r, RetirementRule)
+                    and r.policy in {POLICY[s.kind] for s in h.streams if s.enabled}
+                    and (
+                        book.as_of.year <= r.year <= end_year
+                        or r.year
+                        == max(
+                            (
+                                x.year
+                                for x in rules
+                                if isinstance(x, RetirementRule)
+                                and x.policy == r.policy
+                                and x.year < book.as_of.year
+                            ),
+                            default=0,
+                        )
+                    )
+                ],
+                "spending_plan": spending.model_dump(mode="json"),
+                "ledger": book.model_dump(mode="json") | {"journal": []},
+                "compile_request": request.model_dump(mode="json"),
                 "assumption_set": assumption.model_dump(mode="json"),
                 "end_age_override": request.end_age,
             },
