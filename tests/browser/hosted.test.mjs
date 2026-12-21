@@ -328,7 +328,7 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   const laterSaved=await page.request.put(origin+'/api/v1/workspace',{headers,data:{revision:(await monthSaved.json()).revision,workspace:{...monthBook,as_of:'2024-02-29'}}})
   assert.equal(laterSaved.status(),200,await laterSaved.text())
   await button('스냅샷·원본 다시 읽기').click()
-  await page.getByText(/저장 기준일 2024-02-29/).waitFor()
+  await page.getByText(/저장 기준일 2024-02-29 · 리비전/).waitFor()
   snapshotResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/snapshots')&&r.request().method()==='POST')
   await button('저장 월말 스냅샷 생성·정정').click()
   assert.equal((await snapshotResponse).status(),201)
