@@ -18,6 +18,27 @@ def apply_ledger(plan, result, book):
     contracts = {str(d["asset_id"]): d for d in document["deposits"]}
     changes = []
     notes = []
+    retired = {
+        k: v
+        for k, v in result.get("retired_deposit_contracts", {}).items()
+        if k in assets
+    }
+    quantities = {p["asset_id"]: Decimal(p["quantity"]) for p in result["positions"]}
+    for key, contract in retired.items():
+        if key not in contracts and quantities.get(key, Decimal(0)) > 0:
+            contracts[key] = dict(contract)
+            document["deposits"].append(dict(contract))
+            changes.append(
+                {
+                    "asset_id": key,
+                    "field": "restored_contract",
+                    "before": "completed",
+                    "after": "active_recorded_terms",
+                }
+            )
+            notes.append(
+                "만기 취소/정정으로 원금이 남아 보존된 계약 조건을 현재 일정에 복원합니다."
+            )
     completed = set()
 
     def quote_for(key):
@@ -146,6 +167,11 @@ def apply_ledger(plan, result, book):
                 }
             )
             debt["balance_krw"] = result["liability_balances"][key]
+    for key, contract in contracts.items():
+        if key in completed:
+            retired[key] = dict(contract)
+        else:
+            retired.pop(key, None)
     document["deposits"] = [
         d for d in document["deposits"] if str(d["asset_id"]) not in completed
     ]
@@ -170,4 +196,4 @@ def apply_ledger(plan, result, book):
         raise TransactionError(
             "반영 장부의 개별 금액 상한·참조·계약/평가 날짜를 확인하세요. 원본은 변경되지 않았습니다."
         ) from None
-    return proposed, changes, notes
+    return proposed, changes, notes, retired

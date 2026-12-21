@@ -42,3 +42,13 @@ test('dirty reactivation preserves quantities and original revision, blocking st
  expect((screen.getByRole('button',{name:'거래 변경 미리보기'}) as HTMLButtonElement).disabled).toBe(true)
  expect(screen.getByText(/장부 리비전 r1/)).toBeTruthy()
 })
+
+test('explicit discard reload escapes dirty preservation and advances the baseline',async()=>{
+ const source=mock();render(<HostedTransactions active/>);await screen.findByLabelText('초기일')
+ fireEvent.change(screen.getByLabelText('초기 수량 (예적금은 원금 통화 단위)'),{target:{value:'3'}})
+ source.advance();const confirm=vi.spyOn(window,'confirm').mockReturnValue(true)
+ fireEvent.click(screen.getByRole('button',{name:'거래·장부 다시 읽기'}))
+ await screen.findByText(/장부 리비전 r2/)
+ expect((screen.getByLabelText('초기 수량 (예적금은 원금 통화 단위)') as HTMLInputElement).value).toBe('')
+ confirm.mockRestore()
+})

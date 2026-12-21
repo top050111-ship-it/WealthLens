@@ -193,9 +193,19 @@ def test_complete_maturity_closes_current_contract_without_losing_recorded_cash_
         )
     ]
     result = replay(p, b)
-    proposed, changes, _ = apply_ledger(p, result, b)
+    proposed, changes, _, retired = apply_ledger(p, result, b)
     assert proposed.deposits == [] and proposed.assets[-1].minor_value == 708
     assert any(r["field"] == "completed_contract" for r in changes)
+    assert retired[str(a.id)]["matures"] == "2026-11-30"
+    p.trades[0].voided = True
+    corrected_result = replay(p, proposed)
+    corrected_result["retired_deposit_contracts"] = retired
+    corrected, corrected_changes, _, remaining = apply_ledger(
+        p, corrected_result, proposed
+    )
+    assert corrected.deposits[0].model_dump() == b.deposits[0].model_dump()
+    assert not remaining
+    assert any(r["field"] == "restored_contract" for r in corrected_changes)
 
 
 def test_journal_links_are_owner_ledger_refs_and_legacy_values_still_work():
@@ -222,7 +232,7 @@ def test_journal_links_are_owner_ledger_refs_and_legacy_values_still_work():
         for a in document["buckets"]
     ]
     old = Workspace.model_validate(document)
-    proposed, _, notes = apply_ledger(p, replay(p, old), old)
+    proposed, _, notes, _ = apply_ledger(p, replay(p, old), old)
     assert proposed.version == 1 and proposed.assets[0].minor_value == 120
     assert any("v1" in n for n in notes)
 
@@ -286,3 +296,70 @@ def test_saved_asset_journal_versions_owner_isolation_and_draft_export(hosted_da
         if status == 200:
             assert exported.json()["metadata"]["basis"] == "draft"
             assert exported.json()["transactions"]["revision"] is None
+
+
+def test_applied_maturity_correction_restores_retained_terms_through_api(
+    hosted_database,
+):
+    from app.ledger_v2 import DepositV2
+
+    b, p = fixture()
+    a = b.assets[0]
+    a.type = "deposit"
+    a.asset_class = "time_deposit"
+    a.valuation_date = date(2026, 11, 30)
+    b.deposits = [
+        DepositV2(
+            asset_id=a.id,
+            opens=date(2025, 1, 1),
+            matures=date(2026, 11, 30),
+            annual_rate_bps=500,
+            interest_payment="maturity",
+        )
+    ]
+    p.positions[0].quantity = Decimal(100)
+    p.marks[0].unit_price = Decimal(1)
+    p.valuation_choice = "transactions"
+    p.trades = [
+        trade(
+            b,
+            "deposit_maturity",
+            asset_id=a.id,
+            amount_minor=100,
+            traded_on="2026-11-30",
+        )
+    ]
+    c = activate(hosted_database, "p6-contract-correction@example.org")
+    saved = put(c, None, b.model_dump(mode="json")).json()
+    body = {
+        "revision": None,
+        "ledger_revision": saved["revision"],
+        "plan": p.model_dump(mode="json"),
+    }
+
+    def commit():
+        preview = c.post("/api/v1/transactions/preview", headers=WRITE, json=body)
+        assert preview.status_code == 200, preview.text
+        body["expected_digest"] = preview.json()["digest"]
+        response = c.post("/api/v1/transactions/commit", headers=WRITE, json=body)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = commit()
+    assert not c.get("/api/v1/workspace").json()["workspace"]["deposits"]
+    assert (
+        first["result"]["retired_deposit_contracts"][str(a.id)]["annual_rate_bps"]
+        == 500
+    )
+    body.update(
+        revision=first["revision"],
+        ledger_revision=first["ledger_revision"],
+        plan=first["plan"],
+    )
+    body["plan"]["trades"][0]["voided"] = True
+    second = commit()
+    assert not second["result"]["retired_deposit_contracts"]
+    assert (
+        c.get("/api/v1/workspace").json()["workspace"]["deposits"]
+        == b.model_dump(mode="json")["deposits"]
+    )

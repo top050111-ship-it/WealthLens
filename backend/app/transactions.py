@@ -124,9 +124,13 @@ def prepare(data, ledger, current):
     except TransactionError as e:
         raise HTTPException(422, str(e)) from None
     result["last_applied"] = current["result"].get("last_applied") if current else None
+    result["retired_deposit_contracts"] = (
+        current["result"].get("retired_deposit_contracts", {}) if current else {}
+    )
     if plan.valuation_choice == "transactions":
         try:
-            _, effects, notes = apply_ledger(plan, result, book)
+            _, effects, notes, retired = apply_ledger(plan, result, book)
+            result["retired_deposit_contracts"] = retired
         except TransactionError as e:
             raise HTTPException(422, str(e)) from None
         result["ledger_effect"] = {
@@ -290,8 +294,17 @@ def commit(data: Mutation, owner: Owner, cfg: Config):
         stamped = normalize(plan, current, True).model_dump(mode="json")
         new_revision = uuid4()
         if plan.valuation_choice == "transactions":
-            proposed, _, _ = apply_ledger(
-                plan, result, read_document(ledger["document"])[0]
+            proposed, _, _, _ = apply_ledger(
+                plan,
+                {
+                    **result,
+                    "retired_deposit_contracts": current["result"].get(
+                        "retired_deposit_contracts", {}
+                    )
+                    if current
+                    else {},
+                },
+                read_document(ledger["document"])[0],
             )
             applied = db.execute(
                 "UPDATE wealthlens.workspaces SET document=%s,revision=gen_random_uuid(),updated_at=clock_timestamp() WHERE owner_id=%s AND revision=%s RETURNING revision",
