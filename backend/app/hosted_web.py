@@ -19,11 +19,12 @@ headers = {
 }
 
 
+@router.get("/demo")
 @router.get("/shared")
 @router.get("/")
 def hosted_index(request: Request):
     index = dist / "index.html"
-    if hosted_config() is None:
+    if hosted_config() is None and request.url.path != "/demo":
         raise HTTPException(404)
     if not index.is_file():
         raise HTTPException(503, "프런트엔드 빌드를 먼저 실행하세요.")
@@ -37,6 +38,6 @@ def hosted_index(request: Request):
 @router.get("/assets/{name}")
 def assets(name: str):
     path = dist / "assets" / name
-    if hosted_config() is None or path.parent != dist / "assets" or path.suffix not in {".js", ".css", ".woff2"} or not path.is_file():
+    if path.parent != dist / "assets" or path.suffix not in {".js", ".css", ".woff2"} or not path.is_file():
         raise HTTPException(404)
     return FileResponse(path, headers=headers)

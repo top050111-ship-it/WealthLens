@@ -189,6 +189,7 @@ export default function App({ hosted = false, active = true }: { hosted?: boolea
           })}
         </nav>
         <div className="actions">
+          {!hosted && <a href="/demo" target="_blank" rel="noreferrer noopener">합성 데모</a>}
           <button onClick={() => setModal('account')} className="account" aria-label="내 계정"><UserRound size={19} /><span>내 계정</span></button>
           {(tab === 'design' || tab === 'portfolio') && <button className="primary" onClick={() => setModal('save')}><Bookmark size={17} />계획 저장</button>}
         </div>

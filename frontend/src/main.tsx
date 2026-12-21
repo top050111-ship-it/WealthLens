@@ -4,10 +4,11 @@ import App from './App'
 import ErrorBoundary from './ErrorBoundary'
 import HostedWorkspace from './HostedWorkspace'
 import SharedView from './SharedView'
+import DemoApp from './DemoApp'
 import './styles.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary>{window.location.pathname==='/shared'?<SharedView/>:document.querySelector('meta[name="wealthlens-mode"][content="hosted"]') ? <HostedWorkspace /> : <App />}</ErrorBoundary>
+    <ErrorBoundary>{window.location.pathname==='/demo'?<DemoApp/>:window.location.pathname==='/shared'?<SharedView/>:document.querySelector('meta[name="wealthlens-mode"][content="hosted"]') ? <HostedWorkspace /> : <App />}</ErrorBoundary>
   </StrictMode>,
 )

@@ -388,3 +388,9 @@ footer { padding: 32px 0 45px; justify-content: center; }
 .simulation-metadata { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .hosted-panel dd { margin-left: 1rem; overflow-wrap: anywhere; }
 .hosted-panel dt { font-weight: 600; }
+
+/* The synthetic profile marker remains visible while navigating or scrolling. */
+.demo-banner { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 20px; background: #fff3cc; border-bottom: 2px solid #856719; color: #433300; }
+.demo-banner strong, .demo-banner span { overflow-wrap: anywhere; min-width: 0; }
+.demo-banner button { margin-left: auto; }
+.demo-root svg { width: 100%; height: auto; margin-block: 16px; }
