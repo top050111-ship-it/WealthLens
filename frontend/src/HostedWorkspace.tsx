@@ -1,3 +1,4 @@
+import HostedBudget from './HostedBudget'
 import HostedTransactions from './HostedTransactions'
 import HostedReview from './HostedReview'
 import HostedSnapshots from './HostedSnapshots'
@@ -515,8 +516,8 @@ function Ledger({ active }: { active: boolean }) {
   </main>
 }
 
-type View = 'transactions' | 'review' | 'snapshots' | 'simulation' | 'spending' | 'income' | 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
-const viewTitles: Record<View, string> = { transactions:'거래·원가', review:'대시보드·점검', snapshots:'월간 스냅샷', simulation: '통합 시뮬레이션', spending: '은퇴 지출', income: '은퇴 소득원', ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
+type View = 'budget' | 'transactions' | 'review' | 'snapshots' | 'simulation' | 'spending' | 'income' | 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
+const viewTitles: Record<View, string> = { budget:'예산·현금흐름', transactions:'거래·원가', review:'대시보드·점검', snapshots:'월간 스냅샷', simulation: '통합 시뮬레이션', spending: '은퇴 지출', income: '은퇴 소득원', ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
 
 export default function HostedWorkspace() {
   const [session, setSession] = useState<Session | null>()
@@ -630,6 +631,7 @@ export default function HostedWorkspace() {
       {error && <p className="shell error" role="alert">{error}</p>}
       {notice && <p className="shell" role="status">{notice}</p>}
       <div hidden={!active('ledger')}><Ledger active={active('ledger')} /></div>
+      {visited.has('budget') && <div hidden={!active('budget')}><HostedBudget active={active('budget')} /></div>}
       {visited.has('transactions') && <div hidden={!active('transactions')}><HostedTransactions active={active('transactions')} /></div>}
       {visited.has('forecast') && <div hidden={!active('forecast')}><HostedForecast active={active('forecast')} /></div>}
       {visited.has('review') && <div hidden={!active('review')}><HostedReview active={active('review')} /></div>}

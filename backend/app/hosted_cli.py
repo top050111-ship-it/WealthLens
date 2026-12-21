@@ -20,6 +20,7 @@ def main():
         migrate(cfg)
     elif args.command == "purge-expired":
         from .workspace import purge_expired_history
+        from .budgets import purge_expired_budget_history
         from .transactions import purge_expired_transaction_history
         with cfg.connect(maintenance=True) as db:
             db.execute("DELETE FROM wealthlens.sessions WHERE expires_at <= now()")
@@ -27,6 +28,7 @@ def main():
             db.execute("DELETE FROM wealthlens.auth_limits WHERE started_at < now() - %s", (timedelta(days=1),))
             purge_expired_history(db)
             purge_expired_transaction_history(db)
+            purge_expired_budget_history(db)
     else:
         try:
             code = issue_code(cfg, args.email, args.command)
