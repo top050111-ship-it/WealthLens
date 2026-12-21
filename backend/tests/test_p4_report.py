@@ -230,6 +230,10 @@ def test_variants_chain_without_losing_previous_overlays_and_original_stays_immu
     manual.cells[-1].initial_krw += 1
     with pytest.raises(HTTPException):
         variant_plan(manual, Variant(change="inflation", value=50))
+    manual = p.model_copy(deep=True)
+    manual.initial_debt_krw += 100
+    with pytest.raises(HTTPException):
+        variant_plan(manual, Variant(change="end_age", value=100))
 
 
 def test_owner_variant_uses_frozen_rules_and_rejects_idor(hosted_database):

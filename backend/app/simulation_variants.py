@@ -195,6 +195,8 @@ def variant_plan(original, request):
             expected = _source_build(p, p.scenario_changes)
             # Manual edits must not disappear under a source-indexed change.
             fields = (
+                "as_of",
+                "initial_debt_krw",
                 "cells",
                 "markets",
                 "correlations_bps",
