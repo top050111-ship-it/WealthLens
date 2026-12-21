@@ -94,7 +94,7 @@ class InvestmentTaxRule(Rule):
 class RetirementRule(Rule):
     """Shared P2–P6 registry. Values must be verified operator data, never defaults."""
     kind: Literal["retirement"]
-    policy: Literal["national_pension", "basic_pension", "retirement_pension", "personal_pension", "isa_transfer", "housing_pension", "employment_interactions", "spending_statistics", "care_costs", "housing_costs", "gift_tax", "estate_tax"]
+    policy: Literal["national_pension", "basic_pension", "retirement_pension", "personal_pension", "isa_transfer", "housing_pension", "employment_interactions", "spending_statistics", "care_costs", "housing_costs", "gift_tax", "estate_tax", "financial_income", "health_insurance"]
     parameters: dict[Text, Annotated[int, Field(strict=True, ge=0, le=100_000_000_000)]] = Field(min_length=1, max_length=64)
     scope: Text
 

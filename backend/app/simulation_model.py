@@ -9,8 +9,22 @@ from .ledger import Text, BasisPoints
 from .forecast import correlation_factor
 from .ledger_v2 import ContributionBasis
 
-SIMULATION_ENGINE = 3
+SIMULATION_ENGINE = 4
 MAX_CELL_WORK = 30_000_000
+MAX_CELL_WORK_V4 = 300_000_000
+
+
+def work_budget(paths, months, cells, markets, engine=4, tax=True):
+    factor = 2 if engine >= 4 and tax else 1
+    units = (
+        paths
+        * months
+        * ((4 if factor == 2 else 2) * cells + markets * markets)
+        * factor
+    )
+    return units, MAX_CELL_WORK_V4 if engine >= 4 else MAX_CELL_WORK
+
+
 Rate = Annotated[int, Field(strict=True, ge=-9500, le=10000)]
 Amount = Annotated[int, Field(strict=True, ge=0, le=9_007_199_254_740_991)]
 
@@ -41,6 +55,16 @@ class Cell(Input):
     source_ids: list[Text] = Field(default_factory=list, max_length=200)
     deterministic: bool = False
     primary_home: bool = False
+    person: Literal["self", "spouse"] = "self"
+    receipt_start_year: Annotated[int, Field(strict=True, ge=1900, le=9999)] | None = (
+        None
+    )
+    annual_withdrawal_cap_krw: Amount | None = None
+    owner_birth_year: Annotated[int, Field(strict=True, ge=1900, le=9999)] | None = None
+    isa_variant: Literal["standard", "reduced"] = "standard"
+    isa_exemption_used_krw: Amount | None = None
+    lifetime_contributed_krw: Amount | None = None
+    contribution_credit_bps: BasisPoints | None = None
     contribution_basis: ContributionBasis = Field(default_factory=ContributionBasis)
 
 
@@ -50,6 +74,9 @@ class MonthlyFlow(Input):
     discretionary_krw: Amount = 0
     income_krw: Amount = 0
     housing_borrowing_krw: Amount = 0
+    income_owner_components: dict[Text, Amount] = Field(
+        default_factory=dict, max_length=24
+    )
     income_components: dict[Text, Amount] = Field(default_factory=dict, max_length=12)
     spending_components: dict[Text, Amount] = Field(default_factory=dict, max_length=12)
     contributions: dict[Text, Amount] = Field(default_factory=dict, max_length=24)
@@ -88,9 +115,56 @@ class Provenance(Input):
     source_snapshot: dict = Field(default_factory=dict)
 
 
+class HealthSettings(Input):
+    enabled: bool = True
+    current_membership: Literal[
+        "unknown", "employee", "regional", "dependent", "voluntary"
+    ] = "unknown"
+    after_retirement: Literal["unknown", "regional", "dependent", "voluntary"] = (
+        "unknown"
+    )
+    retirement_month: Annotated[int, Field(strict=True, ge=-1440, le=720)] | None = None
+    property_tax_base_krw: Amount | None = None
+    property_points: Annotated[int, Field(strict=True, ge=0, le=1000000)] | None = None
+    business_income_krw: Amount | None = None
+    business_registered: bool | None = None
+    current_monthly_premium_krw: Amount | None = None
+    voluntary_monthly_premium_krw: Amount | None = None
+    person: Literal["self", "spouse"] = "self"
+    conservative_private_inclusion: bool = True
+
+
+class TaxSettings(Input):
+    bound_at: date = Field(default_factory=date.today)
+    enabled: bool = True
+    freeze_current_policy: bool = False
+    private_tax_choice: Literal["unknown", "separate", "comprehensive"] = "unknown"
+    prior_ytd_confirmed: bool = False
+    prior_income_by_cell: dict[Text, Amount] = Field(
+        default_factory=dict, max_length=24
+    )
+    prior_gains_by_cell: dict[
+        Text,
+        Annotated[
+            int, Field(strict=True, ge=-9_007_199_254_740_991, le=9_007_199_254_740_991)
+        ],
+    ] = Field(default_factory=dict, max_length=24)
+    prior_external_by_person: dict[Text, Amount] = Field(
+        default_factory=dict, max_length=24
+    )
+    prior_withheld_krw: Amount = 0
+    credit_enabled: bool = False
+    cap_private_threshold: bool = True
+    contributions_before_start: dict[Text, Amount] = Field(
+        default_factory=dict, max_length=24
+    )
+    rule_snapshot: list[dict] = Field(default_factory=list, max_length=256)
+    health: HealthSettings = Field(default_factory=HealthSettings)
+
+
 class CellForecast(Input):
     version: Literal[2]
-    engine_version: Literal[3] = SIMULATION_ENGINE
+    engine_version: Literal[3, 4] = SIMULATION_ENGINE
     as_of: date
     months: Annotated[int, Field(strict=True, ge=1, le=720)]
     paths: Annotated[int, Field(strict=True, ge=1000, le=10000)] = 2000
@@ -103,6 +177,8 @@ class CellForecast(Input):
     cells: list[Cell] = Field(min_length=1, max_length=24)
     flows: list[MonthlyFlow] = Field(default_factory=list, max_length=720)
     events: list[CellEvent] = Field(default_factory=list, max_length=500)
+    buffer_target_krw: Amount | None = None
+    returns_include_fees: bool = False
     contribution_funding: Literal["cash", "external"] = "cash"
     strategy: Literal["rules", "user_order", "legacy_proportional"] = "rules"
     user_order: list[Text] = Field(default_factory=list, max_length=24)
@@ -113,6 +189,7 @@ class CellForecast(Input):
     band_relative_bps: BasisPoints = 2000
     allow_early_deposit: bool = False
     early_deposit_cost_bps: BasisPoints | None = None
+    tax: TaxSettings = Field(default_factory=TaxSettings)
     initial_debt_krw: Amount = 0
     legacy_target_krw: Amount | None = 0
     legacy_target_bps: BasisPoints | None = None
@@ -135,6 +212,21 @@ class CellForecast(Input):
             raise ValueError("시장 없는 상관 행렬입니다.")
         keys = {m.key for m in self.markets}
         ids = {c.id for c in self.cells}
+        if (
+            set(self.tax.prior_income_by_cell) | set(self.tax.prior_gains_by_cell)
+        ) - ids:
+            raise ValueError("올해 이전 소득/손익의 셀 참조를 확인하세요.")
+        if self.engine_version >= 4:
+            groups = {}
+            for c in self.cells:
+                if c.account_id in groups and groups[c.account_id] != (
+                    c.wrapper,
+                    c.person,
+                ):
+                    raise ValueError(
+                        "한 계좌의 wrapper와 소유자는 모든 셀에서 같아야 합니다."
+                    )
+                groups[c.account_id] = (c.wrapper, c.person)
         for c in self.cells:
             if set(c.exposures) - keys or (
                 c.exposures and sum(c.exposures.values()) != 10000
@@ -172,10 +264,17 @@ class CellForecast(Input):
             raise ValueError("사용자 순서에는 모든 셀을 한 번씩 넣으세요.")
         if self.allow_early_deposit and self.early_deposit_cost_bps is None:
             raise ValueError("중도 해지 비용 가정을 명시하세요.")
-        work = self.paths * self.months * (len(self.cells) + n * n + len(self.cells))
-        if work > MAX_CELL_WORK:
+        work, maximum = work_budget(
+            self.paths,
+            self.months,
+            len(self.cells),
+            len(self.markets),
+            self.engine_version,
+            self.tax.enabled,
+        )
+        if work > maximum:
             raise ValueError(
-                f"셀 계산량 {work:,} > {MAX_CELL_WORK:,}. 경로 수·기간·세부 분류를 줄이세요. 자동 통합하지 않습니다."
+                f"셀 계산량 {work:,} > {maximum:,}. 경로 수·기간·세부 분류를 줄이세요. 자동 통합하지 않습니다."
             )
         return self
 

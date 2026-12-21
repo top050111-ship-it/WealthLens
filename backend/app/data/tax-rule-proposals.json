@@ -130,5 +130,29 @@
       "survivor_ratio_bps": 6600
     },
     "notes": "개인197.6/부부298.1만원 약66.3%를 단순화한66% 입력 가정. 사망 후 실제 지출 감소율을 조사한 결과가 아니며 명시 선택 후 조정합니다."
+  },
+  {
+    "id": "financial-income-pending",
+    "version": "2026-12-21-pending1",
+    "policy": "financial_income",
+    "year": 2026,
+    "source_name": "국세청 금융소득·해외주식 과세 원문 대조 대기",
+    "source_url": "https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=2308&cntntsId=7707",
+    "reviewed_at": "2026-12-21",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "P4 공식 진입 원문은 확인했으나2026 시행 경계·공제·세율·부과 조건 전체 대조 미완료. 운영 숫자를 제공하지 않으며 확인된 카탈로그와 입력 없이는 세후 결과를 확정하지 않습니다."
+  },
+  {
+    "id": "health-insurance-pending",
+    "version": "2026-12-21-pending1",
+    "policy": "health_insurance",
+    "year": 2026,
+    "source_name": "국민건강보험공단 자격·부과 기준 원문 대조 대기",
+    "source_url": "https://www.nhis.or.kr/",
+    "reviewed_at": "2026-12-21",
+    "status": "needs_rule",
+    "parameters": {},
+    "notes": "P4 공식 진입 원문은 확인했으나2026 시행 경계·공제·세율·부과 조건 전체 대조 미완료. 운영 숫자를 제공하지 않으며 확인된 카탈로그와 입력 없이는 세후 결과를 확정하지 않습니다."
   }
 ]
