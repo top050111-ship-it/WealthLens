@@ -21,6 +21,7 @@ BODY_TIMEOUT_SECONDS = 3
 PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
 # Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
 OWNER_QUOTAS = {
+    ("POST", "/api/v1/simulation/compile"): ("simulation-compile", 30),
     ("PUT", "/api/v1/spending-plan"): ("spending-write", 30),
     ("POST", "/api/v1/spending-plan/preview"): ("spending-preview", 60),
     ("PUT", "/api/v1/income-plan"): ("income-write", 30),
@@ -92,6 +93,8 @@ class HostedBoundary:
                 ("POST", "/api/v1/planner/validate"),
                 ("PUT", "/api/v1/workspace"), ("POST", "/api/v1/workspace/export"), ("POST", "/api/v1/workspace/validate"), ("POST", "/api/v1/workspace/merge-journal"),
             } else DEFAULT_BODY_LIMIT
+            if route == ("POST", "/api/v1/forecasts"):
+                maximum = 1024 * 1024  # Bounded 720-month v2 cells, same authenticated quota.
             if route in PUBLIC_MUTATIONS:
                 maximum = AUTH_BODY_LIMIT
             try:

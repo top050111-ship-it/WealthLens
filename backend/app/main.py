@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from .db import database_is_ready
 from .planner import router as planner_router
 from .assumptions import router as assumption_router
+from .simulation_compile import router as simulation_router
 from .spending_plan import router as spending_router
 from .income_plan import router as income_router
 from .forecast_jobs import router as forecast_router
@@ -56,6 +57,7 @@ app.include_router(workspace_router)
 app.include_router(tax_router)
 app.include_router(income_router)
 app.include_router(spending_router)
+app.include_router(simulation_router)
 app.include_router(assumption_router)
 app.include_router(planner_router)
 app.include_router(web_router)

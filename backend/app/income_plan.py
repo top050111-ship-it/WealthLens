@@ -274,7 +274,7 @@ def national_rate(stream, params, birth_year):
     }
 
 
-def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
+def evaluate_plan(plan: IncomePlan, workspace=None, rules=None, include_monthly=False):
     accounts, assets = validate_links(plan, workspace)
     rules = read_rules() if rules is None else rules
     people = {"self": plan.self_person, "spouse": plan.spouse}
@@ -502,6 +502,7 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
             active = (active_start is None and year <= stop_year) or (
                 active_start is not None and active_start <= year <= stop_year
             )
+            monthly_amounts = [None if active and year_amount is None else 0] * 12
             total = None if active and year_amount is None else 0
             if active and year_amount is not None:
                 total = 0
@@ -555,6 +556,7 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                             if stream.survivor_conversion
                             else Decimal(0)
                         )
+                    monthly_amounts[month] = round_won(amount_month)
                     total += round_won(amount_month)
                 if stream.payout == "lump_sum":
                     total = stream.lump_sum_krw if year == effective_start_year else 0
@@ -578,10 +580,13 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
                             if stream.survivor_conversion
                             else 0
                         )
+            if stream.payout == "lump_sum":
+                monthly_amounts = [total if m == stream.timing_shift_months % 12 else 0 for m in range(12)]
             schedule.append(
                 {
                     "year": year,
                     "annual_krw": total,
+                    **({"monthly_krw": monthly_amounts} if include_monthly else {}),
                     "start_year": effective_start_year,
                     "adjustment": year_rate,
                     "rule_status": year_rule["status"],
@@ -661,6 +666,8 @@ def evaluate_plan(plan: IncomePlan, workspace=None, rules=None):
             )
             for item in schedule:
                 item["annual_krw"] = 0
+                if include_monthly:
+                    item["monthly_krw"] = [0] * 12
             reason.append("잔액 인출 목표: 소득에 중복 가산하지 않음")
         schedules[str(stream.id)] = schedule
         resolved_starts = [

@@ -1227,7 +1227,7 @@ def add_nullable(left, right):
     return None if left is None or right is None else bounded(left + right)
 
 
-def project_debts(plan, household, workspace, last_year):
+def project_debts(plan, household, workspace, last_year, include_monthly=False):
     start = household.as_of
     years = {year: empty_debt_year() for year in range(start.year, last_year + 1)}
     settings = plan.debts
@@ -1244,6 +1244,8 @@ def project_debts(plan, household, workspace, last_year):
     )
     retirement_balance = 0 if can_retire_project else None
     warnings = []
+    monthly_balances = {}
+    monthly_costs = {}
     summaries = []
     for debt in selected:
         ident = str(debt.id)
@@ -1335,6 +1337,7 @@ def project_debts(plan, household, workspace, last_year):
                     retirement_balance = add_nullable(retirement_balance, balance)
                 if not balance:
                     continue
+                previous_costs = {key: cost[key] for key in ("principal", "interest", "fees")}
                 interest = round_won(Decimal(balance) * debt.annual_rate_bps / 120000)
                 cost["accrued_interest"] += interest
                 if maturity is not None and year * 12 + month - 1 >= maturity:
@@ -1376,6 +1379,12 @@ def project_debts(plan, household, workspace, last_year):
                     )
                     cost["fees"] = add_nullable(cost["fees"], fee)
                 bounded(balance)
+                if include_monthly:
+                    key = year * 12 + month - 1
+                    monthly_balances[key] = monthly_balances.get(key, 0) + balance
+                    entry = monthly_costs.setdefault(key, {name: 0 for name in ("principal", "interest", "fees")})
+                    for name in entry:
+                        entry[name] = add_nullable(entry[name], None if cost[name] is None or previous_costs[name] is None else cost[name] - previous_costs[name])
             cost["ending_balance"] = balance
             years[year]["by_id"][ident] = cost
         if negative:
@@ -1398,6 +1407,7 @@ def project_debts(plan, household, workspace, last_year):
                 values[key] = add_nullable(values[key], cost[key])
     return {
         "years": years,
+        **({"monthly_balances": monthly_balances, "monthly_costs": monthly_costs} if include_monthly else {}),
         "owner": "P3_schedule" if settings.enabled else "P4_external",
         "retirement_year": retire_year,
         "retirement_balance_krw": retirement_balance if settings.enabled else None,
