@@ -1,3 +1,4 @@
+import HostedReview from './HostedReview'
 import HostedSnapshots from './HostedSnapshots'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import App from './App'
@@ -513,8 +514,8 @@ function Ledger({ active }: { active: boolean }) {
   </main>
 }
 
-type View = 'snapshots' | 'simulation' | 'spending' | 'income' | 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
-const viewTitles: Record<View, string> = { snapshots:'월간 스냅샷', simulation: '통합 시뮬레이션', spending: '은퇴 지출', income: '은퇴 소득원', ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
+type View = 'review' | 'snapshots' | 'simulation' | 'spending' | 'income' | 'ledger' | 'retirement' | 'forecast' | 'tax' | 'account'
+const viewTitles: Record<View, string> = { review:'대시보드·점검', snapshots:'월간 스냅샷', simulation: '통합 시뮬레이션', spending: '은퇴 지출', income: '은퇴 소득원', ledger: '장부', forecast: '다자산 전망', tax: '세제 검토', retirement: '은퇴 계산기', account: '계정 설정' }
 
 export default function HostedWorkspace() {
   const [session, setSession] = useState<Session | null>()
@@ -629,6 +630,7 @@ export default function HostedWorkspace() {
       {notice && <p className="shell" role="status">{notice}</p>}
       <div hidden={!active('ledger')}><Ledger active={active('ledger')} /></div>
       {visited.has('forecast') && <div hidden={!active('forecast')}><HostedForecast active={active('forecast')} /></div>}
+      {visited.has('review') && <div hidden={!active('review')}><HostedReview active={active('review')} /></div>}
       {visited.has('snapshots') && <div hidden={!active('snapshots')}><HostedSnapshots active={active('snapshots')} /></div>}
       {visited.has('simulation') && <div hidden={!active('simulation')}><HostedSimulation active={active('simulation')} /></div>}
       {visited.has('spending') && <div hidden={!active('spending')}><HostedSpending active={active('spending')} /></div>}
@@ -637,7 +639,7 @@ export default function HostedWorkspace() {
       {visited.has('retirement') && <div hidden={!active('retirement')}><App hosted active={active('retirement')} /></div>}
       {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} /><section className="panel hosted-panel">
         <h1>계정 삭제</h1>
-        <p>이 계정의 장부·전망·은퇴 보관함을 영구 삭제합니다. 필요한 파일은 삭제 전에 내려받으세요.</p>
+        <p>이 계정의 장부·이력·스냅샷·점검 설정·전망·은퇴 보관함을 영구 삭제합니다. 필요한 파일은 삭제 전에 내려받으세요.</p>
         <form className="hosted-form" onSubmit={deleteAccount}>
           <label>삭제 확인용 계정 암호<input name="password" type="password" required autoComplete="current-password" /></label>
           <label>확인 문구 DELETE<input name="confirmation" required pattern="DELETE" /></label>
