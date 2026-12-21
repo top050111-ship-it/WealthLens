@@ -6,7 +6,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException
-from pydantic import Field
+from pydantic import Field, SecretStr
 from psycopg.types.json import Jsonb
 from .hosted_auth import Input, Owner, Config, verify_account_password
 from .workspace import archive_document, RawWorkspace
@@ -274,87 +274,7 @@ def commit(data: Mutation, owner: Owner, cfg: Config):
             raise HTTPException(
                 422, "직접 평가액과 거래 계산값의 차이를 확인하고 기준을 선택하세요."
             )
-        backup_revision = ledger["revision"]
-        current_hash = hashlib.sha256(
-            canonical(ledger["document"]).encode("ascii")
-        ).hexdigest()
-        prior_backup = db.execute(
-            "SELECT document_hash FROM wealthlens.workspace_history WHERE owner_id=%s AND revision=%s FOR UPDATE",
-            (owner, ledger["revision"]),
-        ).fetchone()
-        if prior_backup and prior_backup["document_hash"] != current_hash:
-            raise HTTPException(
-                409, "동일 리비전 원본이 달라졌습니다. 원장 원본을 내려받고 복구하세요."
-            )
-        db.execute(
-            "UPDATE wealthlens.workspace_history SET archived_at=clock_timestamp() WHERE owner_id=%s AND revision=%s",
-            (owner, ledger["revision"]),
-        )
-        archive_document(db, owner, ledger)
-        stamped = normalize(plan, current, True).model_dump(mode="json")
-        new_revision = uuid4()
-        if plan.valuation_choice == "transactions":
-            proposed, _, _, _ = apply_ledger(
-                plan,
-                {
-                    **result,
-                    "retired_deposit_contracts": current["result"].get(
-                        "retired_deposit_contracts", {}
-                    )
-                    if current
-                    else {},
-                },
-                read_document(ledger["document"])[0],
-            )
-            applied = db.execute(
-                "UPDATE wealthlens.workspaces SET document=%s,revision=gen_random_uuid(),updated_at=clock_timestamp() WHERE owner_id=%s AND revision=%s RETURNING revision",
-                (Jsonb(proposed.model_dump(mode="json")), owner, ledger["revision"]),
-            ).fetchone()
-            ledger["revision"] = applied["revision"]
-            result["last_applied"] = {
-                "transaction_revision": str(new_revision),
-                "workspace_revision": str(applied["revision"]),
-                "as_of": plan.as_of.isoformat(),
-                "document_hash": hashlib.sha256(
-                    canonical(stamped).encode()
-                ).hexdigest(),
-                "cost_basis_to_p4": proposed.version == 2,
-                "historical_income_added_to_forecast": False,
-            }
-        db.execute(
-            "INSERT INTO wealthlens.transaction_books(owner_id,revision,document,result,ledger_revision) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(owner_id) DO UPDATE SET revision=excluded.revision,document=excluded.document,result=excluded.result,ledger_revision=excluded.ledger_revision,updated_at=clock_timestamp()",
-            (owner, new_revision, Jsonb(stamped), Jsonb(result), ledger["revision"]),
-        )
-        db.execute(
-            "INSERT INTO wealthlens.transaction_history(owner_id,before_revision,after_revision,workspace_revision,before_document,before_result,after_document,change_counts) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-            (
-                owner,
-                current["revision"] if current else None,
-                new_revision,
-                backup_revision,
-                Jsonb(current["document"]) if current else None,
-                Jsonb(current["result"]) if current else None,
-                Jsonb(stamped),
-                Jsonb(counts),
-            ),
-        )
-        removed = db.execute(
-            "DELETE FROM wealthlens.transaction_history WHERE owner_id=%s AND (created_at<now()-%s OR id NOT IN(SELECT id FROM wealthlens.transaction_history WHERE owner_id=%s ORDER BY created_at DESC,id DESC LIMIT %s)) RETURNING id",
-            (owner, timedelta(days=HISTORY_RETENTION_DAYS), owner, HISTORY_MAX_ENTRIES),
-        ).fetchall()
-        if removed:
-            db.execute(
-                "UPDATE wealthlens.transaction_books SET pruned_count=pruned_count+%s WHERE owner_id=%s",
-                (len(removed), owner),
-            )
-    return {
-        "revision": new_revision,
-        "ledger_revision": ledger["revision"],
-        "plan": stamped,
-        "result": result,
-        "change_counts": counts,
-        "ledger_applied": plan.valuation_choice == "transactions",
-    }
+        return persist_prepared(db, owner, ledger, current, plan, result, counts)
 
 
 @router.get("/assets/{asset_id}")
@@ -477,3 +397,306 @@ def export(data: ExportRequest, owner: Owner, cfg: Config):
             "basis": "saved",
         },
     }
+
+
+def persist_prepared(db, owner, ledger, current, plan, result, counts):
+    backup_revision = ledger["revision"]
+    current_hash = hashlib.sha256(
+        canonical(ledger["document"]).encode("ascii")
+    ).hexdigest()
+    prior_backup = db.execute(
+        "SELECT document_hash FROM wealthlens.workspace_history WHERE owner_id=%s AND revision=%s FOR UPDATE",
+        (owner, ledger["revision"]),
+    ).fetchone()
+    if prior_backup and prior_backup["document_hash"] != current_hash:
+        raise HTTPException(
+            409, "동일 리비전 원본이 달라졌습니다. 원장 원본을 내려받고 복구하세요."
+        )
+    db.execute(
+        "UPDATE wealthlens.workspace_history SET archived_at=clock_timestamp() WHERE owner_id=%s AND revision=%s",
+        (owner, ledger["revision"]),
+    )
+    archive_document(db, owner, ledger)
+    stamped = normalize(plan, current, True).model_dump(mode="json")
+    new_revision = uuid4()
+    if plan.valuation_choice == "transactions":
+        proposed, _, _, _ = apply_ledger(
+            plan,
+            {
+                **result,
+                "retired_deposit_contracts": current["result"].get(
+                    "retired_deposit_contracts", {}
+                )
+                if current
+                else {},
+            },
+            read_document(ledger["document"])[0],
+        )
+        applied = db.execute(
+            "UPDATE wealthlens.workspaces SET document=%s,revision=gen_random_uuid(),updated_at=clock_timestamp() WHERE owner_id=%s AND revision=%s RETURNING revision",
+            (Jsonb(proposed.model_dump(mode="json")), owner, ledger["revision"]),
+        ).fetchone()
+        ledger["revision"] = applied["revision"]
+        result["last_applied"] = {
+            "transaction_revision": str(new_revision),
+            "workspace_revision": str(applied["revision"]),
+            "as_of": plan.as_of.isoformat(),
+            "document_hash": hashlib.sha256(canonical(stamped).encode()).hexdigest(),
+            "cost_basis_to_p4": proposed.version == 2,
+            "historical_income_added_to_forecast": False,
+        }
+    db.execute(
+        "INSERT INTO wealthlens.transaction_books(owner_id,revision,document,result,ledger_revision) VALUES(%s,%s,%s,%s,%s) ON CONFLICT(owner_id) DO UPDATE SET revision=excluded.revision,document=excluded.document,result=excluded.result,ledger_revision=excluded.ledger_revision,updated_at=clock_timestamp()",
+        (owner, new_revision, Jsonb(stamped), Jsonb(result), ledger["revision"]),
+    )
+    db.execute(
+        "INSERT INTO wealthlens.transaction_history(owner_id,before_revision,after_revision,workspace_revision,before_document,before_result,after_document,change_counts) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
+        (
+            owner,
+            current["revision"] if current else None,
+            new_revision,
+            backup_revision,
+            Jsonb(current["document"]) if current else None,
+            Jsonb(current["result"]) if current else None,
+            Jsonb(stamped),
+            Jsonb(counts),
+        ),
+    )
+    removed = db.execute(
+        "DELETE FROM wealthlens.transaction_history WHERE owner_id=%s AND (created_at<now()-%s OR id NOT IN(SELECT id FROM wealthlens.transaction_history WHERE owner_id=%s ORDER BY created_at DESC,id DESC LIMIT %s)) RETURNING id",
+        (owner, timedelta(days=HISTORY_RETENTION_DAYS), owner, HISTORY_MAX_ENTRIES),
+    ).fetchall()
+    if removed:
+        db.execute(
+            "UPDATE wealthlens.transaction_books SET pruned_count=pruned_count+%s WHERE owner_id=%s",
+            (len(removed), owner),
+        )
+    return {
+        "revision": new_revision,
+        "ledger_revision": ledger["revision"],
+        "plan": stamped,
+        "result": result,
+        "change_counts": counts,
+        "ledger_applied": plan.valuation_choice == "transactions",
+    }
+
+
+class CsvPreview(Mutation):
+    csv_text: str
+
+
+@router.get("/csv-template")
+def csv_template(owner: Owner):
+    from .transaction_csv import template, HEADERS
+
+    return {
+        "csv": template(),
+        "headers": HEADERS,
+        "encoding": "UTF-8",
+        "limit": 5000,
+        "units": "KRW 원 / USD 센트, unit_price는 KRW 원 / USD 달러",
+    }
+
+
+@router.post("/csv-preview")
+def csv_preview(data: CsvPreview, owner: Owner, cfg: Config):
+    from .transaction_csv import import_rows
+    from .strict_csv import CsvError
+
+    with cfg.connect() as db:
+        ledger, current = sources(db, owner)
+        # Validate the exact base revision/refs before considering imported rows.
+        prepare(data, ledger, current)
+        try:
+            combined, report = import_rows(data.csv_text, data.plan)
+        except CsvError as e:
+            raise HTTPException(422, str(e)) from None
+        lines = report.pop("_lines", {})
+        preview_result = None
+        if combined is not None and not report["errors"] and report["accepted"]:
+            try:
+                replay(combined, read_document(ledger["document"])[0])
+                plan, result, digest, counts = prepare(
+                    Mutation(
+                        revision=data.revision,
+                        ledger_revision=data.ledger_revision,
+                        plan=combined,
+                    ),
+                    ledger,
+                    current,
+                )
+                preview_result = {
+                    "plan": plan,
+                    "result": result,
+                    "digest": digest,
+                    "change_counts": counts,
+                    "previous_result": current["result"] if current else None,
+                }
+            except TransactionError as e:
+                report["errors"].append(
+                    {"line": lines.get(getattr(e, "trade_id", None)), "reason": str(e)}
+                )
+            except HTTPException as e:
+                report["errors"].append({"line": None, "reason": e.detail})
+    return {
+        "report": report,
+        "preview": preview_result,
+        "can_import": preview_result is not None,
+        "backup_note": "확정 시 거래·장부 변경 전 서버 백업이 생성됩니다. 오류 행은 수정한 뒤 다시 가져오세요. 중복은 제외합니다.",
+    }
+
+
+class RestoreTransaction(Input):
+    revision: UUID
+    ledger_revision: UUID
+    history_id: UUID
+    expected_digest: Annotated[str, Field(pattern="^[a-f0-9]{64}$")] | None = None
+
+
+class RestoreTransactionCommit(RestoreTransaction):
+    password: SecretStr
+
+
+def restoration(db, data, owner, lock=False):
+    from .workspace import (
+        HISTORY_RETENTION_DAYS as LEDGER_DAYS,
+        published_document,
+    )
+    from .ledger_versions import validate_document
+    from pydantic import ValidationError
+
+    ledger, current = sources(db, owner, lock)
+    if (
+        not current
+        or current["revision"] != data.revision
+        or ledger["revision"] != data.ledger_revision
+    ):
+        raise HTTPException(
+            409, "거래·장부가 바뀌었습니다. 다시 읽고 복원 미리보기하세요."
+        )
+    entry = db.execute(
+        "SELECT * FROM wealthlens.transaction_history WHERE id=%s AND owner_id=%s AND created_at>=now()-%s",
+        (data.history_id, owner, timedelta(days=HISTORY_RETENTION_DAYS)),
+    ).fetchone()
+    if not entry:
+        raise HTTPException(404, "복원할 거래 이력이 없거나 보존 기간이 지났습니다.")
+    backup = db.execute(
+        "SELECT document,document_hash FROM wealthlens.workspace_history WHERE owner_id=%s AND revision=%s AND archived_at>=now()-%s",
+        (owner, entry["workspace_revision"], timedelta(days=LEDGER_DAYS)),
+    ).fetchone()
+    if not backup:
+        raise HTTPException(
+            409,
+            "연결 원장 백업이 정리되어 함께 복원할 수 없습니다. 보관한 JSON을 검증해 가져오세요.",
+        )
+    if (
+        hashlib.sha256(canonical(backup["document"]).encode("ascii")).hexdigest()
+        != backup["document_hash"]
+    ):
+        raise HTTPException(409, "백업 무결성을 확인할 수 없습니다.")
+    previous = published_document(ledger["document"])
+    restored = read_document(backup["document"])[0].model_dump(mode="json")
+    if restored["version"] < previous.version:
+        raise HTTPException(
+            409, "구버전으로 원장을 덮어쓰지 않습니다. 원본을 내려받아 변환하세요."
+        )
+    restored["journal"] = previous.model_dump(mode="json")["journal"]
+    restored["as_of"] = max(
+        [restored["as_of"], *(j["as_of"] for j in restored["journal"])]
+    )
+    target = entry["before_document"] or entry["after_document"]
+    payload = TransactionPlan.model_validate(target).model_dump(mode="json")
+    if entry["before_document"] is None:
+        payload["trades"] = []
+    ids = {t["id"] for t in payload["trades"]}
+    payload["trades"].extend(
+        dict(t, voided=True)
+        for t in current["document"]["trades"]
+        if t["id"] not in ids
+    )
+    dates = [t["traded_on"] for t in payload["trades"]]
+    payload["opening_date"] = min([payload["opening_date"], *dates])
+    payload["as_of"] = max([payload["as_of"], restored["as_of"], *dates])
+    payload.update(valuation_choice="manual", opening_balances_confirmed=True)
+    try:
+        proposed = validate_document(restored)
+        plan = normalize(TransactionPlan.model_validate(payload), current)
+        result = replay(plan, proposed)
+    except (ValidationError, TransactionError):
+        raise HTTPException(
+            422,
+            "함께 복원할 초기값·날짜·현금·수량·참조가 유효하지 않습니다. 원본을 내보내 검증하세요.",
+        ) from None
+    result.update(
+        retired_deposit_contracts=(entry["before_result"] or {}).get(
+            "retired_deposit_contracts", {}
+        ),
+        last_applied=None,
+        ledger_effect={
+            "mode": "restore",
+            "changes": [],
+            "notes": [
+                "선택 이력의 변경 전 거래·장부로 함께 복원합니다. 이후 거래 ID는 취소 표시로 보존하며 현재 저널은 유지합니다. 거래 기준일은 보존 행의 날짜를 포함합니다."
+            ],
+        },
+    )
+    digest = hashlib.sha256(
+        canonical(
+            [
+                str(data.history_id),
+                str(data.revision),
+                str(data.ledger_revision),
+                proposed.model_dump(mode="json"),
+                plan.model_dump(mode="json"),
+                result,
+            ]
+        ).encode()
+    ).hexdigest()
+    counts = {
+        "restored": True,
+        "source_history_id": str(data.history_id),
+        "added": 0,
+        "edited": 0,
+        "voided": sum(t.voided for t in plan.trades),
+        "opening_changed": True,
+    }
+    return ledger, current, proposed, plan, result, digest, counts
+
+
+@router.post("/restore-preview")
+def restore_preview(data: RestoreTransaction, owner: Owner, cfg: Config):
+    with cfg.connect() as db:
+        ledger, current, proposed, plan, result, digest, counts = restoration(
+            db, data, owner
+        )
+    return {
+        "plan": plan,
+        "result": result,
+        "digest": digest,
+        "change_counts": counts,
+        "previous_result": current["result"],
+        "workspace": proposed,
+        "note": "원본 전체가 평문 복원됩니다. 장부 변경 전 상태·현재 저널 보존·이후 거래 취소를 확인하세요.",
+    }
+
+
+@router.post("/restore")
+def restore_transactions(data: RestoreTransactionCommit, owner: Owner, cfg: Config):
+    verify_account_password(cfg, owner, data.password)
+    with cfg.connect() as db:
+        ledger, current, proposed, plan, result, digest, counts = restoration(
+            db, data, owner, True
+        )
+        if data.expected_digest != digest:
+            raise HTTPException(409, "정확한 복원 미리보기로 확정하세요.")
+        response = persist_prepared(db, owner, ledger, current, plan, result, counts)
+        row = db.execute(
+            "UPDATE wealthlens.workspaces SET document=%s,revision=gen_random_uuid(),updated_at=clock_timestamp() WHERE owner_id=%s RETURNING revision",
+            (Jsonb(proposed.model_dump(mode="json")), owner),
+        ).fetchone()
+        db.execute(
+            "UPDATE wealthlens.transaction_books SET ledger_revision=%s WHERE owner_id=%s",
+            (row["revision"], owner),
+        )
+        response.update(ledger_revision=row["revision"], ledger_applied=True)
+    return response

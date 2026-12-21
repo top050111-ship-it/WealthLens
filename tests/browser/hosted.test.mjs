@@ -377,6 +377,37 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   const txLedger=await (await page.request.get(origin+'/api/v1/workspace')).json()
   assert.equal(txLedger.workspace.assets[0].minor_value,100000100)
   assert.equal(txLedger.workspace.assets[0].cost_basis_krw,100000100)
+  // Strict CSV preview imports only after confirmation; restore keeps the later row voided.
+  const txTemplate=await (await page.request.get(origin+'/api/v1/transactions/csv-template')).json()
+  const recorded=txData.plan.trades[0]
+  const csvRow={...recorded,id:crypto.randomUUID(),amount_minor:200,journal_ids:''}
+  const csvImport=Buffer.from(txTemplate.csv+txTemplate.headers.map((/** @type {string} */ key)=>String(csvRow[key]??'')).join(',')+'\r\n')
+  await page.getByLabel('거래 CSV',{exact:true}).setInputFiles({name:'synthetic-transactions.csv',mimeType:'text/csv',buffer:csvImport})
+  const csvPreviewResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/transactions/csv-preview'))
+  await button('거래 CSV 검증·미리보기').click()
+  const csvValidated=await csvPreviewResponse
+  assert.equal(csvValidated.status(),200,await csvValidated.text())
+  assert.equal((await csvValidated.json()).can_import,true)
+  await button('중복 제외한 CSV를 거래 초안에 반영').click()
+  const csvCommitted=page.waitForResponse(r=>r.url().endsWith('/api/v1/transactions/commit'))
+  await button('미리보기한 변경 확정·백업').click()
+  const csvSavedResponse=await csvCommitted
+  assert.equal(csvSavedResponse.status(),200,await csvSavedResponse.text())
+  const historyPanel=page.locator('section').filter({has:page.getByRole('heading',{name:'변경 이력',exact:true})})
+  await historyPanel.locator('details').first().locator('summary').click()
+  const restorePreviewResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/transactions/restore-preview'))
+  await historyPanel.getByRole('button',{name:'이 변경 전 상태 복원 미리보기'}).first().click()
+  const restorationPreview=await restorePreviewResponse
+  assert.equal(restorationPreview.status(),200,await restorationPreview.text())
+  await button('확인한 상태로 복원 재인증').click()
+  await page.getByLabel('장부 계정 암호',{exact:true}).fill('synthetic cell browser phrase')
+  const restoredTransactions=page.waitForResponse(r=>r.url().endsWith('/api/v1/transactions/restore'))
+  await button('재인증하고 복원').click()
+  const restorationResponse=await restoredTransactions
+  assert.equal(restorationResponse.status(),200,await restorationResponse.text())
+  const restoredTx=await (await page.request.get(origin+'/api/v1/transactions')).json()
+  assert.deepEqual(restoredTx.plan.trades.map((/** @type {{voided:boolean}} */ row)=>row.voided),[false,true])
+  assert.equal((await (await page.request.get(origin+'/api/v1/workspace')).json()).workspace.assets[0].minor_value,100000100)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
 
 })
