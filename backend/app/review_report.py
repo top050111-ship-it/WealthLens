@@ -286,6 +286,8 @@ def evaluate(book, settings, today=None, last_saved_at=None):
             if amount >= b.target_krw and all(v is not None for v in items)
             else None
         )
+        if b.due <= today and all(v is not None for v in items):
+            projected = amount
         goals.append(
             {
                 "bucket_id": key,

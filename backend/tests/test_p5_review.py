@@ -297,3 +297,12 @@ def test_known_goal_shortfall_is_not_hidden_by_another_missing_goal_input():
     goal = rules(result)["goal"]
     assert goal["status"] == "needs_input" and goal["has_verified_signal"]
     assert result["signal_count"] >= 1
+
+
+def test_due_goal_uses_known_current_shortfall_without_requiring_future_savings():
+    b = book()
+    b.buckets[0].due = b.as_of
+    b.buckets[0].target_krw = 1000
+    goal = rules(evaluate(b, Settings(), today=b.as_of))["goal"]
+    assert goal["status"] == "evaluated" and goal["level"] == "주의"
+    assert goal["evidence"]["buckets"][0]["projected_krw"] == 600

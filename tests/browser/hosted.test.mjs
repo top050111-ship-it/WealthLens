@@ -351,7 +351,7 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   assert.equal(reviewExport.settings.settings.current_essential_monthly_krw,1000000)
   assert.equal(reviewExport.report.snapshots.latest_count,2)
   assert.equal(reviewExport.metadata.basis,'saved')
-  assert.ok(reviewExport.report.rules.some(r=>r.key==='protection'&&r.evidence.status==='needs_rule'))
+  assert.ok(reviewExport.report.rules.some((/** @type {{key:string,evidence:{status:string}}} */ r)=>r.key==='protection'&&r.evidence.status==='needs_rule'))
 
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
 
