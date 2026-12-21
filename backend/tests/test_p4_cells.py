@@ -333,3 +333,23 @@ def test_unlock_preserves_reserve_and_rent_is_split_from_total_return():
     assert r["totals"]["income_return"]["p50"] == 120
     assert r["distribution"][-1]["net_worth_nominal"]["p50"] == 1000
     assert r["withdrawal_sources"]["rental"]["p50"] == 120
+
+
+def test_locked_wrapper_income_does_not_escape_to_general_cash():
+    p = plan(
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0),
+            cell(
+                "pension",
+                wrapper="irp",
+                liquidity_lock="L2",
+                unlock_month=None,
+                income_yield_bps=1200,
+            ),
+        ],
+        flows=[{"month": 12, "essential_krw": 1}],
+    )
+    r = run_cells(p)
+    assert r["fully_funded_paths"] == 0
+    assert r["distribution"][-1]["pension_median_krw"] == 1000
+    assert r["distribution"][-1]["spendable_nominal"]["p50"] == 0

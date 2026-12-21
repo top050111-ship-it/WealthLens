@@ -312,9 +312,10 @@ def run_cells(plan, active=lambda: True):
                 if c.monthly_income_krw is not None
                 else before[:, i] * (c.income_yield_bps or 0) / 120000,
             )
-            balances[:, i] -= income
-            balances[:, cash] += income
-            basis[:, cash] += income
+            if c.wrapper == "general":
+                balances[:, i] -= income
+                balances[:, cash] += income
+                basis[:, cash] += income
             totals["income_return"] += income
             if c.asset_class in PROPERTY:
                 sources["rental"] += income
@@ -331,8 +332,9 @@ def run_cells(plan, active=lambda: True):
                     transfer(i, j, month)
                 matured.add(i)
             elif event.kind == "interest":
-                balances[:, cash] += event.interest_krw
-                basis[:, cash] += event.interest_krw
+                target = cash if plan.cells[i].wrapper == "general" else i
+                balances[:, target] += event.interest_krw
+                basis[:, target] += event.interest_krw
                 totals["income_return"] += event.interest_krw
             elif event.kind == "maturity":
                 interest = (
