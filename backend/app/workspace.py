@@ -81,11 +81,22 @@ def archive_document(db, owner, row):
 
 
 def purge_expired_history(db):
-    db.execute("""WITH removed AS (
-      DELETE FROM wealthlens.workspace_history WHERE archived_at < now() - %s RETURNING owner_id
+    db.execute(
+        """WITH locked AS MATERIALIZED (
+      SELECT owner_id FROM wealthlens.workspaces WHERE owner_id IN (
+        SELECT owner_id FROM wealthlens.workspace_history WHERE archived_at<now()-%s)
+      ORDER BY owner_id FOR UPDATE
+    ), removed AS (
+      DELETE FROM wealthlens.workspace_history h USING locked l
+      WHERE h.owner_id=l.owner_id AND h.archived_at<now()-%s RETURNING h.owner_id
     ), counts AS (SELECT owner_id,count(*) n FROM removed GROUP BY owner_id)
     UPDATE wealthlens.workspaces w SET history_pruned_count=w.history_pruned_count+c.n, history_pruned_at=now()
-    FROM counts c WHERE w.owner_id=c.owner_id""", (timedelta(days=HISTORY_RETENTION_DAYS),))
+    FROM counts c WHERE w.owner_id=c.owner_id""",
+        (
+            timedelta(days=HISTORY_RETENTION_DAYS),
+            timedelta(days=HISTORY_RETENTION_DAYS),
+        ),
+    )
 
 
 @router.get("/workspace/analysis")

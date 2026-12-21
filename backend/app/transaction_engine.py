@@ -60,9 +60,17 @@ def _replay(plan, book):
     if set(balances) - set(debts):
         raise TransactionError("초기 부채 참조를 확인하세요.")
     marks = {m.asset_id: m for m in plan.marks}
-    if set(marks) - set(positions):
+    if set(marks) - (set(positions) | set(cash)):
         raise TransactionError("평가 단가의 대상 포지션을 확인하세요.")
+    journals = {j.id for j in book.journal}
+    if any(
+        set(t.journal_ids) - journals or len(t.journal_ids) != len(set(t.journal_ids))
+        for t in [*plan.positions, *plan.trades]
+    ):
+        raise TransactionError("연결 저널은 현재 장부의 중복 없는 저널 ID여야 합니다.")
     for key, mark in marks.items():
+        if key in cash and mark.unit_price != 1:
+            raise TransactionError("현금 평가는 통화1단위 기준으로 환율만 지정하세요.")
         if (assets[key].currency == "USD") != (mark.quote is not None):
             raise TransactionError("평가 단가의 통화·환율을 확인하세요.")
     invalidated = set()
@@ -305,6 +313,9 @@ def _replay(plan, book):
                 "asset_id": str(key),
                 "quantity": str(p["quantity"]),
                 "cost_basis_krw": basis,
+                "average_cost_krw": str(p["basis"] / p["quantity"])
+                if p["basis"] is not None and p["quantity"] > 0
+                else None,
                 "basis_status": "average_cost_recorded"
                 if basis is not None
                 else "cost_basis_missing",

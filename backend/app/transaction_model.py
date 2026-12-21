@@ -46,6 +46,7 @@ class FxQuote(Quote):
 
 class OpeningPosition(Input):
     asset_id: UUID
+    journal_ids: list[UUID] = Field(default_factory=list, max_length=20)
     quantity: Quantity
     cost_basis_krw: Money | None = None
 
@@ -69,6 +70,7 @@ class Mark(Input):
 
 class Trade(Input):
     id: UUID
+    journal_ids: list[UUID] = Field(default_factory=list, max_length=20)
     kind: Kind
     account_id: UUID
     cash_asset_id: UUID

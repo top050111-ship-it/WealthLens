@@ -103,7 +103,25 @@ def compile_saved(data: CompileRequest, owner: Owner, cfg: Config):
         revision,
     ):
         raise HTTPException(409, "원본 입력 변경됨. 리비전을 다시 읽으세요.")
-    return {"plan": compile_plan(data, source[1], source[0], p)}
+    plan = compile_plan(data, source[1], source[0], p)
+    with cfg.connect() as db:
+        transaction = db.execute(
+            "SELECT result FROM wealthlens.transaction_books WHERE owner_id=%s",
+            (owner,),
+        ).fetchone()
+    applied = transaction["result"].get("last_applied") if transaction else None
+    if (
+        applied
+        and applied.get("workspace_revision") == str(source[3])
+        and applied.get("cost_basis_to_p4")
+    ):
+        plan.provenance.source_snapshot["transaction_cost_source"] = applied
+        plan.provenance.notes.append(
+            "거래 원가 반영 버전 "
+            + applied["transaction_revision"]
+            + " · 과거 소득 자동 가산 없음"
+        )
+    return {"plan": plan}
 
 
 def compile_plan(request, book, household, spending, rules=None):

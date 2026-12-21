@@ -38,3 +38,10 @@ test('P5 reports and settings reject malformed nested responses before display',
  expect(validResponse('/review/settings','GET',{revision:null,settings:{security_ids:null}})).toBe(false)
  expect(validResponse('/snapshots','GET',{entries:[null],latest_count:1,max_entries:120,suggestion:'확인',empty_reason:null})).toBe(false)
 })
+
+test('transaction contracts reject malformed opening and history data before rendering',()=>{
+ expect(validResponse('/transactions','GET',{revision:null,ledger_revision:'l',plan:{version:1,trades:[null]},result:null})).toBe(false)
+ expect(validResponse('/transactions/preview','POST',{plan:{version:1},result:{positions:[null]},digest:'a'})).toBe(false)
+ expect(validResponse('/transactions/options','GET',{ledger_revision:'l',workspace:blank(),cash_asset_ids:[null],tax_slots:[]})).toBe(false)
+ expect(validResponse('/transactions/assets/a','GET',{asset:null,trades:[],journals:[],note:'합성'})).toBe(false)
+})

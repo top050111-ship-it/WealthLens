@@ -353,6 +353,30 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   assert.equal(reviewExport.metadata.basis,'saved')
   assert.ok(reviewExport.report.rules.some((/** @type {{key:string,evidence:{status:string}}} */ r)=>r.key==='protection'&&r.evidence.status==='needs_rule'))
 
+  // P6: real UI deposit, preview, explicit valuation reconciliation, and saved draft reset.
+  await button('거래·원가').click()
+  await page.getByRole('heading',{name:'거래·보유 수량·원가'}).waitFor()
+  await page.getByLabel('초기일',{exact:true}).waitFor()
+  await page.getByLabel('거래 유형',{exact:true}).selectOption('deposit')
+  await page.getByLabel('거래 현금 계좌·통화').selectOption({label:'합성 현금 · KRW'})
+  await page.getByLabel('거래 금액 / 원금',{exact:true}).fill('100')
+  await button('거래 초안에 반영').click()
+  await page.getByLabel('초기일 직전 수량·현금·부채를 확인했습니다.').check()
+  await page.getByLabel('장부 평가액 반영 기준').selectOption('transactions')
+  const txPreview=page.waitForResponse(r=>r.url().endsWith('/api/v1/transactions/preview'))
+  await button('거래 변경 미리보기').click()
+  const txPreviewResponse=await txPreview
+  assert.equal(txPreviewResponse.status(),200,await txPreviewResponse.text())
+  const txCommitted=page.waitForResponse(r=>r.url().endsWith('/api/v1/transactions/commit'))
+  await button('미리보기한 변경 확정·백업').click()
+  const txResponse=await txCommitted
+  assert.equal(txResponse.status(),200,await txResponse.text())
+  const txData=await txResponse.json()
+  assert.equal(txData.ledger_applied,true)
+  await page.getByRole('heading',{name:'확정 저장본 계산 결과'}).waitFor()
+  const txLedger=await (await page.request.get(origin+'/api/v1/workspace')).json()
+  assert.equal(txLedger.workspace.assets[0].minor_value,100000100)
+  assert.equal(txLedger.workspace.assets[0].cost_basis_krw,100000100)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
 
 })
