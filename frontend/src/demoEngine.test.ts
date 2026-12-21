@@ -46,3 +46,17 @@ test('wrapper changes affect spendable capital and profile reset creates indepen
  const fresh=createDemoProfile();expect(fresh.assets[1].wrapper).toBe('general')
  p.buckets[0].target_krw=1;expect(fresh.buckets[0].target_krw).toBe(15000000)
 })
+
+test('either spouse loss applies the stated survivor factor; a single household stays full',()=>{
+ const p=createDemoProfile();p.spouse_end_age=60
+ expect(calculateDemo(p).rows.find(r=>r.age===63)?.spending_krw).toBe(25200000)
+ p.spouse_enabled=false
+ expect(calculateDemo(p).rows.find(r=>r.age===63)?.spending_krw).toBe(36000000)
+ p.spouse_enabled=true;p.spouse_end_age=95;p.end_age=60
+ expect(calculateDemo(p).rows.find(r=>r.age===63)?.spending_krw).toBe(25200000)
+})
+test('restricted pension cash is excluded from emergency coverage',()=>{
+ const p=createDemoProfile();p.assets.find(a=>a.asset_class==='cash')!.wrapper='pension'
+ expect(calculateDemo(p).emergency_krw).toBe(0)
+ expect(calculateDemo(p).emergency_months).toBe(0)
+})

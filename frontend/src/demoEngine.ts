@@ -30,7 +30,7 @@ export function calculateDemo(input:DemoProfile){
   const privateIncome=selfAlive&&a>=p.private_start_age&&a<p.private_end_age?Math.min(pension,p.private_monthly_krw*12):0
   pension=safe(pension-privateIncome)
   const work=selfAlive?(!retired?p.current_income_monthly_krw*12:a<p.post_work_end_age?p.post_work_monthly_krw*12:0):0
-  const income=safe(work+publicIncome+spousePublic+privateIncome),scale=selfAlive?1:spouseAlive?0.7:0
+  const income=safe(work+publicIncome+spousePublic+privateIncome),scale=p.spouse_enabled?(selfAlive&&spouseAlive?1:selfAlive||spouseAlive?0.7:0):(selfAlive?1:0)
   const spending=safe(Math.round((retired?p.retirement_spending_monthly_krw:p.current_spending_monthly_krw)*12*scale)+(a>=80&&(selfAlive||spouseAlive)?p.health_extra_monthly_krw*12:0)),care=selfAlive&&a===p.care_age?p.care_once_krw:0,needed=Math.max(0,spending+care-income)
   const withdrawal=Math.min(spendable,needed),shortfall=safe(needed-withdrawal)
   spendable=safe(spendable-withdrawal)
@@ -41,7 +41,7 @@ export function calculateDemo(input:DemoProfile){
   if([net,spendable,pension,debt,income,spending+care,shortfall].some(v=>!Number.isSafeInteger(Math.round(v*nominalFactor))))throw Error('합성 명목 계산의 정확한 정수 상한을 확인하세요.')
   rows.push({year:y,age:a,spouse_age:p.spouse_enabled?sa:null,retired,bridge:retired&&((selfAlive&&a<p.public_start_age)||(spouseAlive&&sa<p.spouse_public_start_age)),work_krw:work,public_krw:publicIncome,spouse_public_krw:spousePublic,private_krw:privateIncome,income_krw:income,spending_krw:spending,care_krw:care,withdrawal_krw:withdrawal,shortfall_krw:shortfall,spendable_krw:spendable,pension_remaining_krw:pension,debt_remaining_krw:debt,net_worth_krw:net,nominal_factor:nominalFactor})
  }
- const emergency=p.assets.filter(a=>a.asset_class==='cash'&&p.buckets.some(b=>b.id===a.bucket_id&&b.purpose==='emergency')).reduce((n,a)=>n+a.value_krw,0)
+ const emergency=p.assets.filter(a=>a.asset_class==='cash'&&a.wrapper==='general'&&p.buckets.some(b=>b.id===a.bucket_id&&b.purpose==='emergency')).reduce((n,a)=>n+a.value_krw,0)
  const assets=p.assets.reduce((n,a)=>n+a.value_krw,0)
  return {age,assets_krw:assets,net_worth_krw:assets-p.debt_krw,financial_krw:financial,home_krw:home,pension_krw:initialPension,emergency_krw:emergency,emergency_months:p.current_essential_monthly_krw?emergency/p.current_essential_monthly_krw:null,rows,shortfall_total_krw:rows.reduce((n,r)=>safe(n+r.shortfall_krw),0),first_shortfall_age:rows.find(r=>r.shortfall_krw>0)?.age??null,first_public_year:rows.find(r=>r.public_krw>0)?.year??null,bridge_years:rows.filter(r=>r.bridge).length,monthly_net_krw:p.current_income_monthly_krw-p.current_spending_monthly_krw}
 }
