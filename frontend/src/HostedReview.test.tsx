@@ -28,3 +28,15 @@ test('theme entry keeps comma-separated input and malformed advanced JSON cannot
  expect(screen.getByRole('alert').textContent).toContain('고급 입력 JSON')
  expect((screen.getByRole('button',{name:'점검 설정 저장·재평가'}) as HTMLButtonElement).disabled).toBe(true)
 })
+
+test('reactivation refreshes stored financial results while preserving an unsaved settings draft',async()=>{
+ let reads=0
+ vi.mocked(api).mockImplementation(async url=>url==='/review/report'?{...report,summary:{...report.summary,net_worth_krw:++reads===1?100:200}}:{revision:'settings',settings})
+ const view=render(<HostedReview active={true}/>);await screen.findByLabelText('현재 월 필수지출 (원)')
+ fireEvent.change(screen.getByLabelText('현재 월 필수지출 (원)'),{target:{value:'321'}})
+ view.rerender(<HostedReview active={false}/>)
+ view.rerender(<HostedReview active={true}/>)
+ await waitFor(()=>expect(screen.getByText(/순자산 200원/)).toBeTruthy())
+ expect((screen.getByLabelText('현재 월 필수지출 (원)') as HTMLInputElement).value).toBe('321')
+ expect(vi.mocked(api).mock.calls.filter(([url])=>url==='/review/settings')).toHaveLength(1)
+})

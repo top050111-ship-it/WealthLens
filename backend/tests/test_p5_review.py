@@ -82,6 +82,10 @@ def test_same_security_and_themes_aggregate_across_accounts_at_exact_threshold()
     )
     assert r["theme"]["evidence"]["holdings"][0]["numerator_krw"] == 200
     s.single_warn_bps = 2499
+    complete = evaluate(b, s, today=b.as_of, settings_revision="synthetic-settings")
+    assert complete["summary"]["concentration_applicable"] is True
+    assert complete["summary"]["concentrated"][0]["numerator_krw"] == 200
+    assert complete["summary"]["concentrated"][0]["ratio"] == item["ratio"]
     assert rules(evaluate(b, s, today=b.as_of))["security"]["level"] == "주의"
     s.single_check_bps = 2499
     assert rules(evaluate(b, s, today=b.as_of))["security"]["level"] == "점검 필요"

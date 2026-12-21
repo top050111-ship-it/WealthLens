@@ -101,9 +101,11 @@ def save_settings(data: Update, owner: Owner, cfg: Config):
     return row
 
 
-def evaluate(book, settings, today=None, last_saved_at=None):
+def evaluate(book, settings, today=None, last_saved_at=None, settings_revision=None):
     today = today or date.today()
-    measured = measure(book, "current")
+    measured = measure(
+        book, "current", settings.model_dump(mode="json"), settings_revision
+    )
     summary = measured["summary"]
     net = summary["net_worth_krw"]
     values = {str(a.id): a.value_krw() for a in book.assets}
