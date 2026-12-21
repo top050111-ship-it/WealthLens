@@ -57,9 +57,9 @@ test('transaction pagination keeps every record accessible after the first 200',
  mock();const original=vi.mocked(api).getMockImplementation()!
  vi.mocked(api).mockImplementation(async(url,method,data)=>{const value=await original(url,method,data);if(url==='/transactions'){const state=value as {plan:unknown};state.plan={version:1,opening_date:'2026-01-01',as_of:'2026-12-20',cash:[{cash_asset_id:'cash',balance_minor:600}],positions:[],marks:[],liability_balances:{},opening_balances_confirmed:true,allow_backdated_gaps:false,valuation_choice:'manual',trades:Array.from({length:201},(_,i)=>({id:String(i),kind:'deposit',account_id:'account',cash_asset_id:'cash',asset_id:null,liability_id:null,to_cash_asset_id:null,traded_on:'2026-02-01',quantity:null,unit_price:null,amount_minor:i+1,currency:'KRW',fee_minor:0,tax_minor:0,interest_minor:0,memo:null,source:'manual',voided:false,journal_ids:[],quote:null}))}}return value})
  render(<HostedTransactions active/>);await screen.findByLabelText('초기일')
- expect(screen.getAllByRole('button',{name:'수정',exact:true})).toHaveLength(200)
+ expect(screen.getAllByRole('button',{name:'수정'})).toHaveLength(200)
  fireEvent.click(screen.getByRole('button',{name:'다음 거래 페이지'}))
- expect(screen.getAllByRole('button',{name:'수정',exact:true})).toHaveLength(1)
- fireEvent.click(screen.getByRole('button',{name:'수정',exact:true}))
+ expect(screen.getAllByRole('button',{name:'수정'})).toHaveLength(1)
+ fireEvent.click(screen.getByRole('button',{name:'수정'}))
  expect((screen.getByLabelText('거래 금액 / 원금') as HTMLInputElement).value).toBe('201')
 })

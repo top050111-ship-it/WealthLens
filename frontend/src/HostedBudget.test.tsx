@@ -67,12 +67,12 @@ test('known zero income is manually editable while expense amounts stay positive
 })
 test('actual pagination exposes and edits records after the first 200',async()=>{
  mock();const original=vi.mocked(api).getMockImplementation()!
- vi.mocked(api).mockImplementation(async(url,method,data)=>{const value=await original(url,method,data);if(url==='/budgets'){const state=value as {plan:typeof plan&{actuals:unknown[]}};state.plan.actuals=Array.from({length:201},(_,i)=>({id:String(i),day:'2026-11-01',flow:'expense',category_id:'category',amount_krw:i+1,transaction_id:null,bucket_id:null,memo:'합성기록'+(i+1),source:'manual'}))}return value})
+ vi.mocked(api).mockImplementation(async(url,method,data)=>{const value=await original(url,method,data);if(url==='/budgets'){const state=value as {plan:{actuals:unknown[]}};state.plan.actuals=Array.from({length:201},(_,i)=>({id:String(i),day:'2026-11-01',flow:'expense',category_id:'category',amount_krw:i+1,transaction_id:null,bucket_id:null,memo:'합성기록'+(i+1),source:'manual'}))}return value})
  render(<HostedBudget active/>);await screen.findByLabelText('예산·실제 기준 월')
  fireEvent.change(screen.getByLabelText('예산·실제 기준 월'),{target:{value:'2026-11'}})
  expect(screen.queryByText(/합성기록201/)).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'다음 실제 페이지'}))
  expect(screen.getByText(/합성기록201/)).toBeTruthy()
- fireEvent.click(screen.getByRole('button',{name:'실제 기록 수정',exact:true}))
+ fireEvent.click(screen.getByRole('button',{name:'실제 기록 수정'}))
  expect((screen.getByLabelText('실제 금액 (KRW 원)') as HTMLInputElement).value).toBe('201')
 })
