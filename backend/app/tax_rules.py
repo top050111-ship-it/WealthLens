@@ -127,6 +127,10 @@ def read_catalog():
     filename = os.environ.get("WEALTHLENS_TAX_CATALOG")
     if not filename:
         return {"status": "missing_catalog", "rules": [], "rejected": 0, "warnings": [], "proposals": read_proposals()}
+    return catalog_file(filename)
+
+
+def catalog_file(filename):
     try:
         stat = Path(filename).stat()
     except OSError:
@@ -179,6 +183,23 @@ def cached_catalog(filename, modified, size, today):
 
 def read_rules():
     return read_catalog()["rules"]
+
+
+def tax_review_catalog():
+    """Only the review endpoints can opt into a disposable synthetic fixture."""
+    filename = os.environ.get("WEALTHLENS_SYNTHETIC_TAX_CATALOG")
+    if os.environ.get("WEALTHLENS_TEST_ONLY") != "1" or not filename:
+        return read_catalog(), False
+    catalog = catalog_file(filename)
+    rules = catalog["rules"]
+    if catalog["rejected"] or not rules or any(
+        not isinstance(rule, (IsaRule, PensionRule))
+        or not rule.id.startswith("synthetic-")
+        or rule.version != "test"
+        for rule in rules
+    ):
+        raise HTTPException(503, "합성 세제 규칙 파일이 유효하지 않습니다.")
+    return catalog, True
 
 
 class IsaAssessment(Input):
@@ -270,9 +291,9 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
 
 @router.get("/rules")
 def available_rules(_owner: Owner):
-    catalog = read_catalog()
+    catalog, synthetic = tax_review_catalog()
     active = [rule for rule in catalog["rules"] if rule.verified_at <= date.today()]
-    return {"status": catalog["status"], "years": sorted({rule.year for rule in active}), "rejected_count": catalog["rejected"],
+    return {"status": catalog["status"], "synthetic": synthetic, "years": sorted({rule.year for rule in active}), "rejected_count": catalog["rejected"],
             "warnings": catalog["warnings"],
             "rules": [{"kind": rule.kind, "year": rule.year, "version": rule.version,
                        "effective_from": rule.effective_from.isoformat(), "effective_to": rule.effective_to.isoformat()} for rule in active],
@@ -281,8 +302,11 @@ def available_rules(_owner: Owner):
 
 @router.post("/evaluate")
 def assess(data: Annotated[IsaAssessment | PensionAssessment, Field(discriminator="kind")], _owner: Owner, cfg: Config):
-    catalog = read_catalog()
-    return evaluate(data, catalog["rules"], catalog["status"])
+    catalog, synthetic = tax_review_catalog()
+    result = evaluate(data, catalog["rules"], catalog["status"])
+    if synthetic and "rule" in result:
+        result["rule"] = {key: result["rule"][key] for key in ("id", "version", "year")}
+    return {**result, "synthetic": synthetic}
 
 
 def retirement_parameters(policy: str, year: int, *, freeze_current=False, rules=None):
