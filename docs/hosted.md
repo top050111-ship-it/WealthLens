@@ -106,4 +106,4 @@ FastAPI와 같은 설정을 사용해 별도 프로세스에서 `uv run --locked
 
 ## 별도 보안 실험 (기본 비활성)
 
-운영용 전환을 준비하는 별도 장부 [RLS 실험](ledger-rls-pilot.md)과 [AES-256-GCM 장부·이력 암호화 전환 절차](operations/ledger-encryption.md)를 폐기 가능한 합성 DB에서만 시험한다. 기본 호스팅 설정과 기존 무료 시험판에는 적용되지 않는다. 두 기능은 제한된 범위의 개선이며 [실제 정보 처리 전 추가 검증 조건](production-security-gates.md)이 남아 있다.
+운영용 전환을 준비하는 별도 장부 [RLS 실험](ledger-rls-pilot.md)과 [AES-256-GCM 장부·이력 암호화 전환 절차](operations/ledger-encryption.md)를 폐기 가능한 합성 DB에서만 시험한다. 기본 호스팅 설정과 기존 무료 시험판에는 적용되지 않는다. 별도 [소득·지출 및 점검 설정 암호화](operations/plans-encryption.md)도 별도 키로 시험한다. 이 기능들은 제한된 범위의 개선이며 [실제 정보 처리 전 추가 검증 조건](production-security-gates.md)이 남아 있다.

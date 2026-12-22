@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field as dataclass_field
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
@@ -16,6 +16,10 @@ from psycopg.types.json import Jsonb
 MARKER = "_wealthlens_ledger_ciphertext"
 TABLE = "workspaces"
 HISTORY = "workspace_history"
+INCOME = "income_plans"
+SPENDING = "spending_plans"
+REVIEW = "review_settings"
+PLAN_FIELDS = {INCOME: "document", SPENDING: "document", REVIEW: "settings"}
 KEY_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 
 
@@ -51,13 +55,13 @@ def decode(value):
 @dataclass(frozen=True)
 class LedgerCodec:
     active: str | None = None
-    keys: dict[str, bytes] = field(default_factory=dict, repr=False, hash=False)
+    keys: dict[str, bytes] = dataclass_field(default_factory=dict, repr=False, hash=False)
 
     @classmethod
-    def from_env(cls):
-        mode = os.environ.get("WEALTHLENS_LEDGER_ENCRYPTION", "off")
-        active = os.environ.get("WEALTHLENS_LEDGER_ACTIVE_KEY_ID")
-        raw = os.environ.get("WEALTHLENS_LEDGER_KEYS_JSON")
+    def from_env(cls, prefix="WEALTHLENS_LEDGER"):
+        mode = os.environ.get(f"{prefix}_ENCRYPTION", "off")
+        active = os.environ.get(f"{prefix}_ACTIVE_KEY_ID")
+        raw = os.environ.get(f"{prefix}_KEYS_JSON")
         if mode == "off" and active is None and raw is None:
             return cls()
         try:
@@ -138,22 +142,59 @@ def write_workspace(db, cfg, owner, document, previous=None, *, restore=False):
     return {**row, "document": document} if row else None
 
 
+def open_plan_row(cfg, owner, row, table):
+    if row is None:
+        return None
+    field = PLAN_FIELDS[table]
+    try:
+        return {**row, field: cfg.plans_codec.open(row[field], owner, row["revision"], table)}
+    except LedgerStorageError:
+        raise HTTPException(503, "저장된 재무 계획을 열 수 없습니다. 관리자에게 문의하세요.") from None
+
+
+def write_plan_row(db, cfg, owner, document, table, previous):
+    field = PLAN_FIELDS[table]
+    revision = uuid4()
+    sealed = Jsonb(cfg.plans_codec.seal(document, owner, revision, table))
+    if previous is None:
+        row = db.execute(
+            f"""INSERT INTO wealthlens.{table} (owner_id, revision, {field}) VALUES (%s,%s,%s)
+                ON CONFLICT(owner_id) DO NOTHING RETURNING revision, updated_at""",
+            (owner, revision, sealed),
+        ).fetchone()
+    else:
+        clock = "clock_timestamp()" if table == REVIEW else "now()"
+        row = db.execute(
+            f"""UPDATE wealthlens.{table} SET {field}=%s, revision=%s, updated_at={clock}
+                WHERE owner_id=%s AND revision=%s RETURNING revision, updated_at""",
+            (sealed, revision, owner, previous),
+        ).fetchone()
+    return {**row, field: document} if row else None
+
+
 def reencrypt_existing(cfg, *, allow_legacy=False):
-    """Offline maintenance. Requires a separately provisioned all-row maintenance role."""
-    codec = cfg.ledger_codec
+    return _rewrite(cfg, cfg.ledger_codec, {TABLE: "document", HISTORY: "document"}, allow_legacy=allow_legacy)
+
+
+def reencrypt_plans(cfg, *, allow_legacy=False):
+    return _rewrite(cfg, cfg.plans_codec, PLAN_FIELDS, allow_legacy=allow_legacy)
+
+
+def _rewrite(cfg, codec, fields, *, allow_legacy):
+    """Atomic offline maintenance. Table and field identifiers are internal allowlists."""
     if codec.active is None:
-        raise LedgerStorageError("Required encryption with an active ledger key must be configured.")
+        raise LedgerStorageError("Required encryption with an active key must be configured for this scope.")
     counts = {}
     with cfg.connect(maintenance=True) as db:
-        # Fail instead of applying a partial/no-op rewrite through account isolation policies.
         db.execute("SET LOCAL row_security=off")
-        db.execute("LOCK TABLE wealthlens.workspaces, wealthlens.workspace_history IN ACCESS EXCLUSIVE MODE")
-        for table in (TABLE, HISTORY):
+        tables = ", ".join(f"wealthlens.{table}" for table in fields)
+        db.execute(f"LOCK TABLE {tables} IN ACCESS EXCLUSIVE MODE")
+        for table, field in fields.items():
             extra = ", document_hash" if table == HISTORY else ""
-            rows = db.execute(f"SELECT owner_id, revision, document{extra} FROM wealthlens.{table}").fetchall()
+            rows = db.execute(f"SELECT owner_id, revision, {field}{extra} FROM wealthlens.{table}").fetchall()
             count = 0
             for row in rows:
-                owner, rev, old = row["owner_id"], row["revision"], row["document"]
+                owner, rev, old = row["owner_id"], row["revision"], row[field]
                 plain = codec.open(old, owner, rev, table, allow_legacy=allow_legacy)
                 if table == HISTORY and digest(old) != row["document_hash"]:
                     raise LedgerStorageError("Ledger archive digest mismatch.")
@@ -167,24 +208,27 @@ def reencrypt_existing(cfg, *, allow_legacy=False):
                     )
                 else:
                     db.execute(
-                        "UPDATE wealthlens.workspaces SET document=%s WHERE owner_id=%s AND revision=%s",
+                        f"UPDATE wealthlens.{table} SET {field}=%s WHERE owner_id=%s AND revision=%s",
                         (Jsonb(new), owner, rev),
                     )
                 count += 1
-            # Prevent accidental plaintext writes by older, downgraded, or misconfigured app processes.
-            # The shape guard is not a substitute for AEAD authentication at read time.
-            installed = db.execute(
-                """SELECT 1 FROM pg_constraint WHERE conname='ledger_ciphertext_only'
-                   AND conrelid=%s::regclass AND convalidated""", (f"wealthlens.{table}",),
-            ).fetchone()
-            if installed is None:
-                db.execute(f"""ALTER TABLE wealthlens.{table}
-                    ADD CONSTRAINT ledger_ciphertext_only CHECK ((
-                        document @> '{{"{MARKER}": 1}}'::jsonb
-                        AND jsonb_typeof(document->'key_id')='string'
-                        AND jsonb_typeof(document->'nonce')='string'
-                        AND jsonb_typeof(document->'ciphertext')='string'
-                        AND (document - ARRAY['{MARKER}', 'key_id', 'nonce', 'ciphertext']) = '{{}}'::jsonb
-                    ) IS TRUE)""")
+            _install_guard(db, table, field)
             counts[table] = count
     return counts
+
+
+def _install_guard(db, table, field):
+    # Reject accidental plaintext and extra fields; authenticity is verified in the app.
+    installed = db.execute(
+        """SELECT 1 FROM pg_constraint WHERE conname='ledger_ciphertext_only'
+           AND conrelid=%s::regclass AND convalidated""", (f"wealthlens.{table}",),
+    ).fetchone()
+    if installed is None:
+        db.execute(f"""ALTER TABLE wealthlens.{table}
+            ADD CONSTRAINT ledger_ciphertext_only CHECK ((
+                {field} @> '{{"{MARKER}": 1}}'::jsonb
+                AND jsonb_typeof({field}->'key_id')='string'
+                AND jsonb_typeof({field}->'nonce')='string'
+                AND jsonb_typeof({field}->'ciphertext')='string'
+                AND ({field} - ARRAY['{MARKER}', 'key_id', 'nonce', 'ciphertext']) = '{{}}'::jsonb
+            ) IS TRUE)""")

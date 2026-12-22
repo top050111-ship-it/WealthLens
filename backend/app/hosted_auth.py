@@ -12,6 +12,7 @@ from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, SecretStr, StringConstraints
 
+from .admin_mfa import AdminTotpInput, consume_admin_totp, mfa_required
 from .hosted_db import HostedConfig, hosted_config
 from .password_policy import BoundedPasswords, COMMON_PASSWORDS, normalize_password
 
@@ -287,7 +288,8 @@ def session(request: Request, owner: Owner, cfg: Config):
                          (owner, session_key(request, cfg))).fetchone()
     if not row:
         raise HTTPException(401, "로그인이 필요합니다.")
-    return {**row, "can_issue_invites": cfg.can_issue_invites(owner)}
+    is_admin = cfg.can_issue_invites(owner)
+    return {**row, "can_issue_invites": is_admin, "admin_totp_required": is_admin and mfa_required()}
 
 
 @router.post("/logout", status_code=204)
@@ -383,7 +385,7 @@ def lock_reauthenticated_account(db, cfg: HostedConfig, owner: UUID, request: Re
         raise HTTPException(401, "로그인이 필요합니다.")
 
 
-class InviteRequest(PasswordInput):
+class InviteRequest(PasswordInput, AdminTotpInput):
     email: EmailStr
 
 
@@ -399,6 +401,7 @@ def issue_admin_invitation(data: InviteRequest, request: Request, owner: Owner, 
     with cfg.connect() as db:
         lock_emails(db, email)
         lock_reauthenticated_account(db, cfg, owner, request, account)
+        consume_admin_totp(db, owner, data.totp)
         try:
             code, expires_at = _store_code(db, email, "invite")
         except ValueError:

@@ -7,9 +7,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, ValidationError, model_validator
-from psycopg.types.json import Jsonb
 
-from .ledger_storage import open_row
+from .ledger_storage import INCOME, SPENDING, open_plan_row, open_row, write_plan_row
 from .assumptions import AssumptionSet, default_set
 from .hosted_auth import Input, Owner, Config
 from .income_plan import IncomePlan
@@ -929,7 +928,7 @@ def source_rows(db, cfg, owner, lock=False):
         + suffix,
         (owner,),
     ).fetchone()
-    return income, open_row(cfg, owner, workspace)
+    return open_plan_row(cfg, owner, income, INCOME), open_row(cfg, owner, workspace)
 
 
 def parse_sources(rows):
@@ -990,6 +989,7 @@ def read(owner: Owner, cfg: Config):
             "SELECT revision,document FROM wealthlens.spending_plans WHERE owner_id=%s",
             (owner,),
         ).fetchone()
+    row = open_plan_row(cfg, owner, row, SPENDING)
     if not row:
         return {"revision": None, "plan": None}
     try:
@@ -1022,6 +1022,7 @@ def save(data: Update, owner: Owner, cfg: Config):
             "SELECT revision,document FROM wealthlens.spending_plans WHERE owner_id=%s FOR UPDATE",
             (owner,),
         ).fetchone()
+        existing = open_plan_row(cfg, owner, existing, SPENDING)
         if existing and (
             type(existing["document"].get("version")) is not int
             or existing["document"].get("version") != 1
@@ -1030,17 +1031,7 @@ def save(data: Update, owner: Owner, cfg: Config):
                 409, "지원하지 않는 지출 문서는 덮어쓸 수 없습니다. 원본을 보존하세요."
             )
         validate_spending_links(data.plan, source[0], source[1])
-        document = Jsonb(data.plan.model_dump(mode="json"))
-        if data.revision is None:
-            row = db.execute(
-                "INSERT INTO wealthlens.spending_plans(owner_id,document) VALUES(%s,%s) ON CONFLICT(owner_id) DO NOTHING RETURNING revision,document",
-                (owner, document),
-            ).fetchone()
-        else:
-            row = db.execute(
-                "UPDATE wealthlens.spending_plans SET document=%s,revision=gen_random_uuid(),updated_at=now() WHERE owner_id=%s AND revision=%s RETURNING revision,document",
-                (document, owner, data.revision),
-            ).fetchone()
+        row = write_plan_row(db, cfg, owner, data.plan.model_dump(mode="json"), SPENDING, data.revision)
     if not row:
         raise HTTPException(
             409, "지출 저장본이 변경됐습니다. 초안을 내보내고 다시 읽어 비교하세요."
@@ -1209,6 +1200,7 @@ def export(owner: Owner, cfg: Config):
             "SELECT revision,document FROM wealthlens.spending_plans WHERE owner_id=%s",
             (owner,),
         ).fetchone()
+    row = open_plan_row(cfg, owner, row, SPENDING)
     return {
         "revision": row["revision"] if row else None,
         "plan": row["document"] if row else None,

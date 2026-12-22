@@ -27,6 +27,7 @@ class HostedConfig:
     origin: str
     invite_admin_id: UUID | None = None
     ledger_codec: LedgerCodec = field(default_factory=LedgerCodec, repr=False)
+    plans_codec: LedgerCodec = field(default_factory=LedgerCodec, repr=False)
 
     def can_issue_invites(self, owner_id: UUID) -> bool:
         return self.invite_admin_id is not None and self.invite_admin_id == owner_id
@@ -77,9 +78,12 @@ def hosted_config() -> HostedConfig | None:
         admin_id = None  # Missing/malformed configuration never grants a role.
     try:
         ledger_codec = LedgerCodec.from_env()
+        plans_codec = LedgerCodec.from_env("WEALTHLENS_PLANS")
+        if set(ledger_codec.keys.values()) & set(plans_codec.keys.values()):
+            raise LedgerConfigError("Encryption scopes must use distinct keys.")
     except LedgerConfigError:
         return None  # Reject the hosted configuration; never silently fall back to plaintext.
-    return HostedConfig(dsn, origin, admin_id, ledger_codec)
+    return HostedConfig(dsn, origin, admin_id, ledger_codec, plans_codec)
 
 
 def validate_dsn(dsn: str):

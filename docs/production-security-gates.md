@@ -11,10 +11,10 @@ This is a staged engineering path, **not a production feature activation or cert
 
 | Data | Required further review before real-data use |
 | --- | --- |
-| `income_plans`, `spending_plans` | Household income, spending and scenario records |
+| `income_plans`, `spending_plans`, `review_settings` | Separate opt-in encryption scope; key setup and deployed integration still require staging rehearsal |
 | `transaction_books`, `transaction_history` | Contributions, trades, resulting balances and before/after records |
 | `budget_books`, `budget_history` | Spending amounts and categories |
-| `monthly_snapshots`, `forecasts`, `review_settings` | Derived net worth, projected scenarios and user assumptions |
+| `monthly_snapshots`, `forecasts` | Derived net worth, projected scenarios and user assumptions remain outside encryption scope |
 | `shares`, `share_recipients` | Frozen projections, ACLs, expiry and revocation; recipient-specific scope |
 | `accounts`, `sessions`, access/recovery/email-change codes and audit | Identity, token lifecycle, access control, retention and redacted logs |
 | `vaults` | Existing browser-encrypted plan/portfolio with its separate key and recovery semantics |
@@ -24,7 +24,7 @@ Do not store real values in the synthetic-only environment merely because the ma
 ## Release gates
 
 1. Review authorization/data-flow inventory and reconcile restricted owner-route, share, identity, worker and maintenance roles. Prove cross-tenant reads, writes, deletes, export and restore fail for the wrong account and for absent tenant context; also prove session/transaction reset and legitimate sharing.
-2. Dry-run encryption/backfill/rotation and key recovery on an isolated synthetic DB with representative ledger histories. Stop all old writers before cutover; keep a recoverable encrypted backup, verify counts and readability, and use a reviewed maintenance role. Do not print keys, plaintext or personal metadata in diagnostics or commit them to Git.
+2. Dry-run encryption/backfill/rotation and key recovery on an isolated synthetic DB with representative ledger histories. The [synthetic encrypted backup and restore drill](SYNTHETIC_BACKUP_DRILL.md) is available for this preparation; it does not configure production backups. Stop all old writers before cutover; keep a recoverable encrypted backup, verify counts and readability, and use a reviewed maintenance role. Do not print keys, plaintext or personal metadata in diagnostics or commit them to Git.
 3. Deploy a separate staging instance and DB with distinct secrets, least privilege and closed invite registration. Independently verify production configuration, backups/restores, rate limits, monitoring, log redaction, email verification, incident response and supported deletion. Use synthetic testing only.
 4. Review privacy handling, providers/regions, retention and user notices with qualified advice; evaluate financial regulation before any brokerage aggregation, order execution or advisory feature. Obtain independent security testing before admitting real data.
 

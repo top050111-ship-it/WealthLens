@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
-from .ledger_storage import open_row
+from .ledger_storage import REVIEW, open_plan_row, open_row
 from .hosted_auth import Input, Owner, Config, verify_account_password
 from .workspace import read_document, RawWorkspace
 from .ledger import ledger_summary
@@ -184,6 +184,7 @@ def create(data: CreateSnapshot, owner: Owner, cfg: Config):
             "SELECT revision,settings FROM wealthlens.review_settings WHERE owner_id=%s",
             (owner,),
         ).fetchone()
+        policy = open_plan_row(cfg, owner, policy, REVIEW)
         return db.execute(
             "INSERT INTO wealthlens.monthly_snapshots(owner_id,month_end,ledger_revision,supersedes,report) VALUES(%s,%s,%s,%s,%s) RETURNING *",
             (

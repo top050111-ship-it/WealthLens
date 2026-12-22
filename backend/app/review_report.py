@@ -10,8 +10,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, model_validator
-from psycopg.types.json import Jsonb
-from .ledger_storage import open_row
+from .ledger_storage import REVIEW, open_plan_row, open_row, write_plan_row
 from .hosted_auth import Input, Owner, Config, verify_account_password
 from .workspace import RawWorkspace
 from .ledger_versions import read_document
@@ -78,7 +77,7 @@ def get_settings(owner: Owner, cfg: Config):
             "SELECT revision,settings,updated_at FROM wealthlens.review_settings WHERE owner_id=%s",
             (owner,),
         ).fetchone()
-    return row or {
+    return open_plan_row(cfg, owner, row, REVIEW) or {
         "revision": None,
         "settings": Settings().model_dump(mode="json"),
         "updated_at": None,
@@ -91,16 +90,11 @@ def save_settings(data: Update, owner: Owner, cfg: Config):
         db.execute(
             "SELECT id FROM wealthlens.accounts WHERE id=%s FOR UPDATE", (owner,)
         )
-        if data.revision is None:
-            row = db.execute(
-                "INSERT INTO wealthlens.review_settings(owner_id,settings) VALUES(%s,%s) ON CONFLICT(owner_id) DO NOTHING RETURNING revision,settings,updated_at",
-                (owner, Jsonb(data.settings.model_dump(mode="json"))),
-            ).fetchone()
-        else:
-            row = db.execute(
-                "UPDATE wealthlens.review_settings SET revision=gen_random_uuid(),updated_at=clock_timestamp(),settings=%s WHERE owner_id=%s AND revision=%s RETURNING revision,settings,updated_at",
-                (Jsonb(data.settings.model_dump(mode="json")), owner, data.revision),
-            ).fetchone()
+        existing = db.execute(
+            "SELECT revision,settings FROM wealthlens.review_settings WHERE owner_id=%s FOR UPDATE", (owner,),
+        ).fetchone()
+        open_plan_row(cfg, owner, existing, REVIEW)
+        row = write_plan_row(db, cfg, owner, data.settings.model_dump(mode="json"), REVIEW, data.revision)
         if not row:
             raise HTTPException(409, "점검 설정이 바뀌었습니다. 다시 읽으세요.")
     return row
@@ -483,6 +477,7 @@ def report(owner: Owner, cfg: Config):
         ).fetchone()
     if not row:
         raise HTTPException(404, "저장 장부가 없습니다. 먼저 장부를 저장하세요.")
+    settings = open_plan_row(cfg, owner, settings, REVIEW)
     checked_settings = Settings.model_validate(settings["settings"]) if settings else Settings()
     expense = None
     if checked_settings.current_expense_source == "budget":

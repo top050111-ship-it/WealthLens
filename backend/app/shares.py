@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, SecretStr, model_validator
 from psycopg.types.json import Jsonb
-from .ledger_storage import open_row
+from .ledger_storage import REVIEW, open_plan_row, open_row
 from .hosted_auth import Input, Owner, Config, normalized_email, verify_account_password
 from .workspace import RawWorkspace
 from .transactions import canonical
@@ -62,6 +62,7 @@ def source_rows(db, cfg, owner, lock=False):
     if rows[0] is None:
         raise HTTPException(404, "먼저 공유할 장부를 저장하세요.")
     rows[0] = open_row(cfg, owner, rows[0])
+    rows[1] = open_plan_row(cfg, owner, rows[1], REVIEW)
     return rows
 
 

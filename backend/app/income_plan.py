@@ -7,9 +7,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, model_validator, ValidationError
-from psycopg.types.json import Jsonb
 
-from .ledger_storage import open_row
+from .ledger_storage import INCOME, open_plan_row, open_row, write_plan_row
 from .hosted_auth import Config, Input, Owner
 from .ledger import Money, BasisPoints, round_won
 from .tax_rules import retirement_parameters, read_rules
@@ -827,6 +826,7 @@ def read(owner: Owner, cfg: Config):
             "SELECT revision, document FROM wealthlens.income_plans WHERE owner_id=%s",
             (owner,),
         ).fetchone()
+    row = open_plan_row(cfg, owner, row, INCOME)
     if not row:
         return {"revision": None, "plan": None}
     try:
@@ -858,6 +858,7 @@ def save(data: Update, owner: Owner, cfg: Config):
             "SELECT revision,document FROM wealthlens.income_plans WHERE owner_id=%s FOR UPDATE",
             (owner,),
         ).fetchone()
+        existing = open_plan_row(cfg, owner, existing, INCOME)
         if existing and (
             type(existing["document"].get("version")) is not int
             or existing["document"].get("version") != 1
@@ -874,17 +875,7 @@ def save(data: Update, owner: Owner, cfg: Config):
         from .workspace import with_summary
 
         validate_links(data.plan, with_summary(open_row(cfg, owner, current))["workspace"])
-        document = Jsonb(data.plan.model_dump(mode="json"))
-        if data.revision is None:
-            row = db.execute(
-                "INSERT INTO wealthlens.income_plans(owner_id,document) VALUES (%s,%s) ON CONFLICT(owner_id) DO NOTHING RETURNING revision,document",
-                (owner, document),
-            ).fetchone()
-        else:
-            row = db.execute(
-                "UPDATE wealthlens.income_plans SET document=%s,revision=gen_random_uuid(),updated_at=now() WHERE owner_id=%s AND revision=%s RETURNING revision,document",
-                (document, owner, data.revision),
-            ).fetchone()
+        row = write_plan_row(db, cfg, owner, data.plan.model_dump(mode="json"), INCOME, data.revision)
     if not row:
         raise HTTPException(
             409, "소득원 계획이 변경됐습니다. 초안을 내보낸 뒤 다시 읽어 비교하세요."
@@ -899,6 +890,7 @@ def export(owner: Owner, cfg: Config):
             "SELECT revision,document FROM wealthlens.income_plans WHERE owner_id=%s",
             (owner,),
         ).fetchone()
+    row = open_plan_row(cfg, owner, row, INCOME)
     saved = (
         {"revision": row["revision"], "plan": row["document"]}
         if row

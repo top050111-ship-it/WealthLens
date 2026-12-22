@@ -514,7 +514,7 @@ def test_future_spending_version_is_exportable_but_cannot_be_overwritten(
     original = {"version": 2, "opaque": {"synthetic": "preserve exactly"}}
     with hosted_database.connect() as db:
         db.execute(
-            "UPDATE wealthlens.spending_plans SET document=%s", (Jsonb(original),)
+            "UPDATE wealthlens.spending_plans SET document=%s", (Jsonb(hosted_database.plans_codec.seal(original, a.get("/api/v1/auth/session").json()["owner_id"], written["revision"], "spending_plans")),)
         )
     assert a.get("/api/v1/spending-plan").status_code == 409
     assert a.get("/api/v1/spending-plan/export").json()["plan"] == original
