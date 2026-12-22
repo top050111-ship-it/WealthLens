@@ -1,0 +1,26 @@
+# WealthLens 무료 테스트 배포 준비 패키지
+기준: top050111-ship-it/WealthLens main의 50c7e03 (PR #38). 기존 Sites v4와 무관한 별도 테스트 서비스. 실금융·개인정보 입력 금지. 초대받은 본인만 가상 데이터로 체험. 미배포 상태.
+
+## 왜 Render + Neon인가
+- [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site)는 정적 파일만 제공한다.
+- [Render 무료 Web Service](https://render.com/docs/free)는 15분 유휴 시 잠들며 별도 무료 백그라운드 워커와 영구 운영 DB를 전제로 할 수 없다. 이 구성은 하나의 무료 웹 컨테이너에서 기존 Python 웹과 전망 워커를 함께 실행한다.
+- 기존 코드의 원격 PostgreSQL은 sslmode=verify-full 필수다. [Render 내부 DB](https://render.com/docs/postgresql-creating-connecting#internal-connections)는 자체 서명 인증서로 verify-full을 지원하지 않는다. 검증을 약화시키지 않기 위해 [Neon 무료 PostgreSQL](https://neon.com/docs/introduction/plans)과 [서버 인증서·호스트 검증](https://neon.com/docs/connect/connect-securely)을 후보로 잡았다. 실제 네트워크 연결은 미검증.
+- Neon 무료 사용량은 바뀔 수 있다. 서비스가 깨어 있는 동안 전망 워커가 DB를 폴링하므로 테스트만 짧게 하고 항상 켜두는 ping/heartbeat를 금지한다. 무료 요금제와 자동 업그레이드/초과 이용 설정을 먼저 확인한다. 과금이나 유료 변경은 사용자의 별도 승인 없이는 하지 않는다.
+
+## 적용 (새 테스트 브랜치에서만)
+1. 저장소의 최신 HEAD를 확인하고 이 패키지의 Dockerfile.free-test, Dockerfile.free-test.dockerignore, render-free-test.yaml, deploy/ 파일을 별도 브랜치에 복사한다. 기존 Sites 소스, D1, 운영 DB, main에는 쓰지 말 것.
+2. 무료 DB 프로젝트를 별도로 생성할 수 있는지 확인한다. 데이터베이스 이름을 `wealthlens_synthetic_preview`로 지정하고 전용 강력한 자격증명을 사용한다. 기존 DB 연결 문자열 사용 금지. Neon의 직접 연결 문자열을 사용하며 `sslmode=verify-full`을 지정한다. 표준 CA를 인식하지 못하거나 인증서 검증이 실패하면 배포를 중지한다. sslmode=require/disable 등으로 약화하지 않는다.
+3. Render Blueprint 등록 시 이 브랜치와 커스텀 경로 `render-free-test.yaml`을 다르게 지정하고 무료 플랜만 선택한다. GitHub/Neon/Render 계정 연결은 사용자 승인 단계. 자동 배포는 꺼진다. 서비스 URL은 공개 인터넷에서 라우팅될 수 있지만 접속은 별도 HTTP Basic gate + WealthLens 초대 가입으로 제한한다. 무초대 상태에서 /demo·API·파일 화면 접근을 막는다.
+4. Render 대시보드 비밀 환경변수 세 곳에 직접 입력한다.
+   - WEALTHLENS_HOSTED_DATABASE_URL: 위 합성 전용 DB의 verify-full DSN
+   - WEALTHLENS_TEST_GATE_PASSWORD: 독립적으로 생성한 24자 이상 무작위 비밀
+   - WEALTHLENS_TEST_INVITE_CODE: 독립적으로 생성한 32자 이상 무작위 일회용 코드
+   비밀값을 코드·채팅·스크린샷·로그·GitHub에 넣지 않는다. 로컬 Python에서 `python -c 'import secrets; print(secrets.token_urlsafe(32))'`를 각각 별도로 실행하여 비밀값 두 개를 직접 생성할 수 있다. 안전한 비밀번호 관리자에 보관한다.
+5. 최초 시작 시 마이그레이션은 위 이름의 새 DB만 대상으로 하며 가상 이메일 preview@example.org에 한해 초대 코드의 해시(24시간)를 저장한다. 시작 스크립트가 기존 계정을 덮어쓰지 않는다. 브라우저에 gate 사용자명 preview와 gate 암호를 입력한 뒤 앱의 초대 코드 사용으로 가상 계정 암호를 설정한다. 실사용자의 메일·계좌·재무 데이터 금지. 첫 활성화 후 Render의 초대 코드 비밀은 운영자가 제거할 수 있도록 후속 코드 변경으로 필수값 검사 조건을 조정하기 전까지는 공개하지 않고 유지한다. 만료하면 새 합성 DB에서 재설정하거나 명시적 새 발급을 설계한다.
+6. 공식 배포 검증: 첫 화면 HTTPS, 인증 없는 /·/demo·/api/v1/workspace 401, gate 통과 후 초대 없는 계정 거절, 합성 계정만 가입, 장부 저장/다시 열기, 2,000경로 전망 완료, 서비스 재시작 후 작업과 장부 재조회, 비밀이 로그에 남지 않음, 다른 계정 데이터 접근 거절, 실제 렌더 메모리·DB 사용량 확인. 사용량 한도에 접근하거나 무료 플랜이 바뀌면 중단한다.
+
+## 검증 범위
+- Gate 단위 테스트 6개 통과(비인증/잘못된 비밀/중복 헤더/정상 및 전달 제거/health GET만 우회/공개 데모 차단).
+- Python 파일 구문 컴파일, YAML 파싱/무료 플랜 및 수동 배포 설정 확인.
+- 기존 동일 기준 코드의 합성 로컬 프리뷰에서 초대 로그인, 전체 메뉴, 2,000 경로 전망 결과까지 확인함.
+- Render/Neon 실제 계정·Docker 빌드·외부 DB TLS·클라우드 512MB 메모리·운영 보안은 미검증. 배포 성공을 주장하지 않는다. 이 테스트를 실제 데이터 저장이나 일반 가입 용도로 전환하려면 별도의 암호화·백업·프록시·계정 정책 보안 검증과 승인이 필요하다.

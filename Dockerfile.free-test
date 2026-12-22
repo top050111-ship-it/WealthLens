@@ -1,0 +1,21 @@
+# Synthetic-only preview; not an operating or production data deployment.
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+FROM python:3.12-slim-bookworm
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_PROJECT_ENVIRONMENT=/opt/wealthlens-venv
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv==0.13.15 \
+    && useradd --uid 10001 --create-home preview
+WORKDIR /app/backend
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+COPY backend/app/ ./app/
+COPY --from=frontend /build/frontend/dist /app/frontend/dist
+COPY deploy/free_test_gate.py deploy/free_test_start.py ./
+USER preview
+CMD ["/opt/wealthlens-venv/bin/python", "free_test_start.py"]

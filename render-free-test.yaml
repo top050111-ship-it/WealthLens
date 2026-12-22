@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: wealthlens-synthetic-preview
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.free-test
+    dockerContext: .
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/health
+    envVars:
+      - key: WEALTHLENS_TEST_ONLY
+        value: "1"
+      - key: WEALTHLENS_HOSTED_DATABASE_URL
+        sync: false
+      - key: WEALTHLENS_TEST_GATE_PASSWORD
+        sync: false
+      - key: WEALTHLENS_TEST_INVITE_CODE
+        sync: false
+      - key: PGSSLROOTCERT
+        value: /etc/ssl/certs/ca-certificates.crt
