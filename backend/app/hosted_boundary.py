@@ -18,11 +18,20 @@ LEDGER_BODY_LIMIT = 16 * 1024 * 1024
 DEFAULT_BODY_LIMIT = 262_144
 AUTH_BODY_LIMIT = 16_384
 ADMIN_INVITE_ROUTE = ("POST", "/api/v1/auth/admin/invitations")
+ADMIN_EMAIL_ROUTE = ("POST", "/api/v1/auth/admin/email-changes")
+REDEEM_EMAIL_ROUTE = ("POST", "/api/v1/auth/email-change")
+ADMIN_ROUTES = {
+    ADMIN_INVITE_ROUTE: "관리자만 초대 코드를 발급할 수 있습니다.",
+    ADMIN_EMAIL_ROUTE: "관리자만 이메일 변경 코드를 발급할 수 있습니다.",
+}
+PRIVILEGED_AUTH_ROUTES = {*ADMIN_ROUTES, REDEEM_EMAIL_ROUTE}
 BODY_TIMEOUT_SECONDS = 3
 PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
 # Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
 OWNER_QUOTAS = {
     ADMIN_INVITE_ROUTE: ("admin-invite", 5),
+    ADMIN_EMAIL_ROUTE: ("admin-email-change", 5),
+    REDEEM_EMAIL_ROUTE: ("redeem-email-change", 5),
     ("POST", "/api/v1/shares"): ("share-create",10),
     ("POST", "/api/v1/shares/preview"): ("share-preview",30),
     ("POST", "/api/v1/shares/open"): ("share-open",30),
@@ -122,8 +131,8 @@ class HostedBoundary:
             if route not in PUBLIC_MUTATIONS:
                 try:
                     owner = await run_in_threadpool(current_owner, Request(scope), cfg)
-                    if route == ADMIN_INVITE_ROUTE and not cfg.can_issue_invites(owner):
-                        raise HTTPException(403, "관리자만 초대 코드를 발급할 수 있습니다.")
+                    if route in ADMIN_ROUTES and not cfg.can_issue_invites(owner):
+                        raise HTTPException(403, ADMIN_ROUTES[route])
                     if route in OWNER_QUOTAS:
                         quota, maximum = OWNER_QUOTAS[route]
                         await run_in_threadpool(owner_limit, cfg, owner, quota, maximum)
@@ -148,9 +157,9 @@ class HostedBoundary:
             } else DEFAULT_BODY_LIMIT
             if route == ("POST", "/api/v1/forecasts"):
                 maximum = 1024 * 1024  # Bounded 720-month v2 cells, same authenticated quota.
-            bounded_auth = route in PUBLIC_MUTATIONS or route == ADMIN_INVITE_ROUTE
+            bounded_auth = route in PUBLIC_MUTATIONS or route in PRIVILEGED_AUTH_ROUTES
             if bounded_auth:
-                maximum = 2048 if route == ADMIN_INVITE_ROUTE else AUTH_BODY_LIMIT
+                maximum = 4096 if route in PRIVILEGED_AUTH_ROUTES else AUTH_BODY_LIMIT
             try:
                 async with asyncio.timeout(BODY_TIMEOUT_SECONDS if bounded_auth else None):
                     while True:

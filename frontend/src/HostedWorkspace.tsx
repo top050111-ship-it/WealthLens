@@ -14,6 +14,7 @@ import HostedForecast from './HostedForecast'
 import HostedTax from './HostedTax'
 import HostedSessions from './HostedSessions'
 import HostedAdminInvites from './HostedAdminInvites'
+import HostedEmailChange from './HostedEmailChange'
 import ReauthDialog from './ReauthDialog'
 import WorkspaceRecovery from './WorkspaceRecovery'
 import V2Editor from './V2Editor'
@@ -64,7 +65,7 @@ const blankWorkbook = (): Workbook => ({
 
 type Session = { email: string, owner_id: string, expires_at: string, can_issue_invites?: boolean }
 
-function Login({ done, resume }: { done: (session: Session) => void, resume?: string }) {
+function Login({ done, resume, notice }: { done: (session: Session) => void, resume?: string, notice?: string }) {
   const [mode, setMode] = useState<'login' | 'activate' | 'reset'>('login')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -84,6 +85,7 @@ function Login({ done, resume }: { done: (session: Session) => void, resume?: st
     <section className="panel hosted-login">
       <h1>{resume ? tr("세션 만료 · 다시 로그인") : tr("WealthLens 계정")}</h1>
       {resume && <p role="alert">{tr("로그인 세션이 만료됐습니다. 미저장 초안과 원래 화면을 이 창에 보관했습니다. ")}{systemText(resume)}{tr(" 계정으로 다시 로그인하세요. 새로고침하면 초안이 사라집니다.")}</p>}
+      {notice && <p role="status">{notice}</p>}
       {!resume && <p><a href="/demo" target="_blank" rel="noreferrer noopener">{tr("합성 데모 체험")}</a></p>}
       {!resume && <div className="segmented">
         {(['login', 'activate', 'reset'] as const).map(item => <button key={item} disabled={busy}
@@ -536,6 +538,7 @@ export default function HostedWorkspace() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
+  const [emailChanged, setEmailChanged] = useState(false)
   const [clock, setClock] = useState(Date.now())
   const report = useCallback((pane: string, status: { dirty: boolean, busy: boolean }) => {
     if (status.busy) setNotice('')
@@ -585,6 +588,7 @@ export default function HostedWorkspace() {
     }
     refreshGeneration.current++; sessionStarted()
     setSession(next)
+    setEmailChanged(false)
     setExpired(false)
     setClock(Date.now())
     setError('')
@@ -618,7 +622,7 @@ export default function HostedWorkspace() {
   if (session === undefined) return <main className="shell hosted-shell">
     {error ? <><p className="error" role="alert">{systemText(error)}</p><button onClick={refresh}>{tr("다시 시도")}</button></> : <p role="status">{tr("계정을 확인하고 있습니다…")}</p>}
   </main>
-  if (!session) return <Login done={authenticated} />
+  if (!session) return <Login done={authenticated} notice={emailChanged ? tr("이메일을 변경했습니다. 새 이메일과 기존 암호로 다시 로그인하세요.") : undefined} />
   const active = (pane: View) => !expired && pane === view
   return <HostedState.Provider value={shell}>
     {expired && <Login done={authenticated} resume={session.email} />}
@@ -650,7 +654,7 @@ export default function HostedWorkspace() {
       {visited.has('income') && <div hidden={!active('income')}><HostedIncome active={active('income')} /></div>}
       {visited.has('tax') && <div hidden={!active('tax')}><HostedTax active={active('tax')} /></div>}
       {visited.has('retirement') && <div hidden={!active('retirement')}><App hosted active={active('retirement')} /></div>}
-      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} />{active('account') && session.can_issue_invites === true && <HostedAdminInvites key={session.owner_id} />}<section className="panel hosted-panel">
+      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} />{active('account') && session.can_issue_invites === true && <HostedAdminInvites key={'invite:' + session.owner_id} />}{active('account') && <HostedEmailChange key={'email:' + session.owner_id} dirty={dirty} done={() => { reset(); setEmailChanged(true) }} />}<section className="panel hosted-panel">
         <h1>{tr("계정 삭제")}</h1>
         <p>{tr("이 계정의 장부·이력·스냅샷·점검 설정·전망·은퇴 보관함을 영구 삭제합니다. 필요한 파일은 삭제 전에 내려받으세요.")}</p>
         <form className="hosted-form" onSubmit={deleteAccount}>

@@ -551,5 +551,9 @@
   "공유 범위는 중복 없이 고르세요.": "Choose share scopes without duplicates.",
   "공유 원본/설정이 바뀌었습니다. 정확한 공유 미리보기로 생성하세요.": "Shared sources/settings changed. Create from an exact current preview.",
   "관리자만 초대 코드를 발급할 수 있습니다.": "Only administrators can issue invitation codes.",
-  "이미 등록된 이메일입니다.": "This email address already has an account."
+  "이미 등록된 이메일입니다.": "This email address already has an account.",
+  "관리자만 이메일 변경 코드를 발급할 수 있습니다.": "Only administrators can issue email change codes.",
+  "새 이메일은 기존 이메일과 달라야 합니다.": "The new address must differ from the current email address.",
+  "기존 계정을 찾을 수 없습니다.": "The existing account was not found.",
+  "사용할 수 없는 이메일 변경 코드입니다.": "This email change code cannot be used."
 }

@@ -58,9 +58,16 @@ def normalized_email(email: str) -> str:
         raise ValueError("유효한 이메일을 입력하세요.") from None
 
 
+def lock_emails(db, *emails: str):
+    # All invitations, recovery codes and email changes obtain the address
+    # locks before changing code/account state. Sorted order handles two addresses.
+    for email in sorted(set(emails)):
+        db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (email,))
+
+
 def _store_code(db, email: str, purpose: Literal["invite", "reset"]):
     code = secrets.token_urlsafe(32)
-    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (email,))
+    lock_emails(db, email)
     exists = db.execute("SELECT id FROM wealthlens.accounts WHERE email = %s", (email,)).fetchone()
     if bool(exists) != (purpose == "reset"):
         raise ValueError("계정 상태와 요청한 코드 종류가 일치하지 않습니다.")
@@ -167,16 +174,29 @@ def open_session(db, owner: UUID, request: Request, response: Response, cfg: Hos
     )
 
 
+def redeem_locked(db, public_code: str, purpose: Literal["invite", "reset"]):
+    fingerprint = digest(public_code)
+    code = db.execute(
+        """SELECT email FROM wealthlens.access_codes WHERE digest = %s AND purpose = %s
+           AND expires_at > clock_timestamp()""",
+        (fingerprint, purpose),
+    ).fetchone()
+    if not code:
+        return None
+    lock_emails(db, code["email"])
+    return db.execute(
+        """DELETE FROM wealthlens.access_codes WHERE digest = %s AND purpose = %s
+           AND expires_at > clock_timestamp() RETURNING email""",
+        (fingerprint, purpose),
+    ).fetchone()
+
+
 @router.post("/activate", status_code=201)
 def activate(data: Redeem, request: Request, response: Response, cfg: Config):
     limit(cfg, request, "activate")
     password = checked_password(data.password)
     with cfg.connect() as db:
-        code = db.execute(
-            """DELETE FROM wealthlens.access_codes WHERE digest = %s AND purpose = 'invite'
-               AND expires_at > now() RETURNING email""",
-            (digest(data.code),),
-        ).fetchone()
+        code = redeem_locked(db, data.code, "invite")
         if not code:
             raise HTTPException(400, "사용할 수 없는 초대 코드입니다.")
         account = db.execute(
@@ -217,9 +237,9 @@ def login(data: Login, request: Request, response: Response, cfg: Config):
                     break
         if not valid or not account:
             raise HTTPException(401, "로그인 정보를 확인하세요.")
-        # A concurrent password reset must win over a sign-in using the older password.
-        latest = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (account["id"],)).fetchone()
-        if not latest or latest["password_hash"] != account["password_hash"]:
+        # A concurrent password reset or email update must win over stale login data.
+        latest = db.execute("SELECT email, password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (account["id"],)).fetchone()
+        if not latest or latest["password_hash"] != account["password_hash"] or latest["email"] != email:
             raise HTTPException(401, "로그인 정보를 확인하세요.")
         if updated:
             db.execute("UPDATE wealthlens.accounts SET password_hash = %s WHERE id = %s", (updated, account["id"]))
@@ -236,11 +256,7 @@ def reset(data: Redeem, request: Request, response: Response, cfg: Config):
     limit(cfg, request, "reset")
     password = checked_password(data.password)
     with cfg.connect() as db:
-        code = db.execute(
-            """DELETE FROM wealthlens.access_codes WHERE digest = %s AND purpose = 'reset'
-               AND expires_at > now() RETURNING email""",
-            (digest(data.code),),
-        ).fetchone()
+        code = redeem_locked(db, data.code, "reset")
         if not code:
             raise HTTPException(400, "사용할 수 없는 복구 코드입니다.")
         account = db.execute(
@@ -337,6 +353,29 @@ def revoke_session(session_id: UUID, request: Request, response: Response, owner
     if row["digest"] == session_key(request, cfg):
         response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
 
+
+def reauth_snapshot(cfg: HostedConfig, owner: UUID, password: SecretStr):
+    # Do the expensive Argon2 verification outside transaction locks. The exact
+    # hash, email and session are checked again under locks before writing.
+    normalized = normalize_password(password.get_secret_value())
+    with cfg.connect() as db:
+        account = db.execute("SELECT email, password_hash FROM wealthlens.accounts WHERE id = %s", (owner,)).fetchone()
+    if len(normalized) > 128 or not account or not passwords.verify(normalized, account["password_hash"]):
+        raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
+    return account
+
+
+def lock_reauthenticated_account(db, cfg: HostedConfig, owner: UUID, request: Request, account):
+    latest = db.execute("SELECT email, password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
+    session_row = db.execute(
+        """SELECT 1 FROM wealthlens.sessions WHERE digest = %s AND owner_id = %s
+           AND expires_at > clock_timestamp() FOR UPDATE""",
+        (session_key(request, cfg), owner),
+    ).fetchone()
+    if latest != account or not session_row:
+        raise HTTPException(401, "로그인이 필요합니다.")
+
+
 class InviteRequest(PasswordInput):
     email: EmailStr
 
@@ -349,22 +388,10 @@ def issue_admin_invitation(data: InviteRequest, request: Request, owner: Owner, 
         email = normalized_email(data.email)
     except ValueError:
         raise HTTPException(422, "유효한 이메일을 입력하세요.") from None
-    # Do the expensive verification outside the transaction locks. Verify the
-    # exact same hash and an active session again before the privileged write.
-    password = normalize_password(data.password.get_secret_value())
+    account = reauth_snapshot(cfg, owner, data.password)
     with cfg.connect() as db:
-        account = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s", (owner,)).fetchone()
-    if len(password) > 128 or not account or not passwords.verify(password, account["password_hash"]):
-        raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
-    with cfg.connect() as db:
-        latest = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
-        session_row = db.execute(
-            """SELECT 1 FROM wealthlens.sessions WHERE digest = %s AND owner_id = %s
-               AND expires_at > clock_timestamp() FOR UPDATE""",
-            (session_key(request, cfg), owner),
-        ).fetchone()
-        if not latest or latest["password_hash"] != account["password_hash"] or not session_row:
-            raise HTTPException(401, "로그인이 필요합니다.")
+        lock_emails(db, email)
+        lock_reauthenticated_account(db, cfg, owner, request, account)
         try:
             code, expires_at = _store_code(db, email, "invite")
         except ValueError:
