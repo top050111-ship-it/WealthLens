@@ -183,3 +183,67 @@ def test_preview_catalog_refuses_rules_without_synthetic_markers(monkeypatch, tm
     with pytest.raises(HTTPException) as error:
         available_rules(None)
     assert error.value.status_code == 503
+
+
+def test_verified_korean_tax_rules_scope_dates_source_and_isolation(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import tax_rules
+    from app.hosted_auth import config, current_owner
+
+    class ReviewDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 22)
+
+    monkeypatch.setattr(tax_rules, "date", ReviewDate)
+    monkeypatch.delenv("WEALTHLENS_TAX_CATALOG", raising=False)
+    monkeypatch.setenv("WEALTHLENS_TEST_ONLY", "1")
+    monkeypatch.setenv("WEALTHLENS_SYNTHETIC_TAX_CATALOG", "/not-used")
+    monkeypatch.setenv("WEALTHLENS_VERIFIED_TAX_REVIEW", "1")
+    app = FastAPI()
+    app.include_router(tax_rules.router)
+    app.dependency_overrides.update({current_owner: lambda: None, config: lambda: None})
+    with TestClient(app) as client:
+        rules = client.get("/api/v1/tax/rules").json()
+        assert rules["verified_review"] and rules["preview_only"] and not rules["synthetic"]
+        assert rules["years"] == [2026]
+        assert {(rule["effective_from"], rule["effective_to"]) for rule in rules["rules"]} == {
+            ("2026-12-03", "2026-12-31"),
+        }
+
+        isa = {
+            "kind": "isa", "as_of": "2026-12-22", "opened": "2022-12-22", "variant": "standard",
+            "paid_current_krw": 10_000_000, "lifetime_paid_krw": 30_000_000, "eligible_carry_krw": 20_000_000,
+            "eligible_net_gain_krw": 5_000_000, "standard_scope_confirmed": True,
+        }
+        assess = "/api/v1/tax/evaluate"
+        result = client.post(assess, json=isa).json()
+        assert result["estimated_tax_krw"] == 297_000 and result["remaining_contribution_krw"] == 30_000_000
+        assert result["rule"]["effective_to"] == "2026-12-31" and len(result["rule"]["sources"]) == 2
+        assert client.post(assess, json={**isa, "variant": "reduced"}).json()["estimated_tax_krw"] == 99_000
+        assert client.post(assess, json={**isa, "eligible_net_gain_krw": -1_000_000}).json()["estimated_tax_krw"] == 0
+        assert client.post(assess, json={**isa, "opened": "2024-01-01"}).json()["estimated_tax_krw"] is None
+        assert client.post(assess, json={**isa, "opened": "2024-02-29"}).json()["reason"] == "isa_leap_term_unavailable"
+        assert client.post(assess, json={**isa, "standard_scope_confirmed": False}).json()["reason"] == "ordinary_scope_unconfirmed"
+        assert client.post(assess, json={**isa, "standard_scope_confirmed": "true"}).status_code == 422
+        for as_of in ("2026-12-02", "2027-01-01", "2025-12-22"):
+            result = client.post(assess, json={**isa, "as_of": as_of}).json()
+            assert result["status"] == "needs_rule" and result["reason"] == "year_unavailable"
+
+        pension = {
+            "kind": "pension", "as_of": "2026-12-22", "income_basis": "employment", "employment_income_krw": 55_000_000,
+            "pension_paid_krw": 6_000_000, "other_eligible_pension_paid_krw": 3_000_000,
+            "non_credit_pension_paid_krw": 0, "standard_scope_confirmed": True,
+        }
+        result = client.post(assess, json=pension).json()
+        assert result["estimated_credit_krw"] == 1_485_000 and result["remaining_contribution_krw"] == 9_000_000
+        assert len(result["rule"]["sources"]) == 4
+        assert client.post(assess, json={**pension, "employment_income_krw": 55_000_001}).json()["estimated_credit_krw"] == 1_188_000
+        assert client.post(assess, json={**pension, "employment_income_krw": None}).json()["estimated_credit_krw"] is None
+        assert client.post(assess, json={**pension, "as_of": "2027-01-01"}).json()["status"] == "needs_rule"
+
+    assert tax_rules.read_catalog()["status"] == "missing_catalog" and tax_rules.read_rules() == []
+    monkeypatch.setenv("WEALTHLENS_TAX_CATALOG", str(tax_rules.VERIFIED_REVIEW_FILE))
+    assert tax_rules.read_catalog()["status"] == "no_valid_rules" and tax_rules.read_rules() == []
