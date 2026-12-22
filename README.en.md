@@ -1,5 +1,7 @@
 # WealthLens
 
+**Original project:** [@top050111-ship-it](https://github.com/top050111-ship-it) · [Attribution and license](NOTICE.md) · [Provenance record](PROVENANCE.md)
+
 [Invite-only feedback review and remaining operational conditions](docs/final-review-2026-12-22.md)
 
 [한국어](README.md) · English

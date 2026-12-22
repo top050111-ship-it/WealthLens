@@ -1,5 +1,7 @@
 # WealthLens
 
+**원본 프로젝트:** [@top050111-ship-it](https://github.com/top050111-ship-it) · [출처 및 라이선스 안내](NOTICE.md) · [원본 검증 기록](PROVENANCE.md)
+
 한국어 · [English](README.en.md)
 
 WealthLens는 자산 장부와 은퇴·다자산 전망을 검토하는 웹 앱이다. 초대 계정용 FastAPI·PostgreSQL 경로에서 계좌·자산·버킷·부채·예적금·저널, 다자산 전망 작업, 규칙 기반 세제 검토를 제공한다. 기존 Sites·D1 은퇴 시험판도 별도 경로로 유지한다. [호스팅 실행 안내](docs/hosted.md)

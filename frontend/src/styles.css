@@ -419,3 +419,18 @@ footer { padding: 32px 0 45px; justify-content: center; }
 .input-guide li + li { margin-top: .25rem; }
 
 .preview-disclaimer { background: #fffbeb; color: #78350f; border-bottom: 1px solid #f5d68b; padding: 9px 16px; font-size: .875rem; line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
+
+.wealthlens-attribution {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .2rem .45rem;
+  padding: .75rem 1rem;
+  border-top: 1px solid #e1e7f0;
+  background: #f5f7fb;
+  color: #465874;
+  font-size: .8125rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.wealthlens-attribution a { color: #174284; text-decoration: underline; }
