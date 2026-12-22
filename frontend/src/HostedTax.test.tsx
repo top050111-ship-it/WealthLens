@@ -102,3 +102,39 @@ test('synthetic mode loads exact fixtures without importing accounts or claiming
     non_credit_pension_paid_krw: 0 })
   await screen.findByText('예상 세액 30원')
 })
+
+test('reviewed preview uses fake inputs, explicit scope confirmation and official source links', async () => {
+  const requests: Record<string, unknown>[] = []
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/tax/rules')) return Response.json({ ...catalog, verified_review: true, preview_only: true, synthetic: false,
+      rules: [{ kind: 'isa', year: 2026, version: 'review', effective_from: '2026-12-03', effective_to: '2026-12-31' }] })
+    const request = JSON.parse(String(init?.body))
+    requests.push(request)
+    return Response.json(!request.standard_scope_confirmed
+      ? { status: 'needs_rule', year: 2026, reason: 'ordinary_scope_unconfirmed' }
+      : { status: 'estimated', remaining_contribution_krw: 30_000_000, estimated_tax_krw: 297_000,
+          rule: { id: 'kr-ordinary-isa-2026', version: 'review', verified_at: '2026-12-22',
+            official_source: 'https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1021859593', legal_basis: '조세특례제한법 제91조의18',
+            effective_from: '2026-12-03', effective_to: '2026-12-31',
+            sources: [{ label: '조세특례제한법 제91조의18', url: 'https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1021859593' }] } })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const user = userEvent.setup()
+  render(<HostedTax />)
+  expect(await screen.findByText(/실제 재무정보는 입력하지 마세요/)).toBeTruthy()
+  expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/workspace'))).toBe(false)
+  await user.click(screen.getByRole('button', { name: '합성 예제 불러오기' }))
+  expect((screen.getByLabelText('세제 기준일') as HTMLInputElement).value).toBe('2026-12-22')
+  await user.click(screen.getByRole('button', { name: '세제 예상액 계산' }))
+  expect(await screen.findByText('입력 범위 확인 필요')).toBeTruthy()
+  expect(requests[0].standard_scope_confirmed).toBe(false)
+  const confirmed = screen.getByRole('checkbox', { name: /금융기관이 확인한/ }) as HTMLInputElement
+  await user.click(confirmed)
+  await user.click(screen.getByRole('button', { name: '세제 예상액 계산' }))
+  expect(await screen.findByText('예상 세액 297,000원')).toBeTruthy()
+  expect(requests[1].standard_scope_confirmed).toBe(true)
+  expect(screen.getByRole('link', { name: '조세특례제한법 제91조의18' }).getAttribute('href')).toContain('https://www.law.go.kr/')
+  fireEvent.change(screen.getByLabelText('올해 납입액 (원)'), { target: { value: '100' } })
+  expect(confirmed.checked).toBe(false)
+  expect(screen.queryByText('예상 세액 297,000원')).toBeNull()
+})

@@ -26,6 +26,7 @@ from .spending_plan import router as spending_router
 from .income_plan import router as income_router
 from .forecast_jobs import router as forecast_router
 from .hosted_auth import Config, router as auth_router
+from .hosted_email_change import router as email_change_router
 from .hosted_boundary import HostedBoundary, hosted_path
 from .hosted_db import hosted_schema_ready, hosted_config
 from .hosted_vault import router as vault_router
@@ -58,6 +59,7 @@ app = FastAPI(title="WealthLens API", version="0.1.0", lifespan=lifespan,
 app.add_middleware(HostedBoundary)
 app.add_middleware(SecurityHeaders)
 app.include_router(auth_router)
+app.include_router(email_change_router)
 app.include_router(forecast_router)
 app.include_router(vault_router)
 app.include_router(workspace_router)

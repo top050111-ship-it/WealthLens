@@ -474,3 +474,49 @@ test('draft export requires reauthentication and saved export describes its actu
  expect(screen.getByRole('dialog').textContent).toContain('서버에 저장된 장부만')
  expect(requests.some(r=>r.url.endsWith('/workspace/export'))).toBe(false)
 })
+
+test('only a server-confirmed administrator can see the invite form and the code is discarded on leaving', async () => {
+  const user = await start()
+  await user.click(nav('계정 설정'))
+  expect(screen.queryByRole('heading', { name:'관리자 · 초대 코드 발급' })).toBeNull()
+  cleanup()
+
+  const code = 'a'.repeat(43)
+  override = url => {
+    if (url.endsWith('/auth/session')) return Response.json({ ...session, can_issue_invites: true })
+    if (url.endsWith('/auth/admin/invitations')) return Response.json({ code, expires_at: '2099-01-01T00:00:00Z' }, { status: 201 })
+  }
+  const operator = await start()
+  await operator.click(nav('계정 설정'))
+  await operator.type(screen.getByLabelText('초대받을 이메일'), 'guest@example.org')
+  await operator.type(screen.getByLabelText('관리자 계정 암호'), 'synthetic phrase')
+  await operator.click(button('초대 코드 발급'))
+  expect((await screen.findByLabelText('발급한 초대 코드') as HTMLInputElement).value).toBe(code)
+  expect(requests.find(row => row.url.endsWith('/auth/admin/invitations'))).toMatchObject({
+    method:'POST', body:JSON.stringify({ email:'guest@example.org', password:'synthetic phrase' }),
+  })
+  expect(localStorage.getItem(code)).toBeNull()
+  expect(sessionStorage.getItem(code)).toBeNull()
+  await operator.click(nav('장부'))
+  expect(screen.queryByDisplayValue(code)).toBeNull()
+  await operator.click(nav('계정 설정'))
+  expect(screen.queryByDisplayValue(code)).toBeNull()
+  expect(screen.getByLabelText('초대받을 이메일')).toBeTruthy()
+})
+
+test('logged-in user can confirm a bound email change and is asked to sign in again', async () => {
+  const user = await start()
+  const code = 'b'.repeat(43)
+  override = (url, method) => url.endsWith('/auth/email-change') && method === 'POST'
+    ? new Response(null, { status:204 }) : undefined
+  await user.click(nav('계정 설정'))
+  await user.type(screen.getByLabelText('받은 이메일 변경 코드'), code)
+  await user.type(screen.getByLabelText('이메일 변경 확인용 계정 암호'), 'synthetic phrase')
+  await user.click(button('이메일 변경하고 로그아웃'))
+  await screen.findByText('이메일을 변경했습니다. 새 이메일과 기존 암호로 다시 로그인하세요.')
+  expect(screen.getByRole('heading', { name:'WealthLens 계정' })).toBeTruthy()
+  expect(screen.queryByDisplayValue(code)).toBeNull()
+  expect(requests.find(row => row.url.endsWith('/auth/email-change'))).toMatchObject({
+    method:'POST', body:JSON.stringify({ code, password:'synthetic phrase' }),
+  })
+})

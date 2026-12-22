@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import Field, HttpUrl, TypeAdapter, ValidationError, model_validator
+from pydantic import Field, HttpUrl, StrictBool, TypeAdapter, ValidationError, model_validator
 
 from .hosted_auth import Config, Input, Owner
 from .ledger import Money, Text, Note, round_won, AccountType
@@ -127,7 +127,14 @@ def read_catalog():
     filename = os.environ.get("WEALTHLENS_TAX_CATALOG")
     if not filename:
         return {"status": "missing_catalog", "rules": [], "rejected": 0, "warnings": [], "proposals": read_proposals()}
-    return catalog_file(filename)
+    catalog = catalog_file(filename)
+    rules = [rule for rule in catalog["rules"] if rule.id not in VERIFIED_REVIEW_IDS]
+    excluded = len(catalog["rules"]) - len(rules)
+    if excluded:
+        # Keep reserved standalone rule IDs out of integrated forecasts even if a file is misconfigured.
+        return {**catalog, "rules": rules, "status": "available" if rules else "no_valid_rules",
+                "rejected": catalog["rejected"] + excluded}
+    return catalog
 
 
 def catalog_file(filename):
@@ -185,8 +192,31 @@ def read_rules():
     return read_catalog()["rules"]
 
 
+VERIFIED_REVIEW_FILE = Path(__file__).with_name("data") / "verified-kr-tax-review-2026.json"
+VERIFIED_REVIEW_IDS = {"kr-ordinary-isa-2026", "kr-ordinary-pension-2026"}
+VERIFIED_REVIEW_SOURCES = {
+    "isa": [
+        {"label": "조세특례제한법 제91조의18", "url": "https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1021859593"},
+        {"label": "지방세법 제103조의13", "url": "https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1000226371"},
+    ],
+    "pension": [
+        {"label": "소득세법 제59조의3", "url": "https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1034037067"},
+        {"label": "소득세법 시행령 제40조의2", "url": "https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1033294419"},
+        {"label": "지방세특례제한법 제167조의2", "url": "https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1021964939"},
+        {"label": "국세청 연금계좌 세액공제 안내", "url": "https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7875&mi=6608"},
+    ],
+}
+
+
 def tax_review_catalog():
-    """Only the review endpoints can opt into a disposable synthetic fixture."""
+    """Select a catalog for the standalone tax tab only; never feed the integrated engine."""
+    if os.environ.get("WEALTHLENS_VERIFIED_TAX_REVIEW") == "1":
+        catalog = catalog_file(str(VERIFIED_REVIEW_FILE))
+        if (catalog["rejected"]
+                or {rule.kind for rule in catalog["rules"]} != {"isa", "pension"}
+                or {rule.id for rule in catalog["rules"]} != VERIFIED_REVIEW_IDS):
+            raise HTTPException(503, "검증된 세제 규칙 파일을 읽을 수 없습니다.")
+        return {**catalog, "verified_review": True}, False
     filename = os.environ.get("WEALTHLENS_SYNTHETIC_TAX_CATALOG")
     if os.environ.get("WEALTHLENS_TEST_ONLY") != "1" or not filename:
         return read_catalog(), False
@@ -205,6 +235,7 @@ def tax_review_catalog():
 class IsaAssessment(Input):
     kind: Literal["isa"]
     as_of: date
+    standard_scope_confirmed: StrictBool = False
     opened: date
     variant: Literal["standard", "reduced"]
     paid_current_krw: Money
@@ -222,6 +253,7 @@ class IsaAssessment(Input):
 class PensionAssessment(Input):
     kind: Literal["pension"]
     as_of: date
+    standard_scope_confirmed: StrictBool = False
     income_basis: Literal["employment", "comprehensive"] = "employment"
     employment_income_krw: Money | None = None
     comprehensive_income_krw: Money | None = None
@@ -232,20 +264,29 @@ class PensionAssessment(Input):
     non_credit_pension_paid_krw: Money | None = None
 
 
-def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=None):
+def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=None, *, verified_review=False):
     candidates = [item for item in rules if item.kind == request.kind and item.effective_from <= request.as_of <= item.effective_to]
     rule = next((item for item in candidates if item.verified_at <= date.today()), None)
     if rule is None:
         reason = "future_verification" if candidates else catalog_status if catalog_status in ("missing_catalog", "no_valid_rules") else "year_unavailable"
         return {"status": "needs_rule", "year": request.as_of.year, "reason": reason}
+    if verified_review and not request.standard_scope_confirmed:
+        return {"status": "needs_rule", "year": request.as_of.year, "reason": "ordinary_scope_unconfirmed"}
     provenance = {"id": rule.id, "version": rule.version, "official_source": rule.official_source,
                   "legal_basis": rule.legal_basis, "verified_at": rule.verified_at, "year": rule.year,
                   "includes_local_income_tax": rule.includes_local_income_tax}
+    if verified_review:
+        provenance.update(effective_from=rule.effective_from, effective_to=rule.effective_to,
+                          sources=VERIFIED_REVIEW_SOURCES[rule.kind])
     if isinstance(request, IsaAssessment) and isinstance(rule, IsaRule):
         elapsed_years = request.as_of.year - request.opened.year
         prior_paid = request.lifetime_paid_krw - request.paid_current_krw
         maximum_carry = max(0, min(rule.lifetime_limit_krw - rule.annual_limit_krw,
                                   elapsed_years * rule.annual_limit_krw - prior_paid))
+        if verified_review:
+            # Use the institution-verified carry, not an assumed anniversary/calendar-year method.
+            maximum_carry = max(0, min(rule.lifetime_limit_krw - rule.annual_limit_krw,
+                                      rule.lifetime_limit_krw - rule.annual_limit_krw - prior_paid)) if elapsed_years else 0
         if request.eligible_carry_krw > maximum_carry:
             raise HTTPException(422, f"eligible_carry_krw: 확인한 이월 한도는 {maximum_carry:,}원 이하여야 합니다.")
         annual = rule.annual_limit_krw + request.eligible_carry_krw - request.paid_current_krw
@@ -257,6 +298,8 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
         try:
             earliest_exit = request.opened.replace(year=year)
         except ValueError:
+            if verified_review:
+                return {"status": "needs_rule", "year": request.as_of.year, "reason": "isa_leap_term_unavailable"}
             earliest_exit = request.opened.replace(year=year, day=28)
         tax = round_won(Decimal(max(0, request.eligible_net_gain_krw - exempt)) * rule.excess_tax_bps / 10_000)
         excess = {"annual_contribution_krw": max(0, -annual), "lifetime_contribution_krw": max(0, -lifetime)}
@@ -297,13 +340,15 @@ def available_rules(_owner: Owner):
             "warnings": catalog["warnings"],
             "rules": [{"kind": rule.kind, "year": rule.year, "version": rule.version,
                        "effective_from": rule.effective_from.isoformat(), "effective_to": rule.effective_to.isoformat()} for rule in active],
-            "future_verified_years": sorted({rule.year for rule in catalog["rules"] if rule.verified_at > date.today()})}
+            "future_verified_years": sorted({rule.year for rule in catalog["rules"] if rule.verified_at > date.today()}),
+            **({"verified_review": True, "preview_only": os.environ.get("WEALTHLENS_TEST_ONLY") == "1"}
+               if catalog.get("verified_review") else {})}
 
 
 @router.post("/evaluate")
 def assess(data: Annotated[IsaAssessment | PensionAssessment, Field(discriminator="kind")], _owner: Owner, cfg: Config):
     catalog, synthetic = tax_review_catalog()
-    result = evaluate(data, catalog["rules"], catalog["status"])
+    result = evaluate(data, catalog["rules"], catalog["status"], verified_review=catalog.get("verified_review", False))
     if synthetic and "rule" in result:
         result["rule"] = {key: result["rule"][key] for key in ("id", "version", "year")}
     return {**result, "synthetic": synthetic}

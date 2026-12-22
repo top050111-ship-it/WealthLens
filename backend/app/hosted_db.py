@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
@@ -22,6 +23,10 @@ def migrations():
 class HostedConfig:
     database_url: str
     origin: str
+    invite_admin_id: UUID | None = None
+
+    def can_issue_invites(self, owner_id: UUID) -> bool:
+        return self.invite_admin_id is not None and self.invite_admin_id == owner_id
 
     @property
     def secure_cookie(self):
@@ -63,7 +68,11 @@ def hosted_config() -> HostedConfig | None:
     port = address.port
     origin = f"{address.scheme.lower()}://{host}" + (f":{port}" if port and port != (443 if address.scheme.lower() == "https" else 80) else "")
     validate_dsn(dsn)
-    return HostedConfig(dsn, origin)
+    try:
+        admin_id = UUID(os.environ.get("WEALTHLENS_HOSTED_INVITE_ADMIN_ACCOUNT_ID", ""))
+    except ValueError:
+        admin_id = None  # Missing/malformed configuration never grants a role.
+    return HostedConfig(dsn, origin, admin_id)
 
 
 def validate_dsn(dsn: str):

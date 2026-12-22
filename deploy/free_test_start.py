@@ -31,9 +31,11 @@ migrate(cfg)
 email = "preview@example.org"
 with cfg.connect() as conn:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (email,))
-    account = conn.execute("SELECT 1 FROM wealthlens.accounts WHERE email=%s", (email,)).fetchone()
+    account = conn.execute("SELECT 1 FROM wealthlens.accounts LIMIT 1").fetchone()
     previous = conn.execute("SELECT 1 FROM wealthlens.access_codes WHERE email=%s AND purpose='invite'", (email,)).fetchone()
-    if not account and not previous:
+    # Once an administrator is configured, an owner changing their email must never
+    # cause the original bootstrap invitation to be re-issued.
+    if cfg.invite_admin_id is None and not account and not previous:
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", invite) or gate == invite:
             raise SystemExit("Set a separate app-compatible 43-character one-time invite.")
         conn.execute(
@@ -47,6 +49,7 @@ os.environ.pop("WEALTHLENS_TAX_CATALOG", None)
 os.environ.pop("WEALTHLENS_SYNTHETIC_TAX_CATALOG", None)
 worker_env = {**os.environ}
 worker_env.pop("WEALTHLENS_TEST_GATE_PASSWORD", None)
+worker_env.pop("WEALTHLENS_VERIFIED_TAX_REVIEW", None)
 worker = subprocess.Popen([sys.executable, "-m", "app.forecast_jobs"], env=worker_env)
 web_env = {**os.environ, "WEALTHLENS_SYNTHETIC_TAX_CATALOG": "/app/preview-fixtures/synthetic-tax-catalog.json"}
 web = subprocess.Popen([

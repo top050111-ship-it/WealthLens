@@ -1,0 +1,39 @@
+[
+  {
+    "version": "kr-2026-12.1",
+    "year": 2026,
+    "effective_from": "2026-12-03",
+    "effective_to": "2026-12-31",
+    "verified_at": "2026-12-22",
+    "includes_local_income_tax": true,
+    "kind": "isa",
+    "id": "kr-ordinary-isa-2026",
+    "official_source": "https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1021859593",
+    "legal_basis": "조세특례제한법 제91조의18 · 지방세법 제103조의13",
+    "annual_limit_krw": 20000000,
+    "lifetime_limit_krw": 100000000,
+    "term_years": 3,
+    "standard_exempt_krw": 2000000,
+    "reduced_exempt_krw": 4000000,
+    "excess_tax_bps": 990
+  },
+  {
+    "version": "kr-2026-12.1",
+    "year": 2026,
+    "effective_from": "2026-12-03",
+    "effective_to": "2026-12-31",
+    "verified_at": "2026-12-22",
+    "includes_local_income_tax": true,
+    "kind": "pension",
+    "id": "kr-ordinary-pension-2026",
+    "official_source": "https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1034037067",
+    "legal_basis": "소득세법 제59조의3 · 소득세법 시행령 제40조의2 · 지방세특례제한법 제167조의2",
+    "contribution_limit_krw": 18000000,
+    "pension_credit_ceiling_krw": 6000000,
+    "combined_credit_ceiling_krw": 9000000,
+    "lower_income_threshold_krw": 55000000,
+    "lower_comprehensive_income_threshold_krw": 45000000,
+    "lower_income_credit_bps": 1650,
+    "regular_credit_bps": 1320
+  }
+]
