@@ -99,3 +99,34 @@ def test_readiness_probe_is_cached_for_a_few_seconds(hosted_database, monkeypatc
     assert client.get('/api/v1/ready').status_code == 200
     assert client.get('/api/v1/ready').status_code == 200
     assert len(calls) == 1
+
+
+def test_authenticated_write_cannot_wait_unbounded_for_body(hosted_database, monkeypatch):
+    from test_hosted import activate
+    import app.hosted_boundary as boundary
+
+    monkeypatch.setattr(boundary, "AUTHENTICATED_BODY_TIMEOUT_SECONDS", 0.01)
+    account = activate(hosted_database, "synthetic-slow-form@example.org")
+    token = account.cookies.get(hosted_database.session_cookie)
+    cookie_header = (hosted_database.session_cookie + "=" + token).encode()
+    messages = []
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def send(message):
+        messages.append(message)
+
+    async def never(*_args):
+        raise AssertionError("timed out write reached application")
+
+    scope = {
+        "type": "http", "method": "PUT", "path": "/api/v1/workspace",
+        "headers": [
+            (b"origin", ORIGIN.encode()), (b"x-wealthlens", b"hosted"),
+            (b"content-type", b"application/json"), (b"cookie", cookie_header),
+        ],
+    }
+    asyncio.run(boundary.HostedBoundary(never)(scope, receive, send))
+    assert messages[0]["status"] == 408
+    assert (b"cache-control", b"private, no-store") in messages[0]["headers"]

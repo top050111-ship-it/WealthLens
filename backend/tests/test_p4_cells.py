@@ -429,3 +429,50 @@ def test_explicit_in_place_unlock_and_gross_property_sale():
     assert r["distribution"][-1]["home_equity_median_krw"] == 500
     assert r["distribution"][-1]["spendable_nominal"]["p50"] == 450
     assert r["totals"]["fees"]["p50"] == 50
+
+
+def test_compile_small_account_contribution_splits_without_negative_cell():
+    from app.ledger_v2 import AssetV2
+
+    book = debt_book()
+    book.liabilities = []
+    account = book.accounts[0]
+    assert account.wrapper_type == "general"
+    book.assets = [
+        AssetV2(
+            id=uuid4(),
+            name=f"합성 자산 {i}",
+            account_id=account.id,
+            type=asset_type,
+            asset_class=asset_class,
+            currency="KRW",
+            minor_value=100000,
+            valuation_date=book.as_of,
+            classification_confidence="confirmed",
+            cost_basis_krw=100000,
+            annual_fee_bps=0,
+            income_yield_bps=0,
+        )
+        for i, (asset_type, asset_class) in enumerate(
+            [
+                ("cash", "cash"),
+                ("equity", "kr_equity"),
+                ("equity", "global_equity"),
+                ("bond", "kr_bond"),
+                ("fund", "mixed_fund"),
+            ]
+        )
+    ]
+    request = CompileRequest(
+        ledger_revision=uuid4(),
+        income_revision=uuid4(),
+        spending_revision=uuid4(),
+        paths=1000,
+        account_contributions={str(account.id): 3},
+    )
+    compiled = compile_plan(request, book, household(), spending())
+    assert len(compiled.cells) == 6
+    assert all(
+        sorted(flow.contributions.values()) == [0, 0, 1, 1, 1]
+        for flow in compiled.flows
+    )

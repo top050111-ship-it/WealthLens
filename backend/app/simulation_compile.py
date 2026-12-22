@@ -30,6 +30,24 @@ def spread(amount, count):
     return [quotient + (i < remainder) for i in range(count)]
 
 
+def weighted_spread(amount, weights):
+    """Split integer won exactly, giving remainders to the highest fractional shares."""
+    total_weight = sum(weights)
+    if total_weight == 0:
+        # Preserve the existing last-cell fallback when every target weight is zero.
+        return [0] * (len(weights) - 1) + [amount]
+    shares, remainders = map(
+        list,
+        zip(
+            *(divmod(amount * weight, total_weight) for weight in weights), strict=True
+        ),
+    )
+    left = amount - sum(shares)
+    for index in sorted(range(len(weights)), key=lambda i: -remainders[i])[:left]:
+        shares[index] += 1
+    return shares
+
+
 class CompileRequest(Input):
     ledger_revision: UUID
     income_revision: UUID
@@ -557,18 +575,11 @@ def compile_plan(request, book, household, spending, rules=None):
                     ** (year - book.as_of.year)
                     / 12
                 )
-                weights = sum(c["target_weight_bps"] for c in members)
-                allocated = 0
-                for i, c in enumerate(members):
-                    paid = (
-                        amount - allocated
-                        if i == len(members) - 1
-                        else round(amount * c["target_weight_bps"] / weights)
-                        if weights
-                        else 0
-                    )
+                shares = weighted_spread(
+                    amount, [c["target_weight_bps"] for c in members]
+                )
+                for c, paid in zip(members, shares, strict=True):
                     contributions[c["id"]] = contributions.get(c["id"], 0) + paid
-                    allocated += paid
             for ident, amount in request.account_contributions.items():
                 members = [
                     c
@@ -580,18 +591,11 @@ def compile_plan(request, book, household, spending, rules=None):
                 ]
                 if not members:
                     raise HTTPException(422, "납입 계좌의 배분 셀이 없습니다.")
-                total_weights = sum(c["target_weight_bps"] for c in members)
-                allocated = 0
-                for i, c in enumerate(members):
-                    paid = (
-                        amount - allocated
-                        if i == len(members) - 1
-                        else round(amount * c["target_weight_bps"] / total_weights)
-                        if total_weights
-                        else 0
-                    )
+                shares = weighted_spread(
+                    amount, [c["target_weight_bps"] for c in members]
+                )
+                for c, paid in zip(members, shares, strict=True):
                     contributions[c["id"]] = paid
-                    allocated += paid
             if request.account_contributions and request.asset_contributions:
                 raise HTTPException(
                     422, "계좌 우선 또는 자산군 우선 중 하나를 선택하세요."
