@@ -3,6 +3,7 @@ services:
     name: wealthlens-synthetic-preview
     runtime: docker
     plan: free
+    region: singapore
     dockerfilePath: ./Dockerfile.free-test
     dockerContext: .
     autoDeployTrigger: "off"
