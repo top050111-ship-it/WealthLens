@@ -1,3 +1,4 @@
+import InputGuide from './InputGuide'
 import MoneyInput, { moneyFormData } from './MoneyInput'
 import {currency,language} from './i18n'
 import {displayDate} from './i18n'
@@ -643,6 +644,7 @@ export default function HostedWorkspace() {
       {Date.parse(session.expires_at) - clock <= 10 * 60_000 && <p className="shell" role="status">{tr("10분 이내에 세션이 만료됩니다. 변경 사항을 저장하세요.")}</p>}
       {error && <p className="shell error" role="alert">{systemText(error)}</p>}
       {notice && <p className="shell" role="status">{systemText(notice)}</p>}
+      {view !== 'retirement' && <InputGuide topic={view} shell />}
       <div hidden={!active('ledger')}><Ledger active={active('ledger')} /></div>
       {visited.has('sharing') && <div hidden={!active('sharing')}><HostedSharing active={active('sharing')} /></div>}
       {visited.has('budget') && <div hidden={!active('budget')}><HostedBudget active={active('budget')} /></div>}

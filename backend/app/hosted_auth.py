@@ -251,6 +251,13 @@ def login(data: Login, request: Request, response: Response, cfg: Config):
     return {"email": email}
 
 
+def invalidate_pending_credentials(db, owner: UUID, email: str):
+    # Caller holds the address lock; no parallel operator issuance can replace
+    # a pre-existing proof until this rotation/delete transaction commits.
+    db.execute("DELETE FROM wealthlens.access_codes WHERE email = %s", (email,))
+    db.execute("DELETE FROM wealthlens.email_change_codes WHERE owner_id = %s", (owner,))
+
+
 @router.post("/reset")
 def reset(data: Redeem, request: Request, response: Response, cfg: Config):
     limit(cfg, request, "reset")
@@ -265,6 +272,7 @@ def reset(data: Redeem, request: Request, response: Response, cfg: Config):
         ).fetchone()
         if not account:
             raise HTTPException(400, "사용할 수 없는 복구 코드입니다.")
+        invalidate_pending_credentials(db, account["id"], code["email"])
         db.execute("DELETE FROM wealthlens.sessions WHERE owner_id = %s", (account["id"],))
         open_session(db, account["id"], request, response, cfg)
     return {"email": code["email"]}
@@ -322,14 +330,13 @@ class ChangePassword(Input):
 def change_password(data: ChangePassword, request: Request, response: Response, owner: Owner, cfg: Config):
     limit(cfg, request, "password", str(owner))
     new_password = checked_password(data.new_password)
-    current_password = normalize_password(data.password.get_secret_value())
-    if len(current_password) > 128:
-        raise HTTPException(403, "현재 계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
+    account = reauth_snapshot(cfg, owner, data.password)
+    new_hash = passwords.hash(new_password)
     with cfg.connect() as db:
-        account = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
-        if not account or not passwords.verify(current_password, account["password_hash"]):
-            raise HTTPException(403, "현재 계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
-        db.execute("UPDATE wealthlens.accounts SET password_hash = %s WHERE id = %s", (passwords.hash(new_password), owner))
+        lock_emails(db, account["email"])
+        lock_reauthenticated_account(db, cfg, owner, request, account)
+        db.execute("UPDATE wealthlens.accounts SET password_hash = %s WHERE id = %s", (new_hash, owner))
+        invalidate_pending_credentials(db, owner, account["email"])
         db.execute("DELETE FROM wealthlens.sessions WHERE owner_id = %s", (owner,))
     response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
 

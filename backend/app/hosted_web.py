@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -29,6 +30,8 @@ def hosted_index(request: Request):
     if not index.is_file():
         raise HTTPException(503, "프런트엔드 빌드를 먼저 실행하세요.")
     html = index.read_text(encoding="utf-8").replace("</head>", '<meta name="wealthlens-mode" content="hosted" /></head>', 1)
+    if os.environ.get("WEALTHLENS_TEST_ONLY") == "1":
+        html = html.replace("</head>", '<meta name="wealthlens-preview" content="synthetic-only" /></head>', 1)
     private_headers = {**headers, "Referrer-Policy":"no-referrer", "X-Robots-Tag":"noindex, nofollow"} if request.url.path == "/shared" else headers
     if request.url.path == "/shared":
         html=html.replace("</head>",'<meta name="robots" content="noindex,nofollow" /></head>',1)

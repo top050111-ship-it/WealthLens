@@ -520,3 +520,21 @@ test('logged-in user can confirm a bound email change and is asked to sign in ag
     method:'POST', body:JSON.stringify({ code, password:'synthetic phrase' }),
   })
 })
+
+
+test('clearing temporary tax inputs releases the email change guard without a save', async () => {
+  const user = await start()
+  await user.click(nav('세제 검토'))
+  await fillTax(user)
+  await user.click(button('세제 예상액 계산'))
+  await screen.findByText(/검증된 규칙이 없습니다/)
+  await user.click(nav('계정 설정'))
+  expect((button('이메일 변경하고 로그아웃') as HTMLButtonElement).disabled).toBe(true)
+  await user.click(nav('세제 검토'))
+  await user.click(button('세제 임시 입력·결과 지우기'))
+  expect((screen.getByLabelText('세제 기준일') as HTMLInputElement).value).toBe('')
+  expect(screen.queryByText(/검증된 규칙이 없습니다/)).toBeNull()
+  await user.click(nav('계정 설정'))
+  expect((button('이메일 변경하고 로그아웃') as HTMLButtonElement).disabled).toBe(false)
+  expect(requests.some(row => row.method === 'PUT')).toBe(false)
+})
