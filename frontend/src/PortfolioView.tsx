@@ -1,3 +1,4 @@
+import MoneyInput, { moneyFormData } from './MoneyInput'
 import {currency,language} from './i18n'
 import {systemText} from './systemText'
 import { localized, localeTag, t as tr } from './i18n'
@@ -63,7 +64,7 @@ function Editor({ edit, portfolio, close, commit, active }: {
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const data = new FormData(event.currentTarget)
+    const data = moneyFormData(event.currentTarget)
     const num = (key: string) => Number(data.get(key))
     let next = { ...portfolio }
     if (edit === 'settings') {
@@ -96,7 +97,7 @@ function Editor({ edit, portfolio, close, commit, active }: {
     {dirty && <p role="status">{tr("저장되지 않은 포트폴리오 입력이 있습니다.")}</p>}
     <form onSubmit={submit} autoComplete="off" onChange={() => setDirty(true)}>
       {edit === 'settings' ? <>
-        <label>{tr("보유 현금 (원)")}<input name="cash" type="number" inputMode="numeric" required
+        <label>{tr("보유 현금 (원)")}<MoneyInput name="cash" type="number" inputMode="numeric" required
           defaultValue={portfolio.cashKrw} min={0} max={maxValueKrw} /></label>
         <Rate label={tr("현금 연 수익률")} name="cashGrowth" value={portfolio.cashGrowth} range={growthRange} />
         <Rate label={tr("종목 간 상관계수")} name="correlation" value={portfolio.correlation} range={[0, 100]} />
@@ -104,7 +105,7 @@ function Editor({ edit, portfolio, close, commit, active }: {
       </> : <>
         <label>{tr("종목 코드")}<input name="symbol" required defaultValue={row?.symbol} maxLength={maxSymbolLength} placeholder={tr("예시 SYNTH-A")} /></label>
         <label>{tr("종목 이름 (선택)")}<input name="name" defaultValue={row?.name} maxLength={maxNameLength} /></label>
-        <label>{tr("평가액 (원)")}<input name="amount" required type="number" inputMode="numeric" min={1}
+        <label>{tr("평가액 (원)")}<MoneyInput name="amount" required type="number" inputMode="numeric" min={1}
           max={maxValueKrw} defaultValue={row?.valueKrw} /></label>
         <Rate label={tr("연 기대수익률")} name="growth" value={row?.growth ?? equityExample.growth} range={growthRange} />
         <Rate label={tr("연 변동성")} name="volatility" value={row?.volatility ?? equityExample.volatility} range={volatilityRange} />

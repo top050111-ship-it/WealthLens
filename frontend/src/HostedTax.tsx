@@ -1,3 +1,4 @@
+import MoneyInput from './MoneyInput'
 import {currency,language} from './i18n'
 import {systemText} from './systemText'
 import { localized, localeTag, t as tr } from './i18n'
@@ -126,9 +127,9 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
           {kind === 'pension' && catalog?.verified_review && <p>{tr("총급여 기준은 근로소득만 있는 경우에 사용합니다. 그 외에는 합산되는 종합소득금액을 확인하세요.")}</p>}
           {kind === 'pension' && <p>{tr("공제 제외 추가 납입액은 위 두 입력에 포함하지 않은 개인 납입액입니다. 없음을 확인했으면 0원을 입력하세요. 미입력 시 전체 납입 여력을 계산하지 않습니다. 사용자 부담이 아닌 회사 납입액은 제외합니다.")}</p>}
           {kind === 'pension' && Number(draft[draft.income_basis === 'comprehensive' ? 'employment_income_krw' : 'comprehensive_income_krw']) > 0 && <p role="status">{tr("선택하지 않은 ")}{draft.income_basis === 'comprehensive' ? tr("총급여") : tr("종합소득금액")}{tr(" 입력은 이번 계산에 사용하지 않습니다.")}</p>}
-          {inputs[kind].map(([field, label]) => <label key={field}>{label}{tr(" (원)")}<input type="number" name={field}
+          {inputs[kind].map(([field, label]) => <label key={field}>{label}{tr(" (원)")}<MoneyInput type="number" name={field}
             disabled={kind === 'pension' && (field === 'employment_income_krw' && draft.income_basis === 'comprehensive' || field === 'comprehensive_income_krw' && draft.income_basis !== 'comprehensive')}
-            value={draft[field] ?? ''} onChange={event => set(field, event.target.value)} required={!['employment_income_krw', 'comprehensive_income_krw', 'non_credit_pension_paid_krw'].includes(field)}
+            value={draft[field] ?? ''} onValueChange={raw => set(field, raw)} required={!['employment_income_krw', 'comprehensive_income_krw', 'non_credit_pension_paid_krw'].includes(field)}
             min={field === 'eligible_net_gain_krw' ? -100_000_000_000 : 0} max={100_000_000_000} /></label>)}
           {catalog?.verified_review && <label><input type="checkbox" checked={scope[kind]} onChange={event => {
             setScope(previous => ({ ...previous, [kind]: event.target.checked })); setDirty(true); setResult(undefined)
