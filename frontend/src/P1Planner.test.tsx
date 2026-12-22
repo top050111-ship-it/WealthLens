@@ -36,7 +36,7 @@ test('quick preset starts empty, enforces 100%, preserves detail values and neve
  await screen.findByRole('heading',{name:'장부 v2 상세 입력'})
  expect(screen.getByText(/합성 주식 · 확인 필요/)).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'분류 확인 합성 주식'}))
- expect((screen.getByLabelText(/평가액/) as HTMLInputElement).value).toBe('1000')
+ expect((screen.getByLabelText(/평가액/) as HTMLInputElement).value).toBe('1,000')
  expect((screen.getByLabelText('경제적 자산군') as HTMLSelectElement).value).toBe('global_equity')
  expect(vi.mocked(api).mock.calls.some(([,method])=>method==='PUT')).toBe(false)
  window.removeEventListener('wealthlens:copy-ledger-draft',copied)

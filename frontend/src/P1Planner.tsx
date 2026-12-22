@@ -1,3 +1,4 @@
+import MoneyInput from './MoneyInput'
 import {displayDate} from './i18n'
 import {systemText} from './systemText'
 import { localized, t as tr } from './i18n'
@@ -65,7 +66,7 @@ export default function P1Planner({onPlan,onDirty}:{onPlan:(plan:Plan)=>void,onD
       setPreview(result);setAnalysis(result.analysis);setStamp(signature);onPlan(result.forecast);onDirty?.(false)
     })
   }
-  const money=(label:string,value:number|null,change:(value:number)=>void)=><label>{label} ({unit===1?tr("원"):tr("만원")})<input type="number" min={0} max={100_000_000_000/unit} step={1/unit} value={value===null?'':value/unit} onChange={e=>change(Math.round(Number(e.target.value)*unit))}/></label>
+  const money=(label:string,value:number|null,change:(value:number)=>void)=><label>{label} ({unit===1?tr("원"):tr("만원")})<MoneyInput type="number" min={0} max={100_000_000_000/unit} step={1/unit} value={value===null?'':value/unit} onValueChange={raw=>change(Math.round(Number(raw)*unit))}/></label>
   return <section className="panel hosted-panel p1-panel">
     <h2>{tr("자산군별 간편·상세 입력")}</h2>
     <p>{tr("가상 가정에 따른 추정입니다. 배분 예시는 상품·비중 추천이나 수익 보장이 아닙니다. 자가는 순자산에 포함되며 기존 은퇴 전망의 지출 재원에서 제외합니다.")}</p>

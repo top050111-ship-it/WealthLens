@@ -65,7 +65,7 @@ async function fillTax(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('세제 기준일'), '2026-12-20')
   await user.type(screen.getAllByLabelText('개설일').find(element => !element.closest('[hidden]'))!, '2023-01-01')
   await user.selectOptions(screen.getByLabelText('확인한 ISA 가입 유형', { exact: true }), 'standard')
-  for (const input of screen.getAllByRole('spinbutton')) await user.type(input, '0')
+  for (const input of screen.getAllByRole('textbox').filter(input => input.hasAttribute('data-money-input'))) await user.type(input, '0')
 }
 
 test('missing saved summary fields cannot clear an unsaved ledger draft', async () => {
@@ -227,7 +227,7 @@ test('B1 editing inputs invalidates a validated backup preview', async () => {
   await user.upload(screen.getByLabelText('장부 JSON 백업'), backupFile(blank()))
   await screen.findByRole('button', { name: '백업을 초안에 적용' })
   await user.type(screen.getByLabelText('월 생활비 (원)'), '12345')
-  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('12345')
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value).toBe('12,345')
   expect(document.activeElement).toBe(screen.getByLabelText('월 생활비 (원)'))
   expect(screen.queryByRole('button', { name: '백업을 초안에 적용' })).toBeNull()
   expect(screen.getByText(/입력 변경됨/)).toBeTruthy()

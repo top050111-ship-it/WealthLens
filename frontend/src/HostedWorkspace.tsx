@@ -1,3 +1,4 @@
+import MoneyInput, { moneyFormData } from './MoneyInput'
 import {currency,language} from './i18n'
 import {displayDate} from './i18n'
 import {systemText} from './systemText'
@@ -71,7 +72,7 @@ function Login({ done, resume, notice }: { done: (session: Session) => void, res
   const [busy, setBusy] = useState(false)
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
+    const form = moneyFormData(event.currentTarget)
     setError('')
     setBusy(true)
     try {
@@ -188,7 +189,7 @@ function BookEditor({ book, change, formChanged, formDirty, published = [], erro
   }
   function commit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
+    const form = moneyFormData(event.currentTarget)
     const item: Values = { ...row }
     for (const field of fieldList) {
       const value = String(form.get(field.name) ?? '')
@@ -252,8 +253,8 @@ function BookEditor({ book, change, formChanged, formDirty, published = [], erro
           <option value="">{field.optional ? tr("해당 없음") : tr("선택")}</option>
           {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select> : field.type === 'textarea' ? <textarea aria-invalid={invalid} name={field.name} defaultValue={initial} required maxLength={2000} />
-          : <input aria-invalid={invalid} name={field.name} type={field.type ?? 'text'} defaultValue={initial} required={!field.optional}
-            min={field.type === 'number' ? 0 : undefined} max={field.type === 'number' ? (field.name.endsWith('_bps') ? 10000 : 100_000_000_000) : undefined} maxLength={field.type === 'url' ? 2048 : 120} />}</label>
+          : <MoneyInput grouped={(field.type==='number'&&!field.name.endsWith('_bps'))||field.name==='fx'} aria-invalid={invalid} name={field.name} type={field.type ?? 'text'} defaultValue={initial} required={!field.optional}
+            min={field.type === 'number' ? 0 : undefined} max={field.type === 'number' ? (field.name.endsWith('_bps') ? 10000 : 100_000_000_000) : undefined} step={field.name==='fx'?'any':undefined} maxLength={field.type === 'url' ? 2048 : 120} />}</label>
       })}
       <button className="outlined">{row ? tr("초안에 수정 반영") : tr("초안에 추가")}</button>
       <button type="reset" onClick={event => { if (discardForm()) setEditing('new'); else event.preventDefault() }}>{tr("편집 취소")}</button>
@@ -437,8 +438,8 @@ function Ledger({ active }: { active: boolean }) {
       {book.version === 2 ? <V2Editor key={editorKey} book={book} change={changeBook} formChanged={setFormDirty}/> : <>
       <div className="panel hosted-panel hosted-settings">
         <label>{tr("기준일")}<input type="date" value={book.as_of} onChange={event => changeBook({ ...book, as_of: event.target.value })} /></label>
-        <label>{tr("월 생활비 (원)")}<input type="number" min={0} value={book.spending_krw ?? ''}
-          onChange={event => changeBook({ ...book, spending_krw: event.target.value ? event.target.valueAsNumber : null })} /></label>
+        <label>{tr("월 생활비 (원)")}<MoneyInput type="number" min={0} value={book.spending_krw ?? ''}
+          onValueChange={raw => changeBook({ ...book, spending_krw: raw ? Number(raw) : null })} /></label>
         <label>{tr("집중 비중 기준 (bp)")}<input type="number" min={0} max={10000} value={book.concentration_bps ?? ''}
           onChange={event => changeBook({ ...book, concentration_bps: event.target.value ? event.target.valueAsNumber : null })} /></label>
       </div>
@@ -611,7 +612,7 @@ export default function HostedWorkspace() {
   async function deleteAccount(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !window.confirm(dirty ? tr("저장되지 않은 변경과 계정의 모든 데이터를 영구 삭제할까요?") : tr("계정의 모든 데이터를 영구 삭제할까요?"))) return
-    const form = new FormData(event.currentTarget)
+    const form = moneyFormData(event.currentTarget)
     setNotice('')
     setAccountBusy(true)
     try { await api('/account', 'DELETE', Object.fromEntries(form)); reset() }

@@ -1,3 +1,4 @@
+import MoneyInput from './MoneyInput'
 import {displayDate} from './i18n'
 import {systemText} from './systemText'
 import { localized, t as tr } from './i18n'
@@ -50,8 +51,8 @@ export default function HostedSpending({active=true}:{active?:boolean}){
  useEffect(()=>{if(!active||!plan)return;let live=true;api<Options>('/spending-plan/options').then(o=>{if(live)setOptions(o)}).catch(reason=>{if(live)setError(p1Error(reason))});return()=>{live=false}},[active])
  function edit(path:string,value:unknown){setPlan(previous=>{if(!previous)return previous;const next=structuredClone(previous);set(next,path,value);return next});setImported(undefined)}
  function mutate(work:(p:Plan)=>void){setPlan(previous=>{if(!previous)return previous;const next=structuredClone(previous);work(next);return next});setImported(undefined)}
- function numeric(path:string,label:string,scale=1,min=0,max=100_000_000_000){const value=get(plan,path);return <label>{label}<input type="number" min={min/scale} max={max/scale} step={1/scale} value={typeof value==='number'?value/scale:''} onChange={e=>edit(path,e.target.value===''?null:Math.round(Number(e.target.value)*scale))}/></label>}
- const money=(path:string,label:string)=>numeric(path,label+(unit===1?tr(" (원)"):tr(" (만원)")),unit)
+ function numeric(path:string,label:string,scale=1,min=0,max=100_000_000_000,grouped=false){const value=get(plan,path);return <label>{label}<MoneyInput grouped={grouped} type="number" min={min/scale} max={max/scale} step={1/scale} value={typeof value==='number'?value/scale:''} onValueChange={raw=>edit(path,raw===''?null:Math.round(Number(raw)*scale))}/></label>}
+ const money=(path:string,label:string)=>numeric(path,label+(unit===1?tr(" (원)"):tr(" (만원)")),unit,0,100_000_000_000,true)
  const bps=(path:string,label:string,min=0,max=10000)=>numeric(path,label+' (%)',100,min,max)
  function check(path:string,label:string){return <label>{label}<input type="checkbox" checked={get(plan,path)===true} onChange={e=>edit(path,e.target.checked)}/></label>}
  function choose(path:string,label:string,choices:Record<string,string>,nullable=false){return <label>{label}<select aria-label={label} value={String(get(plan,path)??'')} onChange={e=>edit(path,e.target.value===''&&nullable?null:['health.medical_insurance','health.care_insurance'].includes(path)?e.target.value==='true':e.target.value)}>{Object.entries(choices).map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>}
