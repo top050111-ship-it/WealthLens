@@ -133,3 +133,53 @@ def test_inactive_future_rule_cannot_disable_active_rule_and_ambiguous_active_ru
     path.write_text(json.dumps([current, overlapping, synthetic_pension().model_dump(mode="json") | {"id": "synthetic-pension"}]))
     result = read_catalog()
     assert result["rejected"] == 2 and [rule.kind for rule in result["rules"]] == ["pension"]
+
+
+def test_preview_catalog_requires_both_flags_and_is_excluded_from_operator_rules(monkeypatch):
+    from pathlib import Path
+
+    from app.tax_rules import assess, available_rules, read_catalog, read_rules
+    fixture = Path(__file__).parent / "fixtures" / "synthetic-tax-catalog.json"
+    monkeypatch.delenv("WEALTHLENS_TAX_CATALOG", raising=False)
+    monkeypatch.setenv("WEALTHLENS_SYNTHETIC_TAX_CATALOG", str(fixture))
+    monkeypatch.delenv("WEALTHLENS_TEST_ONLY", raising=False)
+    assert available_rules(None)["status"] == "missing_catalog"
+    assert available_rules(None)["synthetic"] is False
+
+    monkeypatch.setenv("WEALTHLENS_TEST_ONLY", "1")
+    catalog = available_rules(None)
+    assert catalog["synthetic"] is True and catalog["years"] == [2024]
+    isa = IsaAssessment(kind="isa", as_of=date(2024, 6, 1), opened=date(2021, 6, 1),
+                        variant="standard", paid_current_krw=500, lifetime_paid_krw=1500,
+                        eligible_carry_krw=300, eligible_net_gain_krw=400)
+    result = assess(isa, None, None)
+    assert result["synthetic"] is True
+    assert result["estimated_tax_krw"] == 30 and result["remaining_contribution_krw"] == 500
+    assert result["rule"] == {"id": "synthetic-isa-first-half", "version": "test", "year": 2024}
+    assert assess(isa.model_copy(update={"as_of": date(2026, 12, 22)}), None, None) == {
+        "status": "needs_rule", "reason": "year_unavailable", "year": 2026, "synthetic": True,
+    }
+    pension = PensionAssessment(kind="pension", as_of=date(2024, 12, 31),
+                                employment_income_krw=5000, pension_paid_krw=800,
+                                other_eligible_pension_paid_krw=400, non_credit_pension_paid_krw=0)
+    result = assess(pension, None, None)
+    assert result["estimated_credit_krw"] == 135 and result["remaining_contribution_krw"] == 600
+    assert read_catalog()["status"] == "missing_catalog"
+    assert read_rules() == []
+
+    monkeypatch.delenv("WEALTHLENS_SYNTHETIC_TAX_CATALOG")
+    assert available_rules(None)["synthetic"] is False
+
+
+def test_preview_catalog_refuses_rules_without_synthetic_markers(monkeypatch, tmp_path):
+    import json
+    from fastapi import HTTPException
+
+    from app.tax_rules import available_rules
+    p = tmp_path / "catalog.json"
+    p.write_text(json.dumps([synthetic_isa(id="non-synthetic", version="production").model_dump(mode="json")]))
+    monkeypatch.setenv("WEALTHLENS_TEST_ONLY", "1")
+    monkeypatch.setenv("WEALTHLENS_SYNTHETIC_TAX_CATALOG", str(p))
+    with pytest.raises(HTTPException) as error:
+        available_rules(None)
+    assert error.value.status_code == 503
