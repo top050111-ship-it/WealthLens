@@ -130,7 +130,7 @@ p{line-height:1.6}label{display:block;margin-top:1rem}input,button{box-sizing:bo
 <p>1단계: 사이트 공통 접근 암호를 입력하세요.<br>2단계: 개인 WealthLens 계정으로 로그인하세요.</p>
 <p>Private synthetic preview only. 실제 재무정보를 입력하지 마세요.</p>""" + message + """
 <form action="/__preview_access" method="post"><label for="pw">사이트 접근 암호 / Access password</label>
-<input id="pw" name="password" type="password" autocomplete="current-password" required maxlength="256"><button type="submit">접속 / Continue</button></form></main></html>"""
+<input id="pw" name="password" type="password" autocomplete="current-password" required maxlength="256"><button type="submit">접속 / Continue</button></form><small data-origin="WL-ORIGIN-TOP050111-20261222-7F3B9C">WealthLens · © 2026 @top050111-ship-it · <a href="https://github.com/top050111-ship-it/WealthLens" rel="noreferrer">원본 / Source</a> · <a href="https://github.com/top050111-ship-it/WealthLens/blob/main/LICENSE" rel="noreferrer">AGPL-3.0</a></small></main></html>"""
     await response(send, status, html.encode(), [
         (b"content-type", b"text/html; charset=utf-8"),
         (b"content-security-policy", b"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),

@@ -7,10 +7,11 @@ import SharedView from './SharedView'
 import DemoApp from './DemoApp'
 import Language from './Language'
 import PreviewNotice from './PreviewNotice'
+import Attribution from './Attribution'
 import './styles.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Language>{()=><ErrorBoundary>{window.location.pathname !== '/demo' && document.querySelector('meta[name="wealthlens-preview"][content="synthetic-only"]') && <PreviewNotice/>}{window.location.pathname==='/demo'?<DemoApp/>:window.location.pathname==='/shared'?<SharedView/>:document.querySelector('meta[name="wealthlens-mode"][content="hosted"]') ? <HostedWorkspace /> : <App />}</ErrorBoundary>}</Language>
+    <Language>{()=><><ErrorBoundary>{window.location.pathname !== '/demo' && document.querySelector('meta[name="wealthlens-preview"][content="synthetic-only"]') && <PreviewNotice/>}{window.location.pathname==='/demo'?<DemoApp/>:window.location.pathname==='/shared'?<SharedView/>:document.querySelector('meta[name="wealthlens-mode"][content="hosted"]') ? <HostedWorkspace /> : <App />}</ErrorBoundary><Attribution/></>}</Language>
   </StrictMode>,
 )

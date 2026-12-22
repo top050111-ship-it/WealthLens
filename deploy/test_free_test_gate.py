@@ -82,6 +82,8 @@ class TestGate(unittest.TestCase):
         self.assertEqual((status,observed),(200,[]))
         self.assertIn(b'type="password"',body)
         self.assertNotIn(GATE.encode(),body)
+        self.assertIn(b"WL-ORIGIN-TOP050111-20261222-7F3B9C", body)
+        self.assertIn(b"AGPL-3.0", body)
         self.assertIn(b"no-store",hdr[b"cache-control"])
         self.assertEqual(hdr[b"strict-transport-security"], b"max-age=31536000")
         self.assertIn(b"noindex", hdr[b"x-robots-tag"])
