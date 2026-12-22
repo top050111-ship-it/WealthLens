@@ -87,7 +87,8 @@ export function validResponse(url: string, method: string, value: unknown): bool
   if (url === '/snapshots/export') return object(value)&&snapshotList(value.snapshots)&&object(value.metadata)
   if (url.startsWith('/snapshots/')) return snapshot(value)
   if (method === 'DELETE' || url === '/auth/logout' || url === '/auth/password') return value === undefined
-  if (url === '/auth/session') return object(value) && typeof value.email === 'string' && typeof value.owner_id === 'string' && typeof value.expires_at === 'string' && Number.isFinite(Date.parse(value.expires_at))
+  if (url === '/auth/admin/invitations') return method === 'POST' && object(value) && keysOnly(value, ['code','expires_at']) && string(value.code) && /^[A-Za-z0-9_-]{43}$/.test(value.code) && string(value.expires_at) && Number.isFinite(Date.parse(value.expires_at))
+  if (url === '/auth/session') return object(value) && typeof value.email === 'string' && typeof value.owner_id === 'string' && typeof value.expires_at === 'string' && Number.isFinite(Date.parse(value.expires_at)) && optional(value, 'can_issue_invites', flag => typeof flag === 'boolean')
   if (['/auth/login', '/auth/activate', '/auth/reset'].includes(url)) return object(value) && typeof value.email === 'string'
   if (url === '/auth/sessions') return Array.isArray(value) && value.every(row => object(row) && typeof row.id === 'string' && typeof row.current === 'boolean' && typeof row.expires_at === 'string' && typeof row.created_at === 'string')
   if (url === '/simulation/options') return object(value)&&strings(value,['ledger_revision','income_revision','spending_revision','as_of','assumption_version'])&&array(value.accounts,r=>object(r)&&strings(r,['id','name','wrapper']))&&array(value.asset_classes,string)

@@ -2477,5 +2477,18 @@
   "미저장 거래 초안": "Unsaved transaction draft",
   "정상": "Normal",
   "주의": "Caution",
-  "{0}세 종료": "End age {0}"
+  "{0}세 종료": "End age {0}",
+  "관리자 · 초대 코드 발급": "Admin · Issue an invitation code",
+  "초대받을 사람의 이메일을 입력하세요. 코드는 24시간 동안 한 번만 사용할 수 있으며, 같은 이메일로 다시 발급하면 이전 코드는 무효가 됩니다.": "Enter the invitee’s email address. The code can be used once within 24 hours. Issuing a new code for the same address invalidates the previous one.",
+  "초대받을 사람의 이메일이 맞는지 확인하고 코드는 당사자에게만 전달하세요. 은퇴 설계 자료나 계정 암호를 함께 보내지 마세요.": "Confirm the invitee’s address and give the code only to that person. Do not send retirement planning data or account passwords with it.",
+  "초대 코드를 발급했습니다. 화면을 닫거나 이동하면 다시 표시할 수 없습니다.": "The invitation code has been issued. It cannot be shown again once you close it or leave this screen.",
+  "만료 시각": "Expires at",
+  "발급한 초대 코드": "Issued invitation code",
+  "초대 코드를 복사했습니다.": "Invitation code copied.",
+  "자동으로 복사할 수 없습니다. 표시된 코드를 선택해 직접 복사하세요.": "Could not copy automatically. Select and copy the displayed code.",
+  "초대 코드 복사": "Copy invitation code",
+  "코드 닫기": "Dismiss code",
+  "초대받을 이메일": "Invitee email address",
+  "관리자 계정 암호": "Administrator account password",
+  "초대 코드 발급": "Issue invitation code"
 }

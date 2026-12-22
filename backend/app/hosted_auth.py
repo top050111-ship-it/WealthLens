@@ -58,19 +58,24 @@ def normalized_email(email: str) -> str:
         raise ValueError("유효한 이메일을 입력하세요.") from None
 
 
-def issue_code(cfg: HostedConfig, address: str, purpose: Literal["invite", "reset"]):
-    email = normalized_email(address)
+def _store_code(db, email: str, purpose: Literal["invite", "reset"]):
     code = secrets.token_urlsafe(32)
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (email,))
+    exists = db.execute("SELECT id FROM wealthlens.accounts WHERE email = %s", (email,)).fetchone()
+    if bool(exists) != (purpose == "reset"):
+        raise ValueError("계정 상태와 요청한 코드 종류가 일치하지 않습니다.")
+    db.execute("DELETE FROM wealthlens.access_codes WHERE email = %s AND purpose = %s", (email, purpose))
+    row = db.execute(
+        """INSERT INTO wealthlens.access_codes (digest, email, purpose, expires_at)
+           VALUES (%s, %s, %s, clock_timestamp() + %s) RETURNING expires_at""",
+        (digest(code), email, purpose, timedelta(hours=24) if purpose == "invite" else timedelta(minutes=30)),
+    ).fetchone()
+    return code, row["expires_at"]
+
+
+def issue_code(cfg: HostedConfig, address: str, purpose: Literal["invite", "reset"]):
     with cfg.connect() as db:
-        db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (email,))
-        exists = db.execute("SELECT id FROM wealthlens.accounts WHERE email = %s", (email,)).fetchone()
-        if bool(exists) != (purpose == "reset"):
-            raise ValueError("계정 상태와 요청한 코드 종류가 일치하지 않습니다.")
-        db.execute("DELETE FROM wealthlens.access_codes WHERE email = %s AND purpose = %s", (email, purpose))
-        db.execute(
-            "INSERT INTO wealthlens.access_codes (digest, email, purpose, expires_at) VALUES (%s, %s, %s, now() + %s)",
-            (digest(code), email, purpose, timedelta(hours=24) if purpose == "invite" else timedelta(minutes=30)),
-        )
+        code, _ = _store_code(db, normalized_email(address), purpose)
     return code
 
 
@@ -258,7 +263,7 @@ def session(request: Request, owner: Owner, cfg: Config):
                          (owner, session_key(request, cfg))).fetchone()
     if not row:
         raise HTTPException(401, "로그인이 필요합니다.")
-    return row
+    return {**row, "can_issue_invites": cfg.can_issue_invites(owner)}
 
 
 @router.post("/logout", status_code=204)
@@ -331,3 +336,37 @@ def revoke_session(session_id: UUID, request: Request, response: Response, owner
         raise HTTPException(404, "세션을 찾을 수 없습니다.")
     if row["digest"] == session_key(request, cfg):
         response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
+
+class InviteRequest(PasswordInput):
+    email: EmailStr
+
+
+@router.post("/admin/invitations", status_code=201)
+def issue_admin_invitation(data: InviteRequest, request: Request, owner: Owner, cfg: Config):
+    if not cfg.can_issue_invites(owner):
+        raise HTTPException(403, "관리자만 초대 코드를 발급할 수 있습니다.")
+    try:
+        email = normalized_email(data.email)
+    except ValueError:
+        raise HTTPException(422, "유효한 이메일을 입력하세요.") from None
+    # Do the expensive verification outside the transaction locks. Verify the
+    # exact same hash and an active session again before the privileged write.
+    password = normalize_password(data.password.get_secret_value())
+    with cfg.connect() as db:
+        account = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s", (owner,)).fetchone()
+    if len(password) > 128 or not account or not passwords.verify(password, account["password_hash"]):
+        raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
+    with cfg.connect() as db:
+        latest = db.execute("SELECT password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
+        session_row = db.execute(
+            """SELECT 1 FROM wealthlens.sessions WHERE digest = %s AND owner_id = %s
+               AND expires_at > clock_timestamp() FOR UPDATE""",
+            (session_key(request, cfg), owner),
+        ).fetchone()
+        if not latest or latest["password_hash"] != account["password_hash"] or not session_row:
+            raise HTTPException(401, "로그인이 필요합니다.")
+        try:
+            code, expires_at = _store_code(db, email, "invite")
+        except ValueError:
+            raise HTTPException(409, "이미 등록된 이메일입니다.") from None
+    return {"code": code, "expires_at": expires_at}
