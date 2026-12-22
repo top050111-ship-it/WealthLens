@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 
 from .hosted_db import hosted_config
 from .hosted_auth import current_owner, owner_limit
+from .admin_mfa import mfa_required
 
 # See frontend/src/ledgerBackup.ts and docs/draft-and-size-limits.md.
 # Increase only the bounded ledger write/validation routes; other requests stay at 256 KiB.
@@ -136,6 +137,8 @@ class HostedBoundary:
                         raise HTTPException(403, ADMIN_ROUTES[route])
                     if route in OWNER_QUOTAS:
                         quota, maximum = OWNER_QUOTAS[route]
+                        if route in ADMIN_ROUTES and mfa_required():
+                            quota, maximum = "admin-totp-issue", 5
                         await run_in_threadpool(owner_limit, cfg, owner, quota, maximum)
                 except HTTPException as error:
                     return await JSONResponse({"detail": error.detail}, status_code=error.status_code,

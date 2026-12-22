@@ -141,3 +141,13 @@ npm --prefix tests/browser ci --ignore-scripts
 CI checks frontend, PostgreSQL integration, browser flows, dependency audits and secret scanning. Locale tests check catalog completeness/placeholders, every demo core tab, explicit currencies/dates, and preservation of user text/credentials during switching. Original machine values remain unchanged so authorization and response validation are independent of language.
 
 A Sites deployment needs that Site's existing `frontend/.openai/hosting.json`, D1 `DB` binding and preserved audience. `WEALTHLENS_SITES_DEPLOY=1 npm run build` fails if the manifest is missing. Normal local/FastAPI builds do not require Sites configuration. Never copy a Site's identity, database bindings or credentials into another project.
+
+## Staged operational security experiments (off by default)
+
+The staged hosted path provides opt-in PostgreSQL row-level isolation for direct ledger/history routes and AES-256-GCM encryption of ledger/history documents, with a separate encryption scope for income/spending plans and review settings. None activates automatically in a deployed database. The free feedback preview remains synthetic-only; system-wide RLS and encryption of separately stored financial derivatives are incomplete. This is not production approval. See [RLS pilot](docs/ledger-rls-pilot.md), [encryption cutover/rotation](docs/operations/ledger-encryption.md), [plans encryption](docs/operations/plans-encryption.md), [ASVS readiness](docs/operations/asvs-level-2-readiness.md) and [production release gates](docs/production-security-gates.md).
+
+[Security reporting and response policy](SECURITY.md).
+
+[Opt-in administrator authenticator step-up](docs/hosted-admin-mfa.md) protects privileged invitation and email-change issuance, not the complete sign-in flow.
+
+[Encrypted synthetic backup and disposable restore drill](docs/SYNTHETIC_BACKUP_DRILL.md): a separate local test tool, not configured production backups or retention.

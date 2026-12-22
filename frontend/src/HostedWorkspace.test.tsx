@@ -538,3 +538,20 @@ test('clearing temporary tax inputs releases the email change guard without a sa
   expect((button('이메일 변경하고 로그아웃') as HTMLButtonElement).disabled).toBe(false)
   expect(requests.some(row => row.method === 'PUT')).toBe(false)
 })
+
+test('configured admin step-up sends and then clears the authenticator code', async () => {
+  override = url => {
+    if (url.endsWith('/auth/session')) return Response.json({ ...session, can_issue_invites: true, admin_totp_required: true })
+    if (url.endsWith('/auth/admin/invitations')) return Response.json({ detail: '다시 시도하세요.' }, { status: 403 })
+  }
+  const user = await start()
+  await user.click(nav('계정 설정'))
+  const otp = screen.getByLabelText('관리자 인증 앱 코드') as HTMLInputElement
+  await user.type(screen.getByLabelText('초대받을 이메일'), 'guest@example.org')
+  await user.type(screen.getByLabelText('관리자 계정 암호'), 'synthetic phrase')
+  await user.type(otp, '012345')
+  await user.click(button('초대 코드 발급'))
+  await screen.findByText('다시 시도하세요.')
+  expect(otp.value).toBe('')
+  expect(requests.find(row => row.url.endsWith('/auth/admin/invitations'))?.body).toContain('"totp":"012345"')
+})

@@ -7,7 +7,7 @@ import { useHostedStatus } from './hostedState'
 
 type Invitation = { code: string, expires_at: string }
 
-export default function HostedAdminInvites() {
+export default function HostedAdminInvites({ totpRequired = false }: { totpRequired?: boolean }) {
   const [kind, setKind] = useState<'invite' | 'email'>('invite')
   const [issued, setIssued] = useState<Invitation | null>(null)
   const [busy, setBusy] = useState(false)
@@ -23,6 +23,8 @@ export default function HostedAdminInvites() {
     const data = new FormData(form)
     const password = form.elements.namedItem('password') as HTMLInputElement
     password.value = ''
+    const totp = form.elements.namedItem('totp') as HTMLInputElement | null
+    if (totp) totp.value = ''
     pending.current = true
     setBusy(true)
     setError('')
@@ -66,6 +68,7 @@ export default function HostedAdminInvites() {
         <label>{tr("새 로그인 이메일")}<input name="new_email" type="email" required maxLength={254} autoComplete="off" /></label>
       </>}
       <label>{tr("관리자 계정 암호")}<input name="password" type="password" required maxLength={128} autoComplete="current-password" /></label>
+      {totpRequired && <label>{tr("관리자 인증 앱 코드")}<input name="totp" type="text" inputMode="numeric" pattern="[0-9]{6}" required autoComplete="one-time-code" minLength={6} maxLength={6} /></label>}
       {error && <p className="error" role="alert">{systemText(error)}</p>}
       <button className="primary" disabled={busy}>{kind === 'invite' ? tr("초대 코드 발급") : tr("이메일 변경 코드 발급")}</button>
     </form>}

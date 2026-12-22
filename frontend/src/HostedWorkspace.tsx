@@ -66,7 +66,7 @@ const blankWorkbook = (): Workbook => ({
   accounts: [], assets: [], buckets: [], liabilities: [], deposits: [], journal: [],
 })
 
-type Session = { email: string, owner_id: string, expires_at: string, can_issue_invites?: boolean }
+type Session = { email: string, owner_id: string, expires_at: string, can_issue_invites?: boolean, admin_totp_required?: boolean }
 
 function Login({ done, resume, notice }: { done: (session: Session) => void, resume?: string, notice?: string }) {
   const [mode, setMode] = useState<'login' | 'activate' | 'reset'>('login')
@@ -658,7 +658,7 @@ export default function HostedWorkspace() {
       {visited.has('income') && <div hidden={!active('income')}><HostedIncome active={active('income')} /></div>}
       {visited.has('tax') && <div hidden={!active('tax')}><HostedTax active={active('tax')} /></div>}
       {visited.has('retirement') && <div hidden={!active('retirement')}><App hosted active={active('retirement')} /></div>}
-      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} />{active('account') && session.can_issue_invites === true && <HostedAdminInvites key={'invite:' + session.owner_id} />}{active('account') && <HostedEmailChange key={'email:' + session.owner_id} dirty={dirty} done={() => { reset(); setEmailChanged(true) }} />}<section className="panel hosted-panel">
+      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} />{active('account') && session.can_issue_invites === true && <HostedAdminInvites key={'invite:' + session.owner_id} totpRequired={session.admin_totp_required === true} />}{active('account') && <HostedEmailChange key={'email:' + session.owner_id} dirty={dirty} done={() => { reset(); setEmailChanged(true) }} />}<section className="panel hosted-panel">
         <h1>{tr("계정 삭제")}</h1>
         <p>{tr("이 계정의 장부·이력·스냅샷·점검 설정·전망·은퇴 보관함을 영구 삭제합니다. 필요한 파일은 삭제 전에 내려받으세요.")}</p>
         <form className="hosted-form" onSubmit={deleteAccount}>

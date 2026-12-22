@@ -6,6 +6,7 @@ from datetime import timedelta
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import EmailStr
 
+from .admin_mfa import AdminTotpInput, consume_admin_totp
 from .hosted_auth import (
     Config, Owner, PasswordInput, Redeem, digest, lock_emails,
     lock_reauthenticated_account, normalized_email, reauth_snapshot,
@@ -14,7 +15,7 @@ from .hosted_auth import (
 router = APIRouter(prefix="/api/v1/auth")
 
 
-class EmailChangeProofRequest(PasswordInput):
+class EmailChangeProofRequest(PasswordInput, AdminTotpInput):
     current_email: EmailStr
     new_email: EmailStr
 
@@ -38,6 +39,7 @@ def issue_email_change(data: EmailChangeProofRequest, request: Request, owner: O
     with cfg.connect() as db:
         lock_emails(db, current, new)
         lock_reauthenticated_account(db, cfg, owner, request, admin)
+        consume_admin_totp(db, owner, data.totp)
         target = db.execute(
             "SELECT id FROM wealthlens.accounts WHERE email = %s FOR UPDATE", (current,)
         ).fetchone()

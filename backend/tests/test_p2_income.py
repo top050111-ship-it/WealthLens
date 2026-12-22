@@ -340,7 +340,7 @@ def test_future_income_plan_cannot_be_overwritten_and_raw_export_survives(
     with hosted_database.connect() as db:
         db.execute(
             "UPDATE wealthlens.income_plans SET document=%s",
-            (Jsonb(data | {"version": 2}),),
+            (Jsonb(hosted_database.plans_codec.seal(data | {"version": 2}, a.get("/api/v1/auth/session").json()["owner_id"], saved["revision"], "income_plans")),),
         )
     assert a.get("/api/v1/income-plan").status_code == 409
     assert a.get("/api/v1/income-plan/export").json()["plan"]["version"] == 2
