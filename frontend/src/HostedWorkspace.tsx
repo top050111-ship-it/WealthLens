@@ -13,6 +13,7 @@ import { downloadJson } from './download'
 import HostedForecast from './HostedForecast'
 import HostedTax from './HostedTax'
 import HostedSessions from './HostedSessions'
+import HostedAdminInvites from './HostedAdminInvites'
 import ReauthDialog from './ReauthDialog'
 import WorkspaceRecovery from './WorkspaceRecovery'
 import V2Editor from './V2Editor'
@@ -61,7 +62,7 @@ const blankWorkbook = (): Workbook => ({
   accounts: [], assets: [], buckets: [], liabilities: [], deposits: [], journal: [],
 })
 
-type Session = { email: string, owner_id: string, expires_at: string }
+type Session = { email: string, owner_id: string, expires_at: string, can_issue_invites?: boolean }
 
 function Login({ done, resume }: { done: (session: Session) => void, resume?: string }) {
   const [mode, setMode] = useState<'login' | 'activate' | 'reset'>('login')
@@ -649,7 +650,7 @@ export default function HostedWorkspace() {
       {visited.has('income') && <div hidden={!active('income')}><HostedIncome active={active('income')} /></div>}
       {visited.has('tax') && <div hidden={!active('tax')}><HostedTax active={active('tax')} /></div>}
       {visited.has('retirement') && <div hidden={!active('retirement')}><App hosted active={active('retirement')} /></div>}
-      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} /><section className="panel hosted-panel">
+      {visited.has('account') && <div hidden={!active('account')}><main className="shell hosted-shell"><HostedSessions active={active('account')} />{active('account') && session.can_issue_invites === true && <HostedAdminInvites key={session.owner_id} />}<section className="panel hosted-panel">
         <h1>{tr("계정 삭제")}</h1>
         <p>{tr("이 계정의 장부·이력·스냅샷·점검 설정·전망·은퇴 보관함을 영구 삭제합니다. 필요한 파일은 삭제 전에 내려받으세요.")}</p>
         <form className="hosted-form" onSubmit={deleteAccount}>
