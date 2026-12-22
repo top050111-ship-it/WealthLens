@@ -415,6 +415,7 @@ def test_maintenance_waits_for_account_without_holding_workspace_lock(hosted_dat
     from time import monotonic, sleep
     from app.hosted_cli import purge_owner_documents
     from app.workspace import archive_document
+    from app.ledger_storage import open_row
 
     owner, _, _, _, _ = setup(hosted_database)
     owner_id = owner.get("/api/v1/auth/session").json()["owner_id"]
@@ -423,7 +424,7 @@ def test_maintenance_waits_for_account_without_holding_workspace_lock(hosted_dat
             "SELECT revision,document,updated_at FROM wealthlens.workspaces WHERE owner_id=%s",
             (owner_id,),
         ).fetchone()
-        archive_document(db, owner_id, row)
+        archive_document(db, hosted_database, owner_id, open_row(hosted_database, owner_id, row))
         db.execute(
             "UPDATE wealthlens.workspace_history SET archived_at=now()-interval '31 days' WHERE owner_id=%s",
             (owner_id,),

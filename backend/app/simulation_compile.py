@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import Field
+from .ledger_storage import SPENDING, open_plan_row
 from .hosted_auth import Config, Owner, Input
 from .spending_plan import (
     SpendingPlan,
@@ -74,11 +75,12 @@ class CompileRequest(Input):
 def snapshots(owner, cfg):
     with cfg.connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        source = parse_sources(source_rows(db, owner))
+        source = parse_sources(source_rows(db, cfg, owner))
         spending = db.execute(
             "SELECT revision,document FROM wealthlens.spending_plans WHERE owner_id=%s",
             (owner,),
         ).fetchone()
+    spending = open_plan_row(cfg, owner, spending, SPENDING)
     if source[1] is None or spending is None:
         raise HTTPException(409, "P1 v2 장부와 P2 가구, P3 지출을 먼저 저장하세요.")
     try:

@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, SecretStr, model_validator
 from psycopg.types.json import Jsonb
+from .ledger_storage import REVIEW, open_plan_row, open_row
 from .hosted_auth import Input, Owner, Config, normalized_email, verify_account_password
 from .workspace import RawWorkspace
 from .transactions import canonical
@@ -48,7 +49,7 @@ class ShareInput(Input):
         return self
 
 
-def source_rows(db, owner, lock=False):
+def source_rows(db, cfg, owner, lock=False):
     rows = []
     for table in ("workspaces", "review_settings", "budget_books", "transaction_books"):
         rows.append(
@@ -60,6 +61,8 @@ def source_rows(db, owner, lock=False):
         )
     if rows[0] is None:
         raise HTTPException(404, "먼저 공유할 장부를 저장하세요.")
+    rows[0] = open_row(cfg, owner, rows[0])
+    rows[1] = open_plan_row(cfg, owner, rows[1], REVIEW)
     return rows
 
 
@@ -87,9 +90,9 @@ def recipients(db, data, owner, lock=False):
     return rows
 
 
-def preview_value(db, data, owner, lock=False):
+def preview_value(db, cfg, data, owner, lock=False):
     people = recipients(db, data, owner, lock)
-    rows = source_rows(db, owner, lock)
+    rows = source_rows(db, cfg, owner, lock)
     payload = project(rows, data.scopes, data.hide_amounts)
     refs = [str(r["revision"]) if r and "revision" in r else None for r in rows]
     digest = hashlib.sha256(
@@ -111,7 +114,7 @@ def preview_value(db, data, owner, lock=False):
 @router.post("/preview")
 def preview(data: ShareInput, owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        people, payload, digest = preview_value(db, data, owner)
+        people, payload, digest = preview_value(db, cfg, data, owner)
     return {
         "payload": payload,
         "digest": digest,
@@ -126,7 +129,7 @@ def preview(data: ShareInput, owner: Owner, cfg: Config):
 @router.post("", status_code=201)
 def create(data: ShareInput, owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        people, payload, digest = preview_value(db, data, owner, True)
+        people, payload, digest = preview_value(db, cfg, data, owner, True)
         if data.expected_digest != digest:
             raise HTTPException(
                 409, "공유 원본/설정이 바뀌었습니다. 정확한 공유 미리보기로 생성하세요."
@@ -316,7 +319,7 @@ def open_share(data: OpenShare, owner: Owner, cfg: Config):
                 row["frozen_payload"]
                 if row["mode"] == "snapshot"
                 else project(
-                    source_rows(db, row["owner_id"]), row["scopes"], row["hide_amounts"]
+                    source_rows(db, cfg, row["owner_id"]), row["scopes"], row["hide_amounts"]
                 )
             )
     if not allowed:

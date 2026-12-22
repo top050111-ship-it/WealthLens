@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, SecretStr, ValidationError
 from psycopg.types.json import Jsonb
+from .ledger_storage import open_row
 from .hosted_auth import Owner, Config, Input, verify_account_password
 from .budget_model import BudgetPlan, Actual
 from .budget_engine import analyze_budget
@@ -33,7 +34,7 @@ class Mutation(Input):
     expected_digest: Annotated[str, Field(pattern="^[a-f0-9]{64}$")] | None = None
 
 
-def sources(db, owner, lock=False):
+def sources(db, cfg, owner, lock=False):
     if lock:
         db.execute(
             "SELECT id FROM wealthlens.accounts WHERE id=%s FOR UPDATE", (owner,)
@@ -47,6 +48,7 @@ def sources(db, owner, lock=False):
                 (owner,),
             ).fetchone()
         )
+    rows[0] = open_row(cfg, owner, rows[0])
     return rows
 
 
@@ -127,7 +129,7 @@ def view(rows):
 @router.get("")
 def read(owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        return view(sources(db, owner))
+        return view(sources(db, cfg, owner))
 
 
 @router.get("/options")
@@ -136,7 +138,7 @@ def options(owner: Owner, cfg: Config):
     from .budget_model import Actual
 
     with cfg.connect() as db:
-        ledger, trades, _ = sources(db, owner)
+        ledger, trades, _ = sources(db, cfg, owner)
     book = read_document(ledger["document"])[0] if ledger else None
     tx = TransactionPlan.model_validate(trades["document"]) if trades else None
     links = []
@@ -176,7 +178,7 @@ def options(owner: Owner, cfg: Config):
 @router.post("/preview")
 def preview(data: Mutation, owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        return prepare(data, sources(db, owner))
+        return prepare(data, sources(db, cfg, owner))
 
 
 def persist(db, owner, rows, plan):
@@ -212,7 +214,7 @@ def persist(db, owner, rows, plan):
 @router.post("/commit")
 def commit(data: Mutation, owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        rows = sources(db, owner, True)
+        rows = sources(db, cfg, owner, True)
         preview = prepare(data, rows)
         if data.expected_digest != preview["digest"]:
             raise HTTPException(409, "정확한 예산 미리보기로 확정하세요.")
@@ -231,7 +233,7 @@ def actual_key(a):
 @router.post("/csv-preview")
 def csv_preview(data: CsvRequest, owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        rows = sources(db, owner)
+        rows = sources(db, cfg, owner)
         prepare(data, rows)
         if data.kind == "budgets":
             return preview_budget_rows(data, rows)
@@ -386,8 +388,8 @@ class Restore(Input):
     expected_digest: str | None = None
 
 
-def restored_preview(db, owner, data, lock=False):
-    rows = sources(db, owner, lock)
+def restored_preview(db, cfg, owner, data, lock=False):
+    rows = sources(db, cfg, owner, lock)
     entry = db.execute(
         "SELECT before_document FROM wealthlens.budget_history WHERE owner_id=%s AND id=%s AND created_at>=now()-%s",
         (owner, data.history_id, timedelta(days=HISTORY_DAYS)),
@@ -413,7 +415,7 @@ def restored_preview(db, owner, data, lock=False):
 @router.post("/restore-preview")
 def restore_preview(data: Restore, owner: Owner, cfg: Config):
     with cfg.connect() as db:
-        return restored_preview(db, owner, data)[1]
+        return restored_preview(db, cfg, owner, data)[1]
 
 
 class RestoreCommit(Restore):
@@ -424,7 +426,7 @@ class RestoreCommit(Restore):
 def restore(data: RestoreCommit, owner: Owner, cfg: Config):
     verify_account_password(cfg, owner, data.password)
     with cfg.connect() as db:
-        rows, preview = restored_preview(db, owner, data, True)
+        rows, preview = restored_preview(db, cfg, owner, data, True)
         if preview["digest"] != data.expected_digest:
             raise HTTPException(409, "정확한 예산 복원 미리보기로 확정하세요.")
         return persist(db, owner, rows, preview["plan"])
@@ -441,7 +443,7 @@ class Export(Input):
 def export(data: Export, owner: Owner, cfg: Config):
     verify_account_password(cfg, owner, data.password)
     with cfg.connect() as db:
-        rows = sources(db, owner)
+        rows = sources(db, cfg, owner)
         if data.basis == "draft" and data.draft is None:
             raise HTTPException(422, "내보낼 초안이 없습니다.")
         entries = (
