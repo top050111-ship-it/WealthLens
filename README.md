@@ -172,6 +172,10 @@ CI는 프런트엔드, PostgreSQL 백엔드, 별도 호스팅 E2E와 비밀값 �
 
 웹 빌드는 `frontend/dist/server/index.js`에 브라우저 자산을 포함한 Worker를 만든다. Sites 배포는 해당 프로젝트의 `frontend/.openai/hosting.json`과 D1 `DB` 바인딩이 필요하다. `WEALTHLENS_SITES_DEPLOY=1 npm run build`는 설정 파일이 없으면 실패한다. 로컬·FastAPI 빌드는 해당 파일 없이 가능하다. 스키마는 `frontend/drizzle/`의 SQL로 배포한다. Worker는 사용자 ID를 보장하는 Sites 인증 계층 뒤에서만 실행한다. 이 저장소의 합성 브라우저 검증은 실제 Sites 헤더 경계 검증을 대체하지 않는다.
 
+## 별도 운영 보안 실험 (기본 비활성)
+
+장부 및 서버 복구 이력에 대한 제한된 PostgreSQL 행 접근 통제(RLS)와 AES-256-GCM 문서 암호화의 단계적 적용 코드를 제공한다. 두 기능은 운영 DB에 자동 적용되지 않는다. 기존 무료 피드백 시험판은 가상 데이터 전용이다. 계정·공유·전망 워커 전체의 RLS 및 별도 소득·지출·거래·예산·스냅샷 등 파생 정보 암호화는 아직 완료되지 않았으며, 실제 재무정보 처리 승인을 의미하지 않는다. [RLS 실험](docs/ledger-rls-pilot.md) · [장부 암호화 전환/키 회전](docs/operations/ledger-encryption.md) · [운영 전 검증 조건](docs/production-security-gates.md).
+
 ## 설계와 참고 문서
 
 - [ADR 0001 · 계정 기반 호스팅과 데이터 격리](docs/adr/ADR-0001-hosted-accounts-security.md)

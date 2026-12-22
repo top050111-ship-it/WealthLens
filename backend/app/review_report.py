@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, model_validator
 from psycopg.types.json import Jsonb
+from .ledger_storage import open_row
 from .hosted_auth import Input, Owner, Config, verify_account_password
 from .workspace import RawWorkspace
 from .ledger_versions import read_document
@@ -475,6 +476,7 @@ def report(owner: Owner, cfg: Config):
             "SELECT revision,document,updated_at FROM wealthlens.workspaces WHERE owner_id=%s",
             (owner,),
         ).fetchone()
+        row = open_row(cfg, owner, row)
         settings = db.execute(
             "SELECT revision,settings FROM wealthlens.review_settings WHERE owner_id=%s",
             (owner,),

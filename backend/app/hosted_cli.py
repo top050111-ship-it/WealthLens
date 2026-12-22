@@ -1,6 +1,9 @@
 import argparse
 from datetime import timedelta
 
+import psycopg
+
+from .ledger_storage import LedgerStorageError, reencrypt_existing
 from .hosted_auth import issue_code
 from .hosted_db import hosted_config, migrate
 
@@ -42,15 +45,28 @@ def main():
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate")
+    reencrypt = commands.add_parser("reencrypt-ledger")
+    reencrypt.add_argument("--allow-legacy-plaintext", action="store_true")
     commands.add_parser("purge-expired")
     for name in ("invite", "reset"):
         commands.add_parser(name).add_argument("email")
     args = parser.parse_args()
-    cfg = hosted_config()
+    try:
+        cfg = hosted_config()
+    except ValueError as error:
+        parser.error(str(error))
     if cfg is None:
         parser.error("Set WEALTHLENS_HOSTED_DATABASE_URL and WEALTHLENS_HOSTED_ORIGIN.")
     if args.command == "migrate":
         migrate(cfg)
+    elif args.command == "reencrypt-ledger":
+        try:
+            counts = reencrypt_existing(cfg, allow_legacy=args.allow_legacy_plaintext)
+        except LedgerStorageError as error:
+            parser.error(str(error))
+        except psycopg.Error:
+            parser.error("Ledger rewrite aborted; verify maintenance role, database state and lock availability.")
+        print(f"Re-encrypted: {counts}")
     elif args.command == "purge-expired":
         # Authentication cleanup commits before account/document locks: authentication rows
         # and owner documents have independent locking order.

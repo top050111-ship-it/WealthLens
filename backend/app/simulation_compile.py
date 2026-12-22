@@ -74,7 +74,7 @@ class CompileRequest(Input):
 def snapshots(owner, cfg):
     with cfg.connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        source = parse_sources(source_rows(db, owner))
+        source = parse_sources(source_rows(db, cfg, owner))
         spending = db.execute(
             "SELECT revision,document FROM wealthlens.spending_plans WHERE owner_id=%s",
             (owner,),

@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
+from .ledger_storage import open_row
 from .hosted_auth import Input, Owner, Config, verify_account_password
 from .workspace import read_document, RawWorkspace
 from .ledger import ledger_summary
@@ -145,6 +146,7 @@ def create(data: CreateSnapshot, owner: Owner, cfg: Config):
         ).fetchone()
         if not row or row["revision"] != data.revision:
             raise HTTPException(409, "저장 장부 리비전이 바뀌었습니다. 다시 읽으세요.")
+        row = open_row(cfg, owner, row)
         book = read_document(row["document"])[0]
         if book.as_of != data.month_end:
             raise HTTPException(
@@ -234,6 +236,7 @@ def listing(owner: Owner, cfg: Config):
             )
     suggestion = "월말 기준 장부를 저장하고 수동 스냅샷을 만드세요. 정기 자동 생성은 실행하지 않습니다."
     if current:
+        current = open_row(cfg, owner, current)
         asof = current["document"].get("as_of")
         if asof and asof not in {r["month_end"].isoformat() for r in rows}:
             suggestion = f"저장 기준일 {asof}: 해당 월 스냅샷이 없습니다. 월말 기준일·평가액을 확인하세요."

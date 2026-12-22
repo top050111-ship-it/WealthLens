@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import Field, ValidationError, model_validator
 from psycopg.types.json import Jsonb
 
+from .ledger_storage import open_row
 from .assumptions import AssumptionSet, default_set
 from .hosted_auth import Input, Owner, Config
 from .income_plan import IncomePlan
@@ -916,7 +917,7 @@ def housing_cost(plan, household, workspace, year, months, inflation_factor):
     return management, opportunity
 
 
-def source_rows(db, owner, lock=False):
+def source_rows(db, cfg, owner, lock=False):
     suffix = " FOR SHARE" if lock else ""
     income = db.execute(
         "SELECT revision,document FROM wealthlens.income_plans WHERE owner_id=%s"
@@ -928,7 +929,7 @@ def source_rows(db, owner, lock=False):
         + suffix,
         (owner,),
     ).fetchone()
-    return income, workspace
+    return income, open_row(cfg, owner, workspace)
 
 
 def parse_sources(rows):
@@ -969,7 +970,7 @@ class Update(Input):
 def options(owner: Owner, cfg: Config):
     with cfg.connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        source = parse_sources(source_rows(db, owner))
+        source = parse_sources(source_rows(db, cfg, owner))
     catalog = read_catalog()
     return {
         "household": source[0],
@@ -1004,7 +1005,7 @@ def read(owner: Owner, cfg: Config):
 def preview(data: SpendingPlan, owner: Owner, cfg: Config):
     with cfg.connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        source = parse_sources(source_rows(db, owner))
+        source = parse_sources(source_rows(db, cfg, owner))
     assert_sources(data, source)
     return {"plan": data, "analysis": evaluate_spending(data, source[0], source[1])}
 
@@ -1015,7 +1016,7 @@ def save(data: Update, owner: Owner, cfg: Config):
         db.execute(
             "SELECT id FROM wealthlens.accounts WHERE id=%s FOR UPDATE", (owner,)
         )
-        source = parse_sources(source_rows(db, owner, True))
+        source = parse_sources(source_rows(db, cfg, owner, True))
         assert_sources(data.plan, source)
         existing = db.execute(
             "SELECT revision,document FROM wealthlens.spending_plans WHERE owner_id=%s FOR UPDATE",

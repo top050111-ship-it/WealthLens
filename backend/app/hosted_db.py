@@ -1,7 +1,7 @@
 """Opt-in PostgreSQL configuration independent of the Phase 0 readiness probe."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -9,6 +9,8 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.conninfo import conninfo_to_dict
+
+from .ledger_storage import LedgerCodec, LedgerConfigError
 
 migration_directory = Path(__file__).with_name("migrations")
 API_STATEMENT_TIMEOUT_MS = 15_000
@@ -24,6 +26,7 @@ class HostedConfig:
     database_url: str
     origin: str
     invite_admin_id: UUID | None = None
+    ledger_codec: LedgerCodec = field(default_factory=LedgerCodec, repr=False)
 
     def can_issue_invites(self, owner_id: UUID) -> bool:
         return self.invite_admin_id is not None and self.invite_admin_id == owner_id
@@ -72,7 +75,11 @@ def hosted_config() -> HostedConfig | None:
         admin_id = UUID(os.environ.get("WEALTHLENS_HOSTED_INVITE_ADMIN_ACCOUNT_ID", ""))
     except ValueError:
         admin_id = None  # Missing/malformed configuration never grants a role.
-    return HostedConfig(dsn, origin, admin_id)
+    try:
+        ledger_codec = LedgerCodec.from_env()
+    except LedgerConfigError:
+        return None  # Reject the hosted configuration; never silently fall back to plaintext.
+    return HostedConfig(dsn, origin, admin_id, ledger_codec)
 
 
 def validate_dsn(dsn: str):

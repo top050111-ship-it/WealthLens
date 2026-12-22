@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import Field, model_validator, ValidationError
 from psycopg.types.json import Jsonb
 
+from .ledger_storage import open_row
 from .hosted_auth import Config, Input, Owner
 from .ledger import Money, BasisPoints, round_won
 from .tax_rules import retirement_parameters, read_rules
@@ -872,7 +873,7 @@ def save(data: Update, owner: Owner, cfg: Config):
         ).fetchone()
         from .workspace import with_summary
 
-        validate_links(data.plan, with_summary(current)["workspace"])
+        validate_links(data.plan, with_summary(open_row(cfg, owner, current))["workspace"])
         document = Jsonb(data.plan.model_dump(mode="json"))
         if data.revision is None:
             row = db.execute(
