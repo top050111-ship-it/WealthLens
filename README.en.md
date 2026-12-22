@@ -1,10 +1,47 @@
 # WealthLens
 
+[Invite-only feedback review and remaining operational conditions](docs/final-review-2026-12-22.md)
+
 [한국어](README.md) · English
 
 WealthLens helps people inspect their asset records and retirement assumptions together: what is available to spend, which income starts later, and when expenses can create a bridge-period shortfall. It provides general information, not personal financial or tax advice, investment recommendations, or a guarantee of benefits or returns.
 
 There are no live brokerage/bank connections, financial-account credentials, scraping, order execution, product comparisons, or recommendations to buy, subscribe, cancel or sell. Import files and enter verified values yourself. All demonstration data is synthetic.
+
+## Choose the right environment
+
+| Environment | What to expect |
+| --- | --- |
+| Existing ChatGPT Sites / D1 | Owner-only retirement calculator and encrypted plan storage. It keeps its own address and data, separate from preview accounts. |
+| Separate free Render / Neon preview | Private, synthetic-only feedback with a shared access password and an individually invited account. The operator shares the address and access details privately. Do not enter real financial data or upload files with personal information. This is neither public signup nor production, and the first load may be slow after inactivity. |
+| Local FastAPI / PostgreSQL | Run the full invited-account workspace and forecast worker at one origin. See [local setup](#run-locally) and the [hosted runbook](docs/hosted.md). |
+
+## Getting started as an invited user
+
+1. If you are using the free preview, enter the shared preview password first. Choose **Use invitation code**, enter the one-time code and set your own account password. Returning users sign in with their account email and password. The preview password, invitation code, account password and retirement-plan passphrase are separate.
+2. In **Ledger**, make a fictional account before adding assets, debts, deposit contracts or purpose buckets. Select **Save ledger** to write your changes to the server. Money fields display `2500000` as `2,500,000`. Check the currency and monthly/annual units on each label, and leave grouping commas out of CSV values.
+3. Use the menu below, and expand **Quick guide** on a tab for examples and the next step, or open the retirement calculator or synthetic demo to explore separately from the ledger. Refreshing the demo discards only demo edits.
+
+| Menu | What to do there |
+| --- | --- |
+| Ledger; transactions and cost basis; budget and cash flow | Record valuations with dates and currencies, transactions, and monthly budgets/actuals. Review CSV previews before applying them. |
+| Dashboard and review; monthly snapshots | Review evidence and compare your ledger across month-end snapshots. |
+| Retirement income; retirement spending; integrated simulation | Enter when income starts and when expenses fall due, then compare bridge periods and shortfall risks. |
+| Multi-asset forecast; retirement calculator | The server worker runs multi-asset distributions; the separate retirement calculator runs in the browser. |
+| Tax review | Explore the narrowly scoped rules below without changing the ledger or integrated forecasts. |
+| Sharing and security history; account settings | Share read-only with selected existing invitees or revoke access, and manage sessions, passwords and sign-in email. |
+
+### Invitations and sign-in email changes
+
+An administrator designated by the operator re-enters their password to issue a code from Account settings. The app never sends email. The administrator verifies the intended invitee and delivers the code privately.
+
+To change a sign-in email, the administrator sends a 30-minute one-time code **only to the new address**. The account holder stays signed in with the old address, saves drafts and submits the code and current password under **Account settings → Change sign-in email**. All previous sessions end; sign in again using the new address and same password. The account and data are unchanged; prior share grantors cannot see the new sign-in email. See the [administrator runbook](docs/hosted-invite-admin.md).
+
+### Standalone Korean tax review
+
+The opt-in official-source catalog covers ordinary ISA and ordinary eligible personal pension savings/IRP contributions for Korean residents on **evaluation dates December 3–31, 2026**. This is the supported review window, not the enactment date of the laws. ISA inputs use institution-confirmed statutory net gains, not principal; pension credits are estimates before final tax-liability limits, not refunds. Special regimes, early closure, withdrawals, transfers and other dates (including 2027) are not covered. Unsupported inputs report that a rule or confirmation is needed. Clear temporary tax inputs and results when finished; this does not alter saved data.
+
+Depending on configuration, the tab uses the fictional 2024 tax example or the verified 2026 rules with fictional inputs. The UI distinguishes them. Neither example is applied to integrated projections. Do not use actual financial information in the preview. The preview warning remains visible across signed-in pages. See [covered rules and official sources](docs/tax-engine-ops.md#검증된-한국-규칙-세제-검토-탭-2026년-12월).
 
 ## What is implemented
 
@@ -96,6 +133,8 @@ npm --prefix tests/browser ci --ignore-scripts
 (cd tests/browser && node --test retirement.test.mjs guards.test.mjs)
 (cd backend && uv run --locked python ../tests/run_hosted_e2e.py)
 ```
+
+[GitHub Actions CI](https://github.com/top050111-ship-it/WealthLens/actions/runs/51064872275) passed on feature baseline `beef4f4`. This used synthetic data; it was neither production certification nor a live-service check.
 
 CI checks frontend, PostgreSQL integration, browser flows, dependency audits and secret scanning. Locale tests check catalog completeness/placeholders, every demo core tab, explicit currencies/dates, and preservation of user text/credentials during switching. Original machine values remain unchanged so authorization and response validation are independent of language.
 

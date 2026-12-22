@@ -12,7 +12,7 @@ GATE = "test-only-long-gate-password"
 ACCESS = "/__preview_access"
 
 
-def call_gate(headers=(), path="/", method="GET", body=b"", now=None):
+def call_gate(headers=(), path="/", method="GET", body=b"", now=None, stall=False):
     observed, messages = [], []
     fake = types.ModuleType("app.main")
     async def downstream(scope, receive, send):
@@ -29,9 +29,11 @@ def call_gate(headers=(), path="/", method="GET", body=b"", now=None):
         sys.modules.pop("free_test_gate",None)
         from free_test_gate import app
         events = iter([{"type":"http.request","body":body,"more_body":False}])
-        async def receive(): return next(events)
+        async def receive():
+            if stall: await asyncio.Event().wait()
+            return next(events)
         async def send(event): messages.append(event)
-        with patch("free_test_gate.time.time", return_value=now if now is not None else 10000):
+        with patch("free_test_gate.time.time", return_value=now if now is not None else 10000), patch("free_test_gate.FORM_READ_SECONDS", 0.01):
             asyncio.run(app({"type":"http","method":method,"path":path,"headers":list(headers)},receive,send))
     return messages[0]["status"], observed, dict(messages[0]["headers"]), messages[1]["body"]
 
@@ -66,6 +68,7 @@ class TestGate(unittest.TestCase):
         status, observed, _, _=call_gate([auth("preview:"+GATE),(b"other",b"ok")])
         self.assertEqual(status,200)
         self.assertEqual(observed[0]["headers"],[(b"other",b"ok")])
+        self.assertEqual(call_gate([auth("preview:"+GATE)])[2][b"x-robots-tag"], b"noindex, nofollow, noarchive")
     def test_health_only_get_bypass(self):
         self.assertEqual(call_gate(path="/api/health")[0],200)
         self.assertEqual(call_gate(path="/api/health",method="POST")[0],401)
@@ -80,6 +83,10 @@ class TestGate(unittest.TestCase):
         self.assertIn(b'type="password"',body)
         self.assertNotIn(GATE.encode(),body)
         self.assertIn(b"no-store",hdr[b"cache-control"])
+        self.assertEqual(hdr[b"strict-transport-security"], b"max-age=31536000")
+        self.assertIn(b"noindex", hdr[b"x-robots-tag"])
+        self.assertIn(b"frame-ancestors", hdr[b"content-security-policy"])
+        self.assertIn(b"payment=()", hdr[b"permissions-policy"])
     def test_wrong_password_and_cross_origin_do_not_issue_cookie(self):
         self.assertEqual(submit("wrong")[0],401)
         self.assertNotIn(b"set-cookie",submit("wrong")[2])
@@ -119,6 +126,17 @@ class TestGate(unittest.TestCase):
         self.assertEqual(call_gate(password_headers(),ACCESS,"POST",b"x"*1025)[0],413)
         self.assertEqual(call_gate(path=ACCESS,method="PUT")[0],405)
         self.assertEqual(call_gate([(b"origin",ORIGIN.encode())],ACCESS,"POST",b"password=x")[0],415)
+    def test_slow_gate_request_times_out_without_issuing_cookie(self):
+        status, observed, hdr, _ = call_gate(password_headers(), ACCESS, "POST", stall=True)
+        self.assertEqual((status, observed), (408, []))
+        self.assertNotIn(b"set-cookie", hdr)
+    def test_declared_length_and_oversized_basic_headers_are_bounded(self):
+        headers = password_headers()
+        for length, status in [(b"1025",413),(b"not-a-number",400),(b"999999999999999999999999",400)]:
+            self.assertEqual(call_gate([*headers, (b"content-length",length)], ACCESS,"POST", stall=True)[0],status)
+        self.assertEqual(call_gate([*headers,(b"content-length",b"1"),(b"content-length",b"1")], ACCESS,"POST", stall=True)[0],400)
+        self.assertEqual(call_gate([*headers,(b"content-length",b"1")],ACCESS,"POST",b"password=x")[0],400)
+        self.assertEqual(call_gate([(b"authorization",b"Basic "+b"A"*5000)])[0],401)
     def test_correct_cookie_does_not_bypass_app(self):
         # Perimeter forwards request; application auth still decides data access.
         status, observed, _, _=call_gate([cookie_header()],"/api/v1/workspace")

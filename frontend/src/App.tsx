@@ -1,3 +1,4 @@
+import InputGuide from './InputGuide'
 import { localized, t as tr, localeTag } from './i18n'
 import { useHostedStatus } from './hostedState'
 import { useEffect, useMemo, useState } from 'react'
@@ -210,6 +211,7 @@ export default function App({ hosted = false, active = true }: { hosted?: boolea
           </div>
         </div>}
       </div>
+      <InputGuide topic={tab === 'design' ? 'retirement' : tab} />
       {tab === 'design' && <Dashboard plan={plan} update={update} basis={basis} showMethod={() => navigate('method')}
         investment={investment} openPortfolio={() => navigate('portfolio')}
         detach={() => changePortfolio({ ...saved, linked: false })} />}

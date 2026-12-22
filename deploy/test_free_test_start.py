@@ -15,6 +15,8 @@ ENV = {
     "WEALTHLENS_TAX_CATALOG": "should-never-be-used.json",
     "WEALTHLENS_SYNTHETIC_TAX_CATALOG": "should-be-overridden.json",
     "WEALTHLENS_VERIFIED_TAX_REVIEW": "1",
+    "WEALTHLENS_ENABLE_API_DOCS": "1",
+    "WEALTHLENS_HOSTED_INVITE_ADMIN_ACCOUNT_ID": "synthetic-account-uuid",
 }
 
 
@@ -45,10 +47,14 @@ def test_already_activated_preview_redeploy_with_legacy_invite():
     for env in (worker, web):
         assert "WEALTHLENS_TAX_CATALOG" not in env
         assert "WEALTHLENS_TEST_INVITE_CODE" not in env
+        assert "WEALTHLENS_ENABLE_API_DOCS" not in env
     assert "WEALTHLENS_TEST_GATE_PASSWORD" not in worker
+    assert "WEALTHLENS_HOSTED_INVITE_ADMIN_ACCOUNT_ID" not in worker
+    assert web["WEALTHLENS_HOSTED_INVITE_ADMIN_ACCOUNT_ID"] == "synthetic-account-uuid"
     assert "WEALTHLENS_SYNTHETIC_TAX_CATALOG" not in worker
     assert "WEALTHLENS_VERIFIED_TAX_REVIEW" not in worker
     assert web["WEALTHLENS_VERIFIED_TAX_REVIEW"] == "1"
+    assert "--ws" in processes[1].args[0] and processes[1].args[0][processes[1].args[0].index("--ws")+1] == "none"
     assert web["WEALTHLENS_SYNTHETIC_TAX_CATALOG"] == "/app/preview-fixtures/synthetic-tax-catalog.json"
 
 

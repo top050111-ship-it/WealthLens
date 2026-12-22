@@ -26,6 +26,7 @@ ADMIN_ROUTES = {
 }
 PRIVILEGED_AUTH_ROUTES = {*ADMIN_ROUTES, REDEEM_EMAIL_ROUTE}
 BODY_TIMEOUT_SECONDS = 3
+AUTHENTICATED_BODY_TIMEOUT_SECONDS = 15
 PUBLIC_MUTATIONS = {("POST", "/api/v1/auth/" + action) for action in ("login", "activate", "reset")}
 # Charge before receiving/decoding/validating the body, including malformed JSON and 413s.
 OWNER_QUOTAS = {
@@ -161,7 +162,7 @@ class HostedBoundary:
             if bounded_auth:
                 maximum = 4096 if route in PRIVILEGED_AUTH_ROUTES else AUTH_BODY_LIMIT
             try:
-                async with asyncio.timeout(BODY_TIMEOUT_SECONDS if bounded_auth else None):
+                async with asyncio.timeout(BODY_TIMEOUT_SECONDS if bounded_auth else AUTHENTICATED_BODY_TIMEOUT_SECONDS):
                     while True:
                         message = await receive()
                         if message["type"] == "http.disconnect":

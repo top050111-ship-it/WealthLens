@@ -461,3 +461,54 @@ def test_maintenance_waits_for_account_without_holding_workspace_lock(hosted_dat
                 )
         pending.result(timeout=5)
     assert owner.get("/api/v1/workspace/history").json()["entries"] == []
+
+
+def test_recipient_email_change_does_not_disclose_new_login_to_existing_grantor(hosted_database, monkeypatch):
+    from app.shares import PRIVATE_RECIPIENT
+    from test_admin_invitations import admin_client
+
+    grantor, recipient, _, _, _ = setup(hosted_database)
+    admin = admin_client(hosted_database, monkeypatch)
+    previous = "p7-share-recipient@example.org"
+    replacement = "private-updated-login@example.org"
+    share, _, _ = create(grantor)
+    assert grantor.get("/api/v1/shares").json()["entries"][0]["recipients"] == [previous]
+    # Simulate an existing, unmigratable grant with no creation-time email generation.
+    legacy, _, _ = create(grantor)
+    with hosted_database.connect() as db:
+        db.execute("UPDATE wealthlens.share_recipients SET granted_email_generation=NULL WHERE share_id=%s", (legacy["id"],))
+    rows = {s["id"]: s for s in grantor.get("/api/v1/shares").json()["entries"]}
+    assert rows[legacy["id"]]["recipients"] == [PRIVATE_RECIPIENT]
+
+    issued = admin.post("/api/v1/auth/admin/email-changes", headers=WRITE, json={
+        "current_email": previous, "new_email": replacement, "password": PASSWORD,
+    })
+    assert issued.status_code == 201
+    assert recipient.post("/api/v1/auth/email-change", headers=WRITE, json={
+        "code": issued.json()["code"], "password": PASSWORD,
+    }).status_code == 204
+    for response, key in (
+        (grantor.get("/api/v1/shares"), "entries"),
+        (grantor.post("/api/v1/shares/export", headers=WRITE, json={"password": PASSWORD}), "shares"),
+    ):
+        assert response.status_code == 200
+        assert replacement not in response.text
+        assert all(row["recipients"] == [PRIVATE_RECIPIENT] for row in response.json()[key])
+    assert recipient.post("/api/v1/auth/login", headers=WRITE, json={
+        "email": replacement, "password": PASSWORD,
+    }).status_code == 200
+    assert open_link(recipient, share["token"]).status_code == 200
+    assert grantor.request("DELETE", "/api/v1/shares/" + share["id"], headers=WRITE, json={}).status_code == 200
+    assert open_link(recipient, share["token"]).status_code == 404
+    new, _, _ = create(grantor, recipient_emails=[replacement])
+    rows = {s["id"]: s for s in grantor.get("/api/v1/shares").json()["entries"]}
+    assert rows[new["id"]]["recipients"] == [replacement]
+    assert rows[legacy["id"]]["recipients"] == [PRIVATE_RECIPIENT]
+    # An older app or vetted operator writes the email without knowledge of
+    # generation metadata; the database must still redact historical grants.
+    directly_updated = "private-operator-update@example.org"
+    with hosted_database.connect() as db:
+        db.execute("UPDATE wealthlens.accounts SET email=%s WHERE email=%s", (directly_updated, replacement))
+    managed = grantor.get("/api/v1/shares")
+    assert managed.status_code == 200 and directly_updated not in managed.text
+    assert all(entry["recipients"] == [PRIVATE_RECIPIENT] for entry in managed.json()["entries"])

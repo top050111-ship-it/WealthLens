@@ -4,6 +4,7 @@ Browser navigation uses a first-party form and a short-lived signed HTTPS-only
 cookie; explicit HTTP Basic remains available to API smoke tests. The actual
 WealthLens invitation/password/session and database authorization stay active.
 """
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -19,8 +20,8 @@ from app.main import app as wealthlens_app
 if os.environ.get("WEALTHLENS_TEST_ONLY") != "1":
     raise RuntimeError("Synthetic-only preview must be explicitly enabled")
 gate = os.environ.get("WEALTHLENS_TEST_GATE_PASSWORD", "")
-if len(gate) < 24:
-    raise RuntimeError("Set a unique 24+ character preview gate password")
+if not 24 <= len(gate) <= 256:
+    raise RuntimeError("Set a unique 24–256 character preview gate password")
 origin = os.environ.get("WEALTHLENS_HOSTED_ORIGIN", "")
 if not origin.startswith("https://") or not origin.endswith(".onrender.com"):
     raise RuntimeError("Use the exact HTTPS preview origin")
@@ -31,10 +32,15 @@ COOKIE = b"__Host-wealthlens_preview_gate"
 ACCESS_PATH = "/__preview_access"
 TTL = 8 * 60 * 60
 MAX_FORM = 1024
+FORM_READ_SECONDS = 3
+MAX_AUTHORIZATION = 4096
 base_headers = [
     (b"cache-control", b"no-store"),
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"same-origin"),
+    (b"strict-transport-security", b"max-age=31536000"),
+    (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=()"),
+    (b"x-robots-tag", b"noindex, nofollow, noarchive"),
 ]
 
 
@@ -68,7 +74,7 @@ def basic_valid(headers):
     candidates = [v for k, v in headers if k.lower() == b"authorization"]
     try:
         raw = candidates[0] if len(candidates) == 1 else b""
-        provided = base64.b64decode(raw[6:], validate=True) if raw[:6].lower() == b"basic " else b""
+        provided = base64.b64decode(raw[6:], validate=True) if len(raw) <= MAX_AUTHORIZATION and raw[:6].lower() == b"basic " else b""
     except (ValueError, binascii.Error):
         provided = b""
     return secrets.compare_digest(provided, expected)
@@ -151,16 +157,31 @@ async def access(scope, receive, send, headers):
     content_types = headers_values(headers, b"content-type")
     if len(content_types) != 1 or content_types[0].split(b";", 1)[0].strip().lower() != b"application/x-www-form-urlencoded":
         return await response(send, 415)
-    body = bytearray()
-    while True:
-        event = await receive()
-        if event["type"] != "http.request":
+    lengths = headers_values(headers, b"content-length")
+    declared = None
+    if lengths:
+        if len(lengths) != 1 or not re.fullmatch(rb"[0-9]{1,10}", lengths[0]):
             return await response(send, 400)
-        body.extend(event.get("body", b""))
-        if len(body) > MAX_FORM:
+        declared = int(lengths[0])
+        if declared > MAX_FORM:
             return await response(send, 413)
-        if not event.get("more_body"):
-            break
+    body = bytearray()
+    try:
+        async with asyncio.timeout(FORM_READ_SECONDS):
+            while True:
+                event = await receive()
+                if event["type"] != "http.request":
+                    return await response(send, 400)
+                chunk = event.get("body", b"")
+                if len(chunk) > MAX_FORM - len(body):
+                    return await response(send, 413)
+                body.extend(chunk)
+                if not event.get("more_body"):
+                    break
+    except TimeoutError:
+        return await response(send, 408)
+    if declared is not None and len(body) != declared:
+        return await response(send, 400)
     try:
         fields = parse_qs(body.decode("utf-8"), strict_parsing=True, keep_blank_values=True, max_num_fields=2)
         pw = fields["password"]
@@ -205,4 +226,11 @@ async def app(scope, receive, send):
             (b"www-authenticate", b'Basic realm="WealthLens synthetic preview"'),
             (b"content-type", b"text/plain; charset=utf-8"),
         ])
-    return await wealthlens_app({**scope, "headers": clean_headers(headers)}, receive, send)
+    async def send_preview(message):
+        if message["type"] == "http.response.start":
+            existing = list(message.get("headers", ()))
+            if not any(name.lower() == b"x-robots-tag" for name, _ in existing):
+                existing.append((b"x-robots-tag", b"noindex, nofollow, noarchive"))
+            message = {**message, "headers": existing}
+        await send(message)
+    return await wealthlens_app({**scope, "headers": clean_headers(headers)}, receive, send_preview)

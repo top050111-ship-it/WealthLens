@@ -17,6 +17,7 @@ from .security_audit import record, listing
 router = APIRouter(prefix="/api/v1/shares")
 MAX_ACTIVE = 50
 MAX_ENTRIES = 200
+PRIVATE_RECIPIENT = "이메일 비공개 수신 계정"
 Scope = Literal["dashboard", "buckets", "review"]
 NOTICE = "읽기 전용 일반 정보이며 개인 재무 자문이 아닙니다. 수익을 보장하지 않습니다."
 
@@ -64,7 +65,7 @@ def source_rows(db, owner, lock=False):
 
 def recipients(db, data, owner, lock=False):
     rows = db.execute(
-        "SELECT id,email FROM wealthlens.accounts WHERE email=ANY(%s) AND verified_at IS NOT NULL",
+        "SELECT id,email,email_generation FROM wealthlens.accounts WHERE email=ANY(%s) AND verified_at IS NOT NULL",
         (data.recipient_emails,),
     ).fetchall()
     if len(rows) != len(data.recipient_emails) or any(r["id"] == owner for r in rows):
@@ -78,10 +79,10 @@ def recipients(db, data, owner, lock=False):
         if len(locked) != len(ids):
             raise HTTPException(409, "계정 상태가 바뀌었습니다. 다시 확인하세요.")
         rows = db.execute(
-            "SELECT id,email FROM wealthlens.accounts WHERE email=ANY(%s) AND verified_at IS NOT NULL",
+            "SELECT id,email,email_generation FROM wealthlens.accounts WHERE email=ANY(%s) AND verified_at IS NOT NULL",
             (data.recipient_emails,),
         ).fetchall()
-        if len(rows) != len(data.recipient_emails):
+        if {r["id"] for r in rows} != set(ids[1:]):
             raise HTTPException(409, "받는 계정 상태가 바뀌었습니다.")
     return rows
 
@@ -153,8 +154,9 @@ def create(data: ShareInput, owner: Owner, cfg: Config):
         ).fetchone()
         for person in people:
             db.execute(
-                "INSERT INTO wealthlens.share_recipients(share_id,recipient_id) VALUES(%s,%s)",
-                (row["id"], person["id"]),
+                """INSERT INTO wealthlens.share_recipients
+                   (share_id,recipient_id,granted_email_generation) VALUES(%s,%s,%s)""",
+                (row["id"], person["id"], person["email_generation"]),
             )
         record(db, owner, "share_create", share_id=row["id"])
         removed = db.execute(
@@ -184,8 +186,13 @@ def list_rows(db, owner):
         (owner, owner, MAX_ENTRIES),
     ).fetchall()
     people = db.execute(
-        "SELECT r.share_id,a.email FROM wealthlens.share_recipients r JOIN wealthlens.shares s ON s.id=r.share_id JOIN wealthlens.accounts a ON a.id=r.recipient_id WHERE s.owner_id=%s",
-        (owner,),
+        """SELECT r.share_id,
+                  CASE WHEN r.granted_email_generation = a.email_generation
+                       THEN a.email ELSE %s END AS email
+           FROM wealthlens.share_recipients r JOIN wealthlens.shares s ON s.id=r.share_id
+           JOIN wealthlens.accounts a ON a.id=r.recipient_id
+           WHERE s.owner_id=%s ORDER BY r.share_id,r.recipient_id""",
+        (PRIVATE_RECIPIENT, owner),
     ).fetchall()
     for row in rows:
         row["recipients"] = [r["email"] for r in people if r["share_id"] == row["id"]]

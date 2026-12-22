@@ -74,6 +74,14 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
     setDrafts(previous => ({ ...previous, [kind]: { ...(catalog?.verified_review ? verifiedPreviewDrafts : syntheticDrafts)[kind] } }))
     setAccount(''); setScope(previous => ({ ...previous, [kind]: false })); setDirty(true); setError(''); setResult(undefined)
   }
+  function clearTemporaryInputs() {
+    setDrafts({ isa: {}, pension: { income_basis: 'employment' } })
+    setAccount('')
+    setScope({ isa: false, pension: false })
+    setResult(undefined)
+    setError('')
+    setDirty(false)
+  }
   async function assess(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const values = Object.fromEntries(inputs[kind].map(([key]) => [key, draft[key] === undefined || draft[key] === '' ? null : Number(draft[key])]))
@@ -92,6 +100,7 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
     {dirty && <p role="status">{tr("세제 검토 · 임시 입력과 결과는 이 창에서만 보관됩니다.")}</p>}
     {catalogError && <p role="alert" className="error">{tr("규칙 조회 실패 · ")}{systemText(catalogError)}</p>}
     <button className="outlined" disabled={busy} onClick={load}>{tr("세제 규칙 다시 조회")}</button>
+    {dirty && <button type="button" className="outlined" disabled={busy} onClick={clearTemporaryInputs}>{tr("세제 임시 입력·결과 지우기")}</button>}
     {catalog && <p role="status">{catalog.status === 'missing_catalog' ? reasons.missing_catalog : tr("사용 가능한 연도: {0}", [...new Set(catalog.rules.filter(rule => rule.kind === kind).map(rule => rule.year))].join(', ') || tr("없음"))}
       {catalog.future_verified_years.length > 0 && tr(" · 확인일이 미래인 연도: {0}", catalog.future_verified_years.join(', '))}
       {catalog.rejected_count > 0 && tr(" · 무효·중복 규칙 {0}개 격리 (관리자 확인 필요)", catalog.rejected_count)}</p>}

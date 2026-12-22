@@ -4,11 +4,14 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BeforeValidator, SecretStr, StringConstraints, ValidationError
 from psycopg.types.json import Jsonb
 
-from .hosted_auth import Config, Input, Owner, limit, passwords, normalize_password, verify_account_password
+from .hosted_auth import (
+    Config, Input, Owner, invalidate_pending_credentials, limit, lock_emails,
+    lock_reauthenticated_account, reauth_snapshot, verify_account_password,
+)
 from .ledger import Workspace, ledger_summary
 from .ledger_v2 import WorkspaceV2
 from .ledger_analysis import analyze
@@ -161,19 +164,17 @@ def validate_workspace(data: Update, owner: Owner, cfg: Config):
 
 
 @router.delete("/account", status_code=204)
-def delete_account(data: DeleteAccount, request: Request, owner: Owner, cfg: Config):
+def delete_account(data: DeleteAccount, request: Request, response: Response, owner: Owner, cfg: Config):
     limit(cfg, request, "delete", str(owner))
-    password = normalize_password(data.password.get_secret_value())
-    if len(password) > 128:
-        raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
+    account = reauth_snapshot(cfg, owner, data.password)
     with cfg.connect() as db:
-        account = db.execute("SELECT email, password_hash FROM wealthlens.accounts WHERE id = %s FOR UPDATE", (owner,)).fetchone()
-        if not account or not passwords.verify(password, account["password_hash"]):
-            raise HTTPException(403, "계정 암호를 확인하세요. 이전 암호 형식이면 다시 로그인한 후 재시도하세요.")
+        lock_emails(db, account["email"])
+        lock_reauthenticated_account(db, cfg, owner, request, account)
         from .security_audit import record
         record(db, None, "account_delete")
-        db.execute("DELETE FROM wealthlens.access_codes WHERE email = %s", (account["email"],))
+        invalidate_pending_credentials(db, owner, account["email"])
         db.execute("DELETE FROM wealthlens.accounts WHERE id = %s", (owner,))
+    response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
 
 
 def merge_journal(published: list, incoming: list):
