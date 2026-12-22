@@ -52,11 +52,12 @@ def main():
     if args.command == "migrate":
         migrate(cfg)
     elif args.command == "purge-expired":
-        # Authentication cleanup commits before account/document locks: code redemption
-        # locks its code before its account, so these rows must not span both phases.
+        # Authentication cleanup commits before account/document locks: authentication rows
+        # and owner documents have independent locking order.
         with cfg.connect(maintenance=True) as db:
             db.execute("DELETE FROM wealthlens.sessions WHERE expires_at <= now()")
             db.execute("DELETE FROM wealthlens.access_codes WHERE expires_at <= now()")
+            db.execute("DELETE FROM wealthlens.email_change_codes WHERE expires_at <= now()")
             db.execute(
                 "DELETE FROM wealthlens.auth_limits WHERE started_at < now() - %s",
                 (timedelta(days=1),),
