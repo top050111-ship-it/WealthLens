@@ -1,3 +1,4 @@
+import MoneyInput from './MoneyInput'
 import { localized, t as tr, localeTag } from './i18n'
 import { useEffect, useId, useState } from 'react'
 import { ChevronDown, RotateCcw, SlidersHorizontal } from 'lucide-react'
@@ -49,11 +50,11 @@ export function Amount({ plan, update, field, compact = false, fallback }: Setti
       <div className="field-line">
         <label htmlFor={id}>{labels[field]}</label>
         <div className={`amount ${invalid ? 'invalid' : ''}`}>
-          <input id={id} type="text" inputMode={isRate ? 'decimal' : 'numeric'}
+          <MoneyInput grouped={!isRate && !isAge} id={id} type="text" inputMode={isRate ? 'decimal' : 'numeric'}
             autoComplete="off" aria-invalid={invalid} aria-describedby={id + '-unit'}
-            value={draft ?? value.toLocaleString(localeTag())}
+            value={draft ?? String(value)}
             onFocus={event => { setDraft(String(value)); event.currentTarget.select() }}
-            onChange={event => setDraft(event.target.value.replace(/,/g, ''))}
+            onValueChange={raw => setDraft(raw.replace(/,/g, ''))}
             onKeyDown={event => {
               if (event.key === 'Enter') event.currentTarget.blur()
               if (event.key === 'Escape') setDraft(null)

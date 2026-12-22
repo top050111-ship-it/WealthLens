@@ -26,7 +26,7 @@ async function setup(status: 'needs_rule' | 'estimated' | 'unavailable') {
   await screen.findByRole('option', { name: '합성 ISA' })
   await user.selectOptions(screen.getByLabelText('저장한 ISA 계좌'), 'isa')
   await waitFor(() => expect((screen.getByLabelText('개설일') as HTMLInputElement).value).toBe('2023-01-01'))
-  for (const input of screen.getAllByRole('spinbutton')) await user.type(input, '0')
+  for (const input of screen.getAllByRole('textbox').filter(input => input.hasAttribute('data-money-input'))) await user.type(input, '0')
   return user
 }
 test.each(['needs_rule', 'estimated'] as const)('renders %s with disclaimer and imported ISA fields', async status => {
