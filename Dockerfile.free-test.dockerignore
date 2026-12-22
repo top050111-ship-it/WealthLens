@@ -6,6 +6,11 @@
 !backend/uv.lock
 !backend/app/
 !backend/app/**
+!backend/tests/
+backend/tests/**
+!backend/tests/fixtures/
+backend/tests/fixtures/**
+!backend/tests/fixtures/synthetic-tax-catalog.json
 !deploy/
 !deploy/free_test_gate.py
 !deploy/free_test_start.py

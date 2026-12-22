@@ -15,6 +15,8 @@ WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY backend/app/ ./app/
+# Only this synthetic, historical test fixture is packaged into the disposable preview.
+COPY backend/tests/fixtures/synthetic-tax-catalog.json /app/preview-fixtures/synthetic-tax-catalog.json
 COPY --from=frontend /build/frontend/dist /app/frontend/dist
 COPY deploy/free_test_gate.py deploy/free_test_start.py ./
 USER preview

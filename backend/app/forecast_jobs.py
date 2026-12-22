@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from time import sleep
+from time import monotonic, sleep
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
@@ -157,6 +157,27 @@ def delete(job_id: UUID, owner: Owner, cfg: Config):
         raise HTTPException(404, "전망 작업을 찾을 수 없습니다.")
 
 
+def throttled_active(check, *, clock=monotonic, interval=0.5):
+    """Bound remote cancellation round trips while retaining a terminal false result.
+
+    The simulation calls active() at its existing safe checkpoints. A positive
+    result is reusable for at most half a second; an unsuccessful probe is
+    terminal. The atomic result UPDATE below must still verify the attempt and
+    its live lease independently of this cache.
+    """
+    next_check = float("-inf")
+    alive = True
+
+    def active():
+        nonlocal next_check, alive
+        if alive and clock() >= next_check:
+            alive = check()
+            next_check = clock() + interval
+        return alive
+
+    return active
+
+
 def run_next(cfg: HostedConfig):
     with cfg.connect() as db:
         db.execute("""UPDATE wealthlens.forecasts SET state = 'failed', failure_reason = 'worker_lost',
@@ -178,7 +199,7 @@ def run_next(cfg: HostedConfig):
     with cfg.connect() as db:
         db.autocommit = True
 
-        def active():
+        def probe():
             return (
                 db.execute(
                     """SELECT id FROM wealthlens.forecasts
@@ -188,6 +209,7 @@ def run_next(cfg: HostedConfig):
                 is not None
             )
 
+        active = throttled_active(probe)
         result, reason = None, None
         try:
             plan = forecast_adapter.validate_python(pending["input"])
@@ -209,7 +231,7 @@ def run_next(cfg: HostedConfig):
         db.execute(
             """UPDATE wealthlens.forecasts SET state = %s, result = %s, failure_reason = %s,
                finished_at = now(), attempt = NULL, lease_until = NULL
-               WHERE id = %s AND attempt = %s AND state = 'running'""",
+               WHERE id = %s AND attempt = %s AND state = 'running' AND lease_until > now()""",
             (
                 "completed" if result else "failed",
                 Jsonb(result) if result else None,

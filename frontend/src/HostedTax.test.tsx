@@ -70,3 +70,35 @@ test('credit-only pension inputs show unknown total capacity and separately labe
   expect(screen.queryByText(/^남은 납입액/)).toBeNull()
   expect(screen.getByText(/공제 제외 납입액 · 미확인/)).toBeTruthy()
 })
+
+test('synthetic mode loads exact fixtures without importing accounts or claiming legal provenance', async () => {
+  const requests: Record<string, unknown>[] = []
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/tax/rules')) return Response.json({ ...catalog, synthetic: true, years: [2024],
+      rules: [{ kind: 'isa', year: 2024, version: 'test' }, { kind: 'pension', year: 2024, version: 'test' }] })
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json({ synthetic: true, status: 'estimated', rule: { id: 'synthetic-example', version: 'test' },
+      remaining_contribution_krw: 500, estimated_tax_krw: 30 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const user = userEvent.setup()
+  render(<HostedTax />)
+  expect(await screen.findByText(/실제 법령·세율이 아닙니다/)).toBeTruthy()
+  expect(screen.queryByLabelText('저장한 ISA 계좌')).toBeNull()
+  expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/workspace'))).toBe(false)
+  await user.click(screen.getByRole('button', { name: '합성 예제 불러오기' }))
+  expect((screen.getByLabelText('세제 기준일') as HTMLInputElement).value).toBe('2024-06-01')
+  await user.click(screen.getByRole('button', { name: '세제 예상액 계산' }))
+  await screen.findByText('예상 세액 30원')
+  expect(requests[0]).toMatchObject({ kind: 'isa', as_of: '2024-06-01', opened: '2021-06-01',
+    variant: 'standard', paid_current_krw: 500, lifetime_paid_krw: 1500,
+    eligible_carry_krw: 300, eligible_net_gain_krw: 400 })
+  expect(screen.queryByRole('link')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '연금저축·IRP·DC' }))
+  await user.click(screen.getByRole('button', { name: '합성 예제 불러오기' }))
+  await user.click(screen.getByRole('button', { name: '세제 예상액 계산' }))
+  expect(requests[1]).toMatchObject({ kind: 'pension', as_of: '2024-12-31', income_basis: 'employment',
+    employment_income_krw: 5000, pension_paid_krw: 800, other_eligible_pension_paid_krw: 400,
+    non_credit_pension_paid_krw: 0 })
+  await screen.findByText('예상 세액 30원')
+})

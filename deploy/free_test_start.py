@@ -1,5 +1,6 @@
 """Fail closed, use a dedicated disposable database, and supervise the existing worker."""
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -13,8 +14,8 @@ if os.environ.get("WEALTHLENS_TEST_ONLY") != "1":
     raise SystemExit("Synthetic test flag required.")
 gate = os.environ.get("WEALTHLENS_TEST_GATE_PASSWORD", "")
 invite = os.environ.get("WEALTHLENS_TEST_INVITE_CODE", "")
-if len(gate) < 24 or len(invite) < 32 or gate == invite:
-    raise SystemExit("Set separate strong preview gate and one-time invite.")
+if len(gate) < 24:
+    raise SystemExit("Set a strong preview gate password.")
 if not os.environ.get("WEALTHLENS_HOSTED_ORIGIN"):
     os.environ["WEALTHLENS_HOSTED_ORIGIN"] = os.environ.get("RENDER_EXTERNAL_URL", "")
 origin = os.environ["WEALTHLENS_HOSTED_ORIGIN"]
@@ -33,20 +34,26 @@ with cfg.connect() as conn:
     account = conn.execute("SELECT 1 FROM wealthlens.accounts WHERE email=%s", (email,)).fetchone()
     previous = conn.execute("SELECT 1 FROM wealthlens.access_codes WHERE email=%s AND purpose='invite'", (email,)).fetchone()
     if not account and not previous:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", invite) or gate == invite:
+            raise SystemExit("Set a separate app-compatible 43-character one-time invite.")
         conn.execute(
             "INSERT INTO wealthlens.access_codes (digest,email,purpose,expires_at) VALUES (%s,%s,'invite',now()+%s)",
             (digest(invite), email, timedelta(hours=24)),
         )
 # Do not pass the invite token to child processes; only its digest exists in the database.
 os.environ.pop("WEALTHLENS_TEST_INVITE_CODE", None)
+# Never load real operator rules in this disposable environment.
+os.environ.pop("WEALTHLENS_TAX_CATALOG", None)
+os.environ.pop("WEALTHLENS_SYNTHETIC_TAX_CATALOG", None)
 worker_env = {**os.environ}
 worker_env.pop("WEALTHLENS_TEST_GATE_PASSWORD", None)
 worker = subprocess.Popen([sys.executable, "-m", "app.forecast_jobs"], env=worker_env)
+web_env = {**os.environ, "WEALTHLENS_SYNTHETIC_TAX_CATALOG": "/app/preview-fixtures/synthetic-tax-catalog.json"}
 web = subprocess.Popen([
     sys.executable, "-m", "uvicorn", "free_test_gate:app",
     "--host", "0.0.0.0", "--port", os.environ.get("PORT", "10000"),
     "--no-proxy-headers", "--no-access-log", "--limit-concurrency", "16",
-])
+], env=web_env)
 def stop(*_):
     for child in (web, worker):
         if child.poll() is None:
