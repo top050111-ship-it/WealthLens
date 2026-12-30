@@ -20,6 +20,8 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8010 --no-proxy-hea
 
 **서버 장부 복구**에서 재인증 후 현재/이전 원본을 내려받거나 이전 기록으로 복원할 수 있다. 덮어쓰기 직전 원본은 서버에 최대 10개, 보관 시각부터 30일간 유지한다(`workspace.py`의 보존 상수). 복원은 현재 리비전이 일치할 때만 새 리비전으로 저장하며 기존 유효 저널은 보존·분기 병합한다. 기본 모드의 이력도 평문 JSONB이며 계정 삭제 시 함께 삭제된다. [버전·복구 구조](schema-v2-design.md)를 참고한다.
 
+호스팅 API의 보호된 요청은 세션 쿠키와 함께 `X-WealthLens-Owner`에 해당 탭의 소유자 UUID를 반드시 보내야 한다. 로그인·활성화·복구 성공 응답의 `owner_id`를 사용해 후속 세션 조회를 고정하거나, 새 탭에서 최초 `GET /api/v1/auth/session`을 헤더 없이 호출해 UUID를 얻는다. 이후 헤더 누락·불일치·중복은 401로 거부되어 다른 탭에서 계정이 변경돼도 기존 초안을 다른 계정에 저장할 수 없다. 기존 API 호출자는 헤더를 추가해야 하며 이미 열린 구버전 화면은 새로고침한 후 사용한다. 독립 Sites 보관함의 인증 정책은 변하지 않는다.
+
 새 배포의 준비 확인 경로는 `GET /api/v1/ready`다. PostgreSQL에 연결되어 현재 빌드의 스키마 버전이 모두 있는 경우 200을 반환한다. 실제 DB 접속과 별개인 프로세스 상태는 `GET /api/health`로 확인한다.
 
 다자산 전망을 사용할 때는 같은 환경으로 별도 터미널에서 `uv run --locked python -m app.forecast_jobs`를 실행한다. API만 실행하면 전망은 대기 상태에 머문다. 아래 E2E 실행기는 두 프로세스를 자동 기동한다.
@@ -77,7 +79,7 @@ npm --prefix tests/browser ci --ignore-scripts
 
 실행기는 무작위 이름의 임시 DB를 생성하고 마이그레이션한 뒤 합성 초대를 발급한다. 빈 루프백 포트의 FastAPI와 전망 워커를 시작하고 준비 확인 후 코드·Origin을 브라우저 프로세스 환경으로만 전달한다. 테스트는 최대 한글 장부 저장→재인증 내보내기→복원과 은퇴 암호문 백업, 워커의 전망 완료를 확인한다. 성공/실패 후 프로세스를 종료하고 실행기가 만든 DB만 삭제한다. 전제 조건 누락은 오류이며 운영 서비스의 설정·세제 파일을 상속하지 않는다.
 
-수동으로 `node --test hosted.test.mjs`를 실행할 때는 합성 `WEALTHLENS_HOSTED_E2E_ORIGIN`, `WEALTHLENS_HOSTED_E2E_CODE`가 모두 필요하다. 필수 모드/CI에서 하나라도 누락되면 skip 대신 실패한다. `guards.test.mjs`와 백엔드 `test_ci_guards.py`는 누락·강제 skip의 실제 실패 종료 코드를 회귀 검증한다. 프런트의 배포 빌드도 `WEALTHLENS_SITES_DEPLOY=1`일 때 hosting.json이 없으면 실패한다.
+수동으로 `node --test hosted.test.mjs`를 실행할 때는 합성 `WEALTHLENS_HOSTED_E2E_ORIGIN`, `WEALTHLENS_HOSTED_E2E_CODE`, `WEALTHLENS_SIMULATION_E2E_CODE`, `WEALTHLENS_TAB_A_E2E_CODE`, `WEALTHLENS_TAB_B_E2E_CODE`가 필요하다. 전용 실행기(`tests/run_hosted_e2e.py`)는 합성 초대 코드를 자동 발급한다. 필수 모드/CI에서 하나라도 누락되면 skip 대신 실패한다. `guards.test.mjs`와 백엔드 `test_ci_guards.py`는 누락·강제 skip의 실제 실패 종료 코드를 회귀 검증한다. 프런트의 배포 빌드도 `WEALTHLENS_SITES_DEPLOY=1`일 때 hosting.json이 없으면 실패한다.
 
 실제 API 응답은 합성 PostgreSQL 테스트에서 프런트의 순수 TypeScript 응답 검사 함수에 전달한다. 정상 응답은 수용하고 같은 응답의 필수 필드 누락은 거부해야 한다. 따라서 계약 테스트에도 Node 24가 필요하다. 응답을 전부 복제한 mock만으로 검증하지 않는다. CI는 npm audit(프런트·브라우저), 잠긴 전체 Python 의존성의 pip-audit, Ruff와 Worker/브라우저 JS의 checkJs를 실행한다. 취약점 조회 서비스 오류도 CI 실패이며 예외 무시는 등록하지 않았다.
 

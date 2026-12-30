@@ -443,3 +443,153 @@ def test_national_schedule_comparison_requires_selected_start_payment_basis():
 
     with pytest.raises(HTTPException, match="selected_start"):
         _source_build(p, {"national_start": 1})
+
+
+@pytest.mark.parametrize("tax", [
+    {"enabled": False},
+    {"enabled": True, "health": {"enabled": False}, "rule_snapshot": []},
+    {"enabled": True, "health": {"enabled": False}, "cap_private_threshold": False},
+])
+def test_pension_target_is_account_annual_and_independent_of_tax(tax):
+    p = plan(
+        engine_version=6,
+        tax=tax,
+        as_of="2024-12-01",
+        months=3,
+        cells=[
+            cell(initial_krw=10, cost_basis_krw=10, account_id="cash"),
+            cell("p1", wrapper="pension", account_id="p", asset_class="kr_bond",
+                 liquidity_lock="L2", initial_krw=60, cost_basis_krw=60,
+                 annual_withdrawal_cap_krw=100),
+            cell("p2", wrapper="pension", account_id="p", asset_class="global_equity",
+                 liquidity_lock="L2", initial_krw=500, cost_basis_krw=500,
+                 annual_withdrawal_cap_krw=100),
+            cell("p3", wrapper="irp", account_id="q", liquidity_lock="L2",
+                 initial_krw=500, cost_basis_krw=500, annual_withdrawal_cap_krw=50),
+            cell("p0", wrapper="dc", account_id="z", liquidity_lock="L2",
+                 initial_krw=500, cost_basis_krw=500, annual_withdrawal_cap_krw=0),
+        ],
+        flows=[{"month": m, "essential_krw": 200} for m in (1, 2, 3)],
+    )
+    r = run_cells(p)
+    assert r["pension_payout_target_policy"] == "account_calendar_year_gross_v1"
+    assert r["withdrawal_sources"]["cash"]["p50"] == 10
+    assert r["withdrawal_sources"]["pension"]["p50"] == 300
+    assert [row["p50"] for row in r["shortfalls"]] == [40, 50, 200]
+    assert r["fully_funded_paths"] == 0
+    # Other strategy semantics remain legacy/explicit.
+    p.strategy = "user_order"
+    p.user_order = [c.id for c in p.cells]
+    assert run_cells(p)["fully_funded_paths"] == 1000
+
+
+def test_pension_target_not_used_for_internal_rebalance_and_explicit_sales_count():
+    p = plan(
+        engine_version=6,
+        tax={"enabled": False},
+        cells=[
+            cell(initial_krw=0, cost_basis_krw=0, account_id="cash"),
+            cell("p1", wrapper="pension", account_id="p", asset_class="kr_bond",
+                 liquidity_lock="L2", initial_krw=1000, cost_basis_krw=1000,
+                 annual_withdrawal_cap_krw=100, target_weight_bps=0),
+            cell("p2", wrapper="pension", account_id="p", asset_class="global_equity",
+                 liquidity_lock="L2", initial_krw=0, cost_basis_krw=0,
+                 annual_withdrawal_cap_krw=100, target_weight_bps=10000,
+                 exposures={"stock":10000}),
+        ],
+        markets=[{"key":"stock","annual_return_bps":10000,"annual_volatility_bps":0}],
+        correlations_bps=[[10000]],
+        events=[{"month":1,"cell_id":"p1","kind":"sale","amount_krw":80}],
+        flows=[{"month":2,"essential_krw":180}],
+        rebalance="annual_full",
+        months=24,
+    )
+    r = run_cells(p)
+    assert r["withdrawal_sources"]["pension"]["p50"] == 20
+    assert r["shortfalls"][0]["p50"] == 80
+    # The remaining 900 is rebalanced into stock and doubles over year two.
+    assert r["distribution"][-1]["pension_median_krw"] == 1800
+    bad = p.model_dump(mode="json")
+    bad["cells"][2]["annual_withdrawal_cap_krw"] = 50
+    with pytest.raises(ValueError, match="연간 수령 목표액"):
+        CellForecast.model_validate(bad)
+
+
+def test_compile_rejects_stale_installment_due_and_accepts_reconciled_inputs():
+    account, asset = str(uuid4()), str(uuid4())
+    document = dict(
+        version=2, as_of="2024-01-01",
+        accounts=[dict(id=account,name="합성",institution="합성",type="general",
+                       wrapper_type="general",opened="2020-01-01")],
+        assets=[dict(id=asset,name="합성 적금",account_id=account,type="deposit",
+                     asset_class="installment_savings",currency="KRW",minor_value=100,
+                     valuation_date="2023-10-01",classification_confidence="confirmed",
+                     cost_basis_krw=100)],
+        deposits=[dict(asset_id=asset,opens="2023-10-01",matures="2024-07-01",
+                       annual_rate_bps=1200,monthly_contribution_krw=100,
+                       interest_payment="maturity")],
+    )
+    request = CompileRequest(ledger_revision=uuid4(),income_revision=uuid4(),
+                             spending_revision=uuid4(),paths=1000,tax={"enabled":False})
+    p = spending(living={"shape":"flat","monthly_total_krw":0,"monthly_essential_krw":0})
+    h = household()
+    with pytest.raises(HTTPException) as err:
+        compile_plan(request, WorkspaceV2.model_validate(document), h, p)
+    assert err.value.status_code == 422 and "실제 납입·수령" in err.value.detail
+
+    # Reconciled to book date with all due payments confirmed, future schedule stays intact.
+    fresh = deepcopy(document)
+    fresh["assets"][0].update(valuation_date="2024-01-01",minor_value=400,cost_basis_krw=400)
+    compiled = compile_plan(request, WorkspaceV2.model_validate(fresh), h, p)
+    assert sum(c.initial_krw for c in compiled.cells) == 400
+    assert sum(sum(f.contract_contributions.values()) for f in compiled.flows) == 500
+    assert compiled.events[0].amount_krw == 900
+    assert compiled.engine_version == 6
+    old = compile_plan(request, WorkspaceV2.model_validate(document), h, p, engine_version=5)
+    assert old.engine_version == 5 and old.cells[1].initial_krw == 100
+
+    # A stale date is allowed if no installment falls through the snapshot gap.
+    no_due = deepcopy(document)
+    no_due["assets"][0].update(valuation_date="2023-12-20",minor_value=300,cost_basis_krw=300)
+    no_due["deposits"][0]["payment_day"] = 15
+    compiled = compile_plan(request, WorkspaceV2.model_validate(no_due), h, p)
+    assert compiled.cells[1].initial_krw == 300
+    assert compiled.flows[0].contract_contributions == {compiled.cells[1].id:100}
+
+    # An unreflected maturity or opening contribution is not invented.
+    matured = deepcopy(document)
+    matured["deposits"][0].update(matures="2023-12-01", monthly_contribution_krw=0)
+    with pytest.raises(HTTPException):
+        compile_plan(request, WorkspaceV2.model_validate(matured), h, p)
+    opening = deepcopy(document)
+    opening["deposits"][0].update(opens="2024-01-01", opening_contribution_included=False)
+    opening["assets"][0].update(valuation_date="2024-01-01",minor_value=0,cost_basis_krw=0)
+    with pytest.raises(HTTPException):
+        compile_plan(request, WorkspaceV2.model_validate(opening), h, p)
+
+
+def test_pension_target_engine6_and_known_rule_cap_both_apply():
+    from test_p4_tax import pension_cell, pension_rules
+
+    rules = pension_rules()
+    rules[0]["parameters"]["private_income_threshold_krw"] = 50
+    p = plan(
+        engine_version=6,
+        tax={"enabled":True,"rule_snapshot":rules,"health":{"enabled":False}},
+        cells=[cell(initial_krw=0,cost_basis_krw=0),pension_cell()],
+        flows=[{"month":1,"essential_krw":100}],
+    )
+    p.cells[1].annual_withdrawal_cap_krw = 100
+    r = run_cells(p)
+    assert r["withdrawal_sources"]["pension"]["p50"] == 50
+    assert r["shortfalls"][0]["p50"] == 50
+    p.tax.enabled = False
+    p.flows[0].essential_krw = 200
+    r = run_cells(p)
+    assert r["shortfalls"][0]["p50"] == 100
+    # Existing engine5 stored/replayed input keeps its original arithmetic.
+    old = p.model_copy(deep=True)
+    old.engine_version = 5
+    assert run_cells(old)["fully_funded_paths"] == 1000
+    assert run_cells(old)["version"] == 5
+    assert r["version"] == 6

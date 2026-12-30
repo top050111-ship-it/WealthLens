@@ -68,6 +68,34 @@ def run_cells(plan, active=lambda: True):
     taxbook = TaxBook(plan) if plan.engine_version >= 4 and plan.tax.enabled else None
     if taxbook:
         taxbook.plan_cash = cash
+    # Engine6 user payout targets are annual account-level constraints in the
+    # rules-based waterfall, independent of tax calculations or legal caps.
+    # Legacy engines and explicit user/proportional strategies retain their math.
+    payout_caps = {}
+    payout_used = {}
+    if plan.engine_version >= 6 and plan.strategy == "rules":
+        for c in plan.cells:
+            if c.wrapper in PENSION and c.annual_withdrawal_cap_krw is not None:
+                payout_caps[c.account_id] = c.annual_withdrawal_cap_krw
+
+    def payout_key(i, month):
+        return (
+            plan.as_of.year + (plan.as_of.month - 1 + month - 1) // 12,
+            plan.cells[i].account_id,
+        )
+
+    def remaining_payout(i, month):
+        key = payout_key(i, month)
+        if key[1] not in payout_caps:
+            return None
+        used = payout_used.setdefault(key, np.zeros(p))
+        return np.maximum(0, payout_caps[key[1]] - used)
+
+    def record_payout(i, amount, month):
+        key = payout_key(i, month)
+        if key[1] in payout_caps:
+            payout_used.setdefault(key, np.zeros(p))[:] += amount
+
     root, info = (
         correlation_factor(plan.correlations_bps)
         if k
@@ -253,7 +281,11 @@ def run_cells(plan, active=lambda: True):
         available = np.maximum(0, balances[:, i] - reserve)
         if available_override is not None:
             available = np.minimum(available, available_override)
-        if taxbook and gross_amount is None:
+        if gross_amount is None and withdrawal:
+            remaining = remaining_payout(i, month)
+            if remaining is not None:
+                available = np.minimum(available, remaining)
+        if taxbook and gross_amount is None and (withdrawal or c.account_id not in payout_caps):
             available = taxbook.withdrawal_cap(i, available, month)
         fee = (
             (plan.early_deposit_cost_bps or 0) / 10000
@@ -275,6 +307,8 @@ def run_cells(plan, active=lambda: True):
         balances[:, i] -= gross
         totals["fees"] += gross * fee
         totals["realized_gains"] += realized
+        if withdrawal:
+            record_payout(i, gross, month)
         if taxbook:
             taxbook.sale(i, gross, realized, gross * fee, month, withdrawal)
         net = gross * (1 - fee)
@@ -293,6 +327,9 @@ def run_cells(plan, active=lambda: True):
             amount, balances[:, i], out=np.zeros(p), where=balances[:, i] > 0
         )
         moved_basis = basis[:, i] * ratio
+        withdrawal = plan.cells[i].wrapper != plan.cells[j].wrapper
+        if withdrawal:
+            record_payout(i, amount, month)
         if taxbook:
             taxbook.sale(
                 i,
@@ -300,7 +337,7 @@ def run_cells(plan, active=lambda: True):
                 amount - moved_basis,
                 np.zeros(p),
                 month,
-                plan.cells[i].wrapper != plan.cells[j].wrapper,
+                withdrawal,
             )
         if funding:
             funding.take(i, amount)
@@ -861,6 +898,12 @@ def run_cells(plan, active=lambda: True):
     }
 
     if report:
+        if payout_caps:
+            result["pension_payout_target_policy"] = "account_calendar_year_gross_v1"
+            result["limitations"].append(
+                "연금 연간 수령 목표는 규칙 기반 자동 인출의 계좌별·달력연도별 세전 상한이며 법정 한도가 아닙니다. "
+                "기준일 이전 수령액은 포함하지 않습니다. 직접 인출 사건/사용자 순서/비례 방식은 별도 가정입니다. 연금의 지출 가능 자산 잔액에는 연간 인출 한도가 차감되지 않습니다."
+            )
         result["diagnostics"] = report.result(
             totals, fail, total, guard_saved, guard_events, stress_meta
         )

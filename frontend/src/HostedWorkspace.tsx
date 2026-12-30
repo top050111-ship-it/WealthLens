@@ -26,7 +26,7 @@ import HostedSpending from './HostedSpending'
 import HostedSimulation from './HostedSimulation'
 import { api, ApiError, errorMessage } from './hostedApi'
 import { csvHeader, decodeLedgerCsv, parseLedgerCsv } from './ledgerCsv'
-import { HostedState, sessionExpiredEvent, sessionStarted, useHostedStatus } from './hostedState'
+import { HostedState, sessionExpiredEvent, sessionStarted, useHostedStatus, watchSessionChanges } from './hostedState'
 import { csvBytesLimit, decodeLedgerJson, jsonBytes, ledgerBytesLimit, parseLedgerJson, sizeMessage } from './ledgerBackup'
 
 import { csvChange, itemError, journalLimit, ledgerDiff, ledgerPanes as panes, referencedCount, rowKey, workbookError, type Pane, type Quote, type Values, type Workbook } from './ledgerDraft'
@@ -78,8 +78,10 @@ function Login({ done, resume, notice }: { done: (session: Session) => void, res
     setError('')
     setBusy(true)
     try {
-      await api<{ email: string }>('/auth/' + mode, 'POST', Object.fromEntries(form))
-      await done(await api<Session>('/auth/session'))
+      const login = await api<{ email: string, owner_id: string }>('/auth/' + mode, 'POST', Object.fromEntries(form))
+      const next = await api<Session>('/auth/session', 'GET', undefined, login.owner_id)
+      if (next.owner_id !== login.owner_id) throw new ApiError(401, "로그인이 필요합니다.")
+      await done(next)
     } catch (reason) { setError(errorMessage(reason)) }
     finally { setBusy(false) }
   }
@@ -555,7 +557,8 @@ export default function HostedWorkspace() {
   useEffect(() => {
     const expire = () => setExpired(true)
     window.addEventListener(sessionExpiredEvent, expire)
-    return () => window.removeEventListener(sessionExpiredEvent, expire)
+    const stop = watchSessionChanges()
+    return () => { window.removeEventListener(sessionExpiredEvent, expire); stop() }
   }, [])
   useEffect(() => {
     if (!dirty) return
@@ -575,7 +578,7 @@ export default function HostedWorkspace() {
   async function refresh() {
     setError('')
     const generation = ++refreshGeneration.current
-    try { const next = await api<Session>('/auth/session'); if (generation !== refreshGeneration.current) return; sessionStarted(); setSession(next); setClock(Date.now()) }
+    try { const next = await api<Session>('/auth/session'); if (generation !== refreshGeneration.current) return; sessionStarted(next.owner_id); setSession(next); setClock(Date.now()) }
     catch (reason) {
       if (generation !== refreshGeneration.current) return
       if (reason instanceof ApiError && reason.status === 401) setSession(null)
@@ -586,10 +589,10 @@ export default function HostedWorkspace() {
 
   async function authenticated(next: Session) {
     if (session && next.owner_id !== session.owner_id) {
-      await api('/auth/logout', 'POST')
+      // Do not log out the account now used by another browser tab.
       throw new ApiError(403, tr("초안을 보존한 원래 계정으로 로그인하세요. 다른 계정에는 복원할 수 없습니다."))
     }
-    refreshGeneration.current++; sessionStarted()
+    refreshGeneration.current++; sessionStarted(next.owner_id)
     setSession(next)
     setEmailChanged(false)
     setExpired(false)

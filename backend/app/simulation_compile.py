@@ -18,7 +18,7 @@ from .spending_plan import (
 from .income_plan import evaluate_plan, BALANCE_KINDS, POLICY
 from .ledger_analysis import liquidity
 from .tax_rules import read_rules, RetirementRule
-from .simulation_model import CellForecast, TaxSettings, MAX_CELL_WORK_V4, work_budget
+from .simulation_model import CellForecast, TaxSettings, MAX_CELL_WORK_V4, SIMULATION_ENGINE, work_budget
 
 router = APIRouter(prefix="/api/v1/simulation")
 
@@ -145,7 +145,7 @@ def compile_saved(data: CompileRequest, owner: Owner, cfg: Config):
     return {"plan": plan}
 
 
-def compile_plan(request, book, household, spending, rules=None):
+def compile_plan(request, book, household, spending, rules=None, *, engine_version=SIMULATION_ENGINE):
     rules = read_rules() if rules is None else rules
     if book.as_of != household.as_of:
         raise HTTPException(422, "P1 장부와 P2 가구 기준일을 맞춰 주세요.")
@@ -227,6 +227,23 @@ def compile_plan(request, book, household, spending, rules=None):
                 }
             )
             continue
+        if contract and engine_version >= 6:
+            # Principal is recorded through the asset's own valuation date, not
+            # the later ledger date. Do not silently skip elapsed payments or
+            # assume that they were actually made/that maturity paid out.
+            elapsed_payment = contract.monthly_contribution_krw and any(
+                asset.valuation_date < day <= book.as_of
+                for day in contract.payment_dates()
+            )
+            elapsed_maturity = asset.valuation_date < contract.matures <= book.as_of
+            separate_opening = contract.monthly_contribution_krw and not contract.opening_contribution_included
+            if elapsed_payment or elapsed_maturity or separate_opening:
+                raise HTTPException(
+                    422,
+                    "예적금 평가일 이후 납입·만기가 지났거나 초회 납입이 평가액에 미반영되었습니다. "
+                    "실제 납입·수령 내역과 평가액을 확인해 장부를 갱신하세요. "
+                    f"(자산 ID: {asset.id})",
+                )
         level, _ = liquidity(
             asset, account, buckets.get(asset.bucket_id), contract, book.as_of
         )
@@ -716,6 +733,7 @@ def compile_plan(request, book, household, spending, rules=None):
     legacy = expense["legacy_goal"]
     result = dict(
         version=2,
+        engine_version=engine_version,
         tax=request.tax,
         as_of=book.as_of,
         months=months,

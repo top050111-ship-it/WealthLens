@@ -13,7 +13,7 @@ const blank = (): Workbook => ({ version: 1, as_of: '2026-12-20', spending_krw: 
   accounts: [], assets: [], buckets: [], liabilities: [], deposits: [], journal: [] })
 let saved: { revision: string | null, workspace: ReturnType<typeof blank> | null, summary: null }
 let override: (url: string, method: string, body: string) => Response | Promise<Response> | undefined
-let requests: { url: string, method: string, body: string }[]
+let requests: { url: string, method: string, body: string, owner?: string }[]
 beforeEach(() => {
   saved = { revision: null, workspace: null, summary: null }; override = () => undefined; requests = []
   vi.stubGlobal('Worker', class { postMessage() {} terminate() {} })
@@ -24,11 +24,11 @@ beforeEach(() => {
   vi.spyOn(window, 'confirm').mockReturnValue(true)
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
     const method = options.method ?? 'GET', body = String(options.body ?? '')
-    requests.push({ url, method, body })
+    requests.push({ url, method, body, owner: new Headers(options.headers).get('X-WealthLens-Owner') ?? undefined })
     const response = override(url, method, body)
     if (response) return response
     if (url.endsWith('/auth/session')) return Response.json(session)
-    if (url.endsWith('/auth/login')) return Response.json({ email: session.email })
+    if (url.endsWith('/auth/login')) return Response.json({ email: session.email, owner_id: session.owner_id })
     if (url.endsWith('/auth/sessions')) return Response.json([])
     if (url.endsWith('/workspace/export')) return Response.json({ workspace: saved.workspace,metadata:{basis:'saved',revision:saved.revision} })
     if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
@@ -362,12 +362,12 @@ test('reauthentication cannot expose a retained draft to another account ID', as
   const user = await start(); await user.type(screen.getByLabelText('월 생활비 (원)'), '123')
   override = (url, method) => url.endsWith('/workspace') && method === 'PUT' ? Response.json({ detail: 'expired' }, { status: 401 }) : undefined
   await user.click(button('장부 저장')); await screen.findByRole('heading', { name: '세션 만료 · 다시 로그인' })
-  override = url => url.endsWith('/auth/session') ? Response.json({ ...session, owner_id: 'different-owner' }) : undefined
+  override = url => url.endsWith('/auth/session') ? Response.json({ ...session, owner_id: 'different-owner' }) : url.endsWith('/auth/login') ? Response.json({ email: session.email, owner_id: 'different-owner' }) : undefined
   await user.type(screen.getByLabelText('계정 암호'), 'synthetic-only-password'); await user.click(button('로그인'))
   await screen.findByText('초안을 보존한 원래 계정으로 로그인하세요. 다른 계정에는 복원할 수 없습니다.')
   expect(screen.queryByRole('heading', { name: '내 장부' })).toBeNull()
   expect(unload()).toBe(true)
-  expect(requests.filter(request => request.url.endsWith('/auth/logout'))).toHaveLength(1)
+  expect(requests.filter(request => request.url.endsWith('/auth/logout'))).toHaveLength(0)
 })
 
 test('expiration closes the portfolio dialog and reopens its unsaved form only after reauthentication', async () => {
@@ -554,4 +554,34 @@ test('configured admin step-up sends and then clears the authenticator code', as
   await screen.findByText('다시 시도하세요.')
   expect(otp.value).toBe('')
   expect(requests.find(row => row.url.endsWith('/auth/admin/invitations'))?.body).toContain('"totp":"012345"')
+})
+
+
+test('stale tab keeps its draft and rejects another account instead of merging against it', async () => {
+  const user = await start()
+  await user.type(screen.getByLabelText('월 생활비 (원)'), '4321')
+  let serverOwner = 'another-account'
+  override = (url, method) => {
+    const req = requests.at(-1)!
+    if (url.endsWith('/workspace') && req.owner !== serverOwner) return Response.json({ detail: '로그인이 필요합니다.' }, { status: 401 })
+    if (url.endsWith('/auth/login')) {
+      serverOwner = session.owner_id
+      return Response.json({ email: session.email, owner_id: session.owner_id })
+    }
+    if (url.endsWith('/auth/session') && req.owner && req.owner !== serverOwner) return Response.json({ detail: '로그인이 필요합니다.' }, { status: 401 })
+  }
+  const before = requests.filter(row => row.url.endsWith('/workspace') && row.method === 'GET').length
+  await user.click(button('장부 저장'))
+  await screen.findByRole('heading', { name: '세션 만료 · 다시 로그인' })
+  expect(requests.at(-1)).toMatchObject({ method: 'PUT', owner: session.owner_id })
+  expect(requests.filter(row => row.url.endsWith('/workspace') && row.method === 'GET')).toHaveLength(before)
+  expect(screen.queryByRole('region', {name:'장부 충돌 복구'})).toBeNull()
+  await user.type(screen.getByLabelText('계정 암호'), 'synthetic-only-password')
+  await user.click(button('로그인'))
+  await screen.findByRole('heading', { name: '내 장부' })
+  expect(requests.filter(row => row.url.endsWith('/auth/session')).at(-1)?.owner).toBe(session.owner_id)
+  expect((screen.getByLabelText('월 생활비 (원)') as HTMLInputElement).value.replaceAll(',', '')).toBe('4321')
+  await user.click(button('장부 저장'))
+  await screen.findByText('장부를 저장했습니다.')
+  expect(saved.workspace?.spending_krw).toBe(4321)
 })

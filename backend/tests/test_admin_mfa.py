@@ -87,7 +87,8 @@ def test_replay_serializes_simultaneous_authorized_requests(hosted_database, mon
     token = admin.cookies.get(hosted_database.session_cookie)
 
     def attempt(i):
-        separate = TestClient(app, base_url=ORIGIN, cookies={hosted_database.session_cookie: token})
+        separate = TestClient(app, base_url=ORIGIN, cookies={hosted_database.session_cookie: token},
+                              headers={"X-WealthLens-Owner": admin.headers["X-WealthLens-Owner"]})
         return issue(separate, f"simultaneous-{i}@example.org", code).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:

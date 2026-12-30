@@ -3,9 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, test, vi } from 'vitest'
 import HostedSimulation from './HostedSimulation'
 import { api } from './hostedApi'
+import { requestJson } from './http'
+import { setLanguage } from './i18n'
 vi.mock('./hostedApi',()=>({api:vi.fn()}))
 vi.mock('./download',()=>({downloadJson:vi.fn()}))
-afterEach(()=>{cleanup();vi.clearAllMocks()})
+afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();setLanguage('ko')})
 test('v2 source compilation is explicit and does not enqueue until requested',async()=>{
  vi.mocked(api).mockImplementation(async(url)=>{
   if(url==='/forecasts')return [{id:'old',state:'completed',input_version:'1'}]
@@ -52,4 +54,19 @@ test('contribution overrides are explicit and settings changes require recompila
  expect(vi.mocked(api).mock.calls.find(([url])=>url==='/simulation/compile')![2]).toMatchObject({account_contributions:{a:0}})
  fireEvent.change(screen.getByLabelText('분석 종료 나이'),{target:{value:'100'}})
  expect((screen.getByRole('button',{name:'통합 시뮬레이션 실행·저장'}) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('stale deposit reconciliation error reaches the user through the HTTP path',async()=>{
+ const detail='예적금 평가일 이후 납입·만기가 지났거나 초회 납입이 평가액에 미반영되었습니다. 실제 납입·수령 내역과 평가액을 확인해 장부를 갱신하세요. (자산 ID: synthetic-id)'
+ vi.stubGlobal('fetch',async()=>Response.json({detail},{status:422}))
+ vi.mocked(api).mockImplementation(async(url)=>{
+  if(url==='/forecasts')return []
+  if(url==='/simulation/options')return {ledger_revision:'l',income_revision:'i',spending_revision:'s',as_of:'2024-01-01',assumption_version:'synthetic'}
+  return await requestJson('/api/v1/simulation/compile','POST',{})
+ })
+ setLanguage('en')
+ render(<HostedSimulation/>);await screen.findByText(/synthetic/)
+ fireEvent.click(screen.getByRole('button',{name:'Build cell inputs from saved sources'}))
+ const alert=await screen.findByRole('alert')
+ expect(alert.textContent).toContain('Verify actual payments and proceeds and update the ledger valuation. (Asset ID: synthetic-id)')
 })

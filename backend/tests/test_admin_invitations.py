@@ -65,7 +65,8 @@ def test_reissue_expiry_digest_and_exact_recipient(hosted_database, monkeypatch)
     guest = TestClient(app, base_url=ORIGIN)
     assert redeem(guest, first_code).status_code == 400
     result = redeem(guest, code)
-    assert result.status_code == 201 and result.json() == {"email": "recipient@example.org"}
+    assert result.status_code == 201 and result.json()["email"] == "recipient@example.org"
+    guest.headers["X-WealthLens-Owner"] = result.json()["owner_id"]
     assert guest.get(SESSION).json()["can_issue_invites"] is False
     assert redeem(guest, code).status_code == 400
     assert issue(guest, "other@example.org").status_code == 403

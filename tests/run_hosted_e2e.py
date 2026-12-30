@@ -51,6 +51,8 @@ def run():
             env["WEALTHLENS_HOSTED_E2E_CODE"] = issue_code(config, "synthetic-browser@example.org", "invite")
             env["WEALTHLENS_HOSTED_E2E_ORIGIN"] = config.origin
             env["WEALTHLENS_SIMULATION_E2E_CODE"] = issue_code(config, "synthetic-cells@example.org", "invite")
+            env["WEALTHLENS_TAB_A_E2E_CODE"] = issue_code(config, "synthetic-tab-a@example.org", "invite")
+            env["WEALTHLENS_TAB_B_E2E_CODE"] = issue_code(config, "synthetic-tab-b@example.org", "invite")
             with tempfile.TemporaryDirectory(prefix="wealthlens-e2e-") as directory:
                 with (Path(directory) / "services.log").open("w+") as log:
                     try:
@@ -72,7 +74,7 @@ def run():
                                 time.sleep(.2)
                         else:
                             raise RuntimeError("Synthetic API did not become ready.")
-                        result = subprocess.run(["node", "--test", "hosted.test.mjs"], cwd=ROOT / "tests/browser", env=env, check=False, timeout=130)
+                        result = subprocess.run(["node", "--test", "hosted.test.mjs"], cwd=ROOT / "tests/browser", env=env, check=False, timeout=180)
                         if any(service.poll() is not None for service in services):
                             raise RuntimeError("Synthetic API or worker exited during E2E.")
                         return result.returncode

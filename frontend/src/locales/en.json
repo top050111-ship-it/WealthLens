@@ -1460,6 +1460,8 @@
   "연간 세금 건강보험 정산": "Annual tax and health-premium settlement",
   "연간 세금·건강보험 가정": "Annual tax / health-premium assumptions",
   "연간 수령 목표액 ": "Annual payout target ",
+  "이 저장 결과는 연금 수령 목표액·예적금 기준일 보정 이전 엔진의 기록입니다. P1·P2·P3 저장 원본으로 새 엔진 입력을 만든 뒤 다시 제출하세요.": "This saved result uses an engine predating the pension payout target and deposit valuation-date corrections. Build a new-engine input from the saved P1/P2/P3 sources, then resubmit.",
+  "연금 수령 목표액은 P4 규칙 기반 자동 인출의 계좌별 연간 세전 상한입니다. 세금 계산을 끄거나 법정 규칙이 없어도 적용합니다. 기준일 이전 수령액은 포함하지 않습니다. 미입력 시 이 사용자 상한은 없으며 법정 한도와 구분됩니다.": "In P4 rules-based automatic withdrawals, the pension payout target is an annual gross cap per account, even if tax calculation is disabled or statutory rules are unavailable. Payouts before the valuation date are not included. Leaving it blank means no user-defined cap. It is separate from statutory limits.",
   "연간 정산·경계 경고": "Annual settlement / threshold warnings",
   "연결 거래 전체": "All linked transactions",
   "연결 거래는 아래 선택기에서 유형·일자·원화 금액을 확인해 입력하세요. 같은 거래를 다른 기록에 다시 연결할 수 없습니다. 투자 매수·매도는 소득/소비가 아닙니다. 적립은 순유입에서 다시 차감하지 않는 배분 정보입니다.": "Check linked transaction type, date and KRW amount using the selector. A trade cannot link to multiple records. Investment buys/sells are not income/consumption. Contributions are allocation information and are not deducted again from net inflow.",

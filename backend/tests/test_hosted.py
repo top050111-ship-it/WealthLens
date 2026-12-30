@@ -50,6 +50,7 @@ def activate(cfg, email):
     assert session_info["email"] == email
     assert session_info["owner_id"]
     assert session_info["expires_at"]
+    client.headers["X-WealthLens-Owner"] = session_info["owner_id"]
     assert client.post("/api/v1/auth/activate", headers=WRITE, json={"password": PASSWORD, "code": code}).status_code == 400
     return client
 

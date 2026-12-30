@@ -8,7 +8,7 @@ afterEach(()=>{cleanup();vi.clearAllMocks();window.history.replaceState(null,'',
 const response={id:'s',mode:'snapshot',scopes:['buckets'],hide_amounts:true,generated_at:'2026-12-21T00:00:00Z',expires_at:'2026-12-25T00:00:00Z',payload:{as_of:'2026-12-20',valuation_status:'complete',buckets:[{label:'버킷 1',progress:.5}]},notice:'일반 정보'}
 test('shared fragment is removed before requests and readonly UI has no export/edit/account controls',async()=>{
  const token='a'.repeat(43);window.history.replaceState(null,'','/shared#'+token)
- vi.mocked(api).mockImplementation(async url=>url==='/auth/session'?{}:response)
+ vi.mocked(api).mockImplementation(async url=>url==='/auth/session'?{owner_id:'synthetic-owner'}:response)
  render(<SharedView/>);await screen.findByRole('button',{name:'선택 공유 내용 열기'})
  expect(window.location.hash).toBe('')
  expect(vi.mocked(api).mock.calls).toHaveLength(1)
@@ -22,7 +22,7 @@ test('shared fragment is removed before requests and readonly UI has no export/e
 test('shared session expiry returns to existing-account login without losing the in-memory token',async()=>{
  const token='b'.repeat(43);window.history.replaceState(null,'','/shared#'+token)
  let opened=0
- vi.mocked(api).mockImplementation(async url=>{if(url==='/shares/open'&&opened++===0)throw new ApiError(401,'로그인 필요');return url==='/shares/open'?response:{}})
+ vi.mocked(api).mockImplementation(async url=>{if(url==='/shares/open'&&opened++===0)throw new ApiError(401,'로그인 필요');return url==='/shares/open'?response:{owner_id:'synthetic-owner'}})
  render(<SharedView/>);fireEvent.click(await screen.findByRole('button',{name:'선택 공유 내용 열기'}))
  await screen.findByRole('heading',{name:'기존 초대 계정 로그인'})
  fireEvent.change(screen.getByLabelText('공유 수신 계정 이메일'),{target:{value:'synthetic@example.org'}})

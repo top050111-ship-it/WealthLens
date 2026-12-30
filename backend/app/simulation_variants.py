@@ -132,7 +132,7 @@ def _source_build(original, changes):
             stream.start_age += shift
         h = IncomePlan.model_validate(h.model_dump(mode="json"))
     settings.tax = original.tax
-    result = compile_plan(settings, book, h, spending, rules=rules)
+    result = compile_plan(settings, book, h, spending, rules=rules, engine_version=original.engine_version)
     result.engine_version = original.engine_version
     for field in (
         "seed",

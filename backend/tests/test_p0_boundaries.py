@@ -125,6 +125,7 @@ def test_authenticated_write_cannot_wait_unbounded_for_body(hosted_database, mon
         "headers": [
             (b"origin", ORIGIN.encode()), (b"x-wealthlens", b"hosted"),
             (b"content-type", b"application/json"), (b"cookie", cookie_header),
+            (b"x-wealthlens-owner", account.headers["X-WealthLens-Owner"].encode()),
         ],
     }
     asyncio.run(boundary.HostedBoundary(never)(scope, receive, send))

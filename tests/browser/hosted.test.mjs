@@ -275,7 +275,8 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   await page.getByLabel('계정 암호').fill('synthetic cell browser phrase')
   await page.getByRole('button',{name:'초대 코드 사용',exact:true}).last().click()
   await page.getByRole('heading',{name:'내 장부'}).waitFor()
-  const headers={Origin:origin,'X-WealthLens':'hosted','Content-Type':'application/json'}
+  const session=await (await page.request.get(origin+'/api/v1/auth/session')).json()
+  const headers={Origin:origin,'X-WealthLens':'hosted','Content-Type':'application/json','X-WealthLens-Owner':session.owner_id}
   const accountId=crypto.randomUUID()
   const book={version:2,as_of:'2024-01-01',spending_krw:null,concentration_bps:null,accounts:[{id:accountId,name:'합성 계좌',institution:'합성 기관',type:'general',wrapper_type:'general',opened:'2020-01-01'}],assets:[{id:crypto.randomUUID(),name:'합성 현금',account_id:accountId,type:'cash',asset_class:'cash',currency:'KRW',minor_value:100000000,valuation_date:'2024-01-01',classification_confidence:'confirmed',classification_source:'user',cost_basis_krw:100000000,income_yield_bps:0,annual_fee_bps:0}],buckets:[],liabilities:[],deposits:[],journal:[]}
   const put=await page.request.put(origin+'/api/v1/workspace',{headers,data:{revision:null,workspace:book}})
@@ -283,7 +284,7 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   const source={version:1,as_of:'2024-01-01',self_person:{birth_year:1964,retirement_age:60,end_age:95},spouse:null,inflation_bps:200,streams:[]}
   const putIncome=await page.request.put(origin+'/api/v1/income-plan',{headers,data:{revision:null,plan:source}})
   assert.equal(putIncome.status(),200,await putIncome.text());const incomeSaved=await putIncome.json()
-  const assumptions=await (await page.request.get(origin+'/api/v1/assumptions')).json()
+  const assumptions=await (await page.request.get(origin+'/api/v1/assumptions',{headers})).json()
   const spending={version:1,income_revision:incomeSaved.revision,workspace_revision:ledgerSaved.revision,assumption_set:assumptions.sets[0],living:{monthly_total_krw:1000000,monthly_essential_krw:700000,shape:'flat'}}
   const putSpending=await page.request.put(origin+'/api/v1/spending-plan',{headers,data:{revision:null,plan:spending}})
   assert.equal(putSpending.status(),200,await putSpending.text())
@@ -300,7 +301,8 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   await button('통합 시나리오·결과 내보내기').click()
   const simulationFile=await simulationDownload
   const simulationExport=JSON.parse((await readFile(await simulationFile.path())).toString('utf8'))
-  assert.equal(simulationExport.input.engine_version,5)
+  assert.equal(simulationExport.input.engine_version,6)
+  assert.equal(simulationExport.result.version,simulationExport.input.engine_version)
   assert.ok(simulationExport.result.diagnostics.shortfall_by_year.length>0)
   assert.ok(simulationExport.result.diagnostics.funding_sources.cash)
   await page.getByRole('img',{name:'순자산 실질 팬 차트',exact:true}).waitFor()
@@ -375,11 +377,11 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   const txData=await txResponse.json()
   assert.equal(txData.ledger_applied,true)
   await page.getByRole('heading',{name:'확정 저장본 계산 결과'}).waitFor()
-  const txLedger=await (await page.request.get(origin+'/api/v1/workspace')).json()
+  const txLedger=await (await page.request.get(origin+'/api/v1/workspace',{headers})).json()
   assert.equal(txLedger.workspace.assets[0].minor_value,100000100)
   assert.equal(txLedger.workspace.assets[0].cost_basis_krw,100000100)
   // Strict CSV preview imports only after confirmation; restore keeps the later row voided.
-  const txTemplate=await (await page.request.get(origin+'/api/v1/transactions/csv-template')).json()
+  const txTemplate=await (await page.request.get(origin+'/api/v1/transactions/csv-template',{headers})).json()
   const recorded=txData.plan.trades[0]
   const csvRow={...recorded,id:crypto.randomUUID(),amount_minor:200,journal_ids:''}
   const csvImport=Buffer.from(txTemplate.csv+txTemplate.headers.map((/** @type {string} */ key)=>String(csvRow[key]??'')).join(',')+'\r\n')
@@ -407,9 +409,9 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   await button('재인증하고 복원').click()
   const restorationResponse=await restoredTransactions
   assert.equal(restorationResponse.status(),200,await restorationResponse.text())
-  const restoredTx=await (await page.request.get(origin+'/api/v1/transactions')).json()
+  const restoredTx=await (await page.request.get(origin+'/api/v1/transactions',{headers})).json()
   assert.deepEqual(restoredTx.plan.trades.map((/** @type {{voided:boolean}} */ row)=>row.voided),[false,true])
-  assert.equal((await (await page.request.get(origin+'/api/v1/workspace')).json()).workspace.assets[0].minor_value,100000100)
+  assert.equal((await (await page.request.get(origin+'/api/v1/workspace',{headers})).json()).workspace.assets[0].minor_value,100000100)
   // P7 budget: consumption, income and fixed-cost plans stay separate.
   await button('예산·현금흐름').click()
   await page.getByRole('heading',{name:'월 예산·실제 현금흐름·고정비'}).waitFor()
@@ -444,7 +446,7 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   const budgetCommitted=await budgetCommitResponse
   assert.equal(budgetCommitted.status(),200,await budgetCommitted.text())
   await page.getByRole('heading',{name:'저장 예산·실제 집계'}).waitFor()
-  const budgetSaved=await (await page.request.get(origin+'/api/v1/budgets')).json()
+  const budgetSaved=await (await page.request.get(origin+'/api/v1/budgets',{headers})).json()
   assert.equal(budgetSaved.analysis.months[0].spending_krw,1000)
   assert.equal(budgetSaved.analysis.months[0].net_inflow_krw,2000)
   assert.equal(budgetSaved.analysis.months[0].essential_krw,1000)
@@ -455,12 +457,12 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   await button('점검 설정 저장·재평가').click()
   const sourceResponse=await sourceSaved
   assert.equal(sourceResponse.status(),200,await sourceResponse.text())
-  const budgetReview=await (await page.request.get(origin+'/api/v1/review/report')).json()
+  const budgetReview=await (await page.request.get(origin+'/api/v1/review/report',{headers})).json()
   const emergencyRule=budgetReview.rules.find((/** @type {{key:string}} */ rule)=>rule.key==='emergency')
   assert.equal(emergencyRule.evidence.denominator_krw,1000)
   assert.equal(emergencyRule.evidence.expense_provenance.status,'actual_complete_month')
   // P7 sharing: explicit projection preview, invited recipient session, fragment only, revocation.
-  const shareRoot=await (await page.request.get(origin+'/api/v1/workspace')).json()
+  const shareRoot=await (await page.request.get(origin+'/api/v1/workspace',{headers})).json()
   const privateBucket=crypto.randomUUID()
   shareRoot.workspace.buckets.push({id:privateBucket,name:'비공개9억원합성',target_krw:200000000,due:'2027-12-20',purpose:'emergency'})
   shareRoot.workspace.assets[0].bucket_id=privateBucket
@@ -517,7 +519,7 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   await button('공유·기록 다시 조회').click()
   await page.getByRole('cell',{name:'공유 접근',exact:true}).first().waitFor()
   // P7: locale changes preserve source revisions and cover the full hosted navigation.
-  const localeSourceBefore=await (await page.request.get(origin+'/api/v1/workspace')).json()
+  const localeSourceBefore=await (await page.request.get(origin+'/api/v1/workspace',{headers})).json()
   await page.getByRole('combobox',{name:'Language / 언어'}).selectOption('en')
   for(const name of ['Ledger','Dashboard and review','Budget and cash flow','Transactions and costs','Retirement income','Retirement expenses','Integrated simulation','Multi-asset forecast','Tax review','Monthly snapshots','Sharing and security events','Retirement calculator']){
     await page.getByRole('navigation',{name:'Ledger menu'}).getByRole('button',{name,exact:true}).click()
@@ -525,7 +527,7 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
     const headings=await page.locator('main:visible h1, main:visible h2').allTextContents()
     assert.equal(headings.some(text=>/[가-힣]/.test(text)),false,JSON.stringify({name,headings}))
   }
-  const localeSourceAfter=await (await page.request.get(origin+'/api/v1/workspace')).json()
+  const localeSourceAfter=await (await page.request.get(origin+'/api/v1/workspace',{headers})).json()
   assert.equal(localeSourceAfter.revision,localeSourceBefore.revision)
   assert.deepEqual(localeSourceAfter.workspace,localeSourceBefore.workspace)
   await page.getByRole('combobox',{name:'Language / 언어'}).selectOption('ko')
@@ -555,4 +557,52 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   assert.deepEqual(demoApiRequests,[])
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
 
+})
+
+
+// Real two-tab, one-cookie context. Disable BroadcastChannel to prove the
+// security boundary works even without cross-tab notifications.
+const tabACode = process.env.WEALTHLENS_TAB_A_E2E_CODE
+const tabBCode = process.env.WEALTHLENS_TAB_B_E2E_CODE
+if ((process.env.WEALTHLENS_REQUIRE_INTEGRATION === '1' || process.env.CI === 'true') && (!tabACode || !tabBCode)) {
+  throw new Error('Hosted integration requires both synthetic tab invite codes')
+}
+test('stale browser tab cannot read or save under a switched account', {skip:!origin||!tabACode||!tabBCode,timeout:35000},async t=>{
+  assert.ok(origin && tabACode && tabBCode)
+  const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome'})
+  t.after(()=>browser.close())
+  const context=await browser.newContext()
+  await context.addInitScript(()=>Object.defineProperty(window,'BroadcastChannel',{value:undefined}))
+  const a=await context.newPage(), b=await context.newPage()
+  const password='synthetic tab account phrase'
+  const write={Origin:origin,'X-WealthLens':'hosted','Content-Type':'application/json'}
+  await a.goto(origin)
+  await a.getByRole('button',{name:'초대 코드 사용',exact:true}).click()
+  await a.getByLabel('일회용 코드').fill(tabACode)
+  await a.getByLabel('계정 암호').fill(password)
+  await a.getByRole('button',{name:'초대 코드 사용',exact:true}).last().click()
+  await a.getByRole('heading',{name:'내 장부'}).waitFor()
+  await a.getByLabel('월 생활비 (원)').fill('1234567')
+  const ownerA=(await (await a.request.get(origin+'/api/v1/auth/session')).json()).owner_id
+  const switched=await b.request.post(origin+'/api/v1/auth/activate',{headers:write,data:{code:tabBCode,password}})
+  assert.equal(switched.status(),201)
+  const ownerB=(await switched.json()).owner_id
+  assert.notEqual(ownerA,ownerB)
+  await b.goto(origin)
+  await b.getByRole('heading',{name:'내 장부'}).waitFor()
+  const bRead=()=>b.request.get(origin+'/api/v1/workspace',{headers:{'X-WealthLens-Owner':ownerB}})
+  assert.equal((await (await bRead()).json()).workspace,null)
+  const stale=a.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/api/v1/workspace'))
+  await a.getByRole('button',{name:'장부 저장',exact:true}).click()
+  assert.equal((await stale).status(),401)
+  await a.getByRole('heading',{name:'세션 만료 · 다시 로그인'}).waitFor()
+  assert.equal((await (await bRead()).json()).workspace,null)
+  await a.getByLabel('계정 암호').fill(password)
+  await a.getByRole('button',{name:'로그인',exact:true}).click()
+  await a.getByRole('heading',{name:'내 장부'}).waitFor()
+  assert.equal((await a.getByLabel('월 생활비 (원)').inputValue()).replaceAll(',',''),'1234567')
+  const recovered=a.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/api/v1/workspace'))
+  await a.getByRole('button',{name:'장부 저장',exact:true}).click()
+  assert.equal((await recovered).status(),200)
+  assert.equal((await bRead()).status(),401) // B's old tab now cannot read A's data either.
 })
