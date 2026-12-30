@@ -301,7 +301,8 @@ test('integrated cell forecast uses immutable saved sources on mobile', {skip:!o
   await button('통합 시나리오·결과 내보내기').click()
   const simulationFile=await simulationDownload
   const simulationExport=JSON.parse((await readFile(await simulationFile.path())).toString('utf8'))
-  assert.equal(simulationExport.input.engine_version,5)
+  assert.equal(simulationExport.input.engine_version,6)
+  assert.equal(simulationExport.result.version,simulationExport.input.engine_version)
   assert.ok(simulationExport.result.diagnostics.shortfall_by_year.length>0)
   assert.ok(simulationExport.result.diagnostics.funding_sources.cash)
   await page.getByRole('img',{name:'순자산 실질 팬 차트',exact:true}).waitFor()
