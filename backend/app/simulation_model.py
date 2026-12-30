@@ -9,7 +9,7 @@ from .ledger import Text, BasisPoints
 from .forecast import correlation_factor
 from .ledger_v2 import ContributionBasis
 
-SIMULATION_ENGINE = 5
+SIMULATION_ENGINE = 6
 MAX_CELL_WORK = 30_000_000
 MAX_CELL_WORK_V4 = 300_000_000
 
@@ -178,7 +178,7 @@ class GuardrailSettings(Input):
 
 class CellForecast(Input):
     version: Literal[2]
-    engine_version: Literal[3, 4, 5] = SIMULATION_ENGINE
+    engine_version: Literal[3, 4, 5, 6] = SIMULATION_ENGINE
     as_of: date
     months: Annotated[int, Field(strict=True, ge=1, le=720)]
     paths: Annotated[int, Field(strict=True, ge=1000, le=10000)] = 2000
@@ -249,6 +249,13 @@ class CellForecast(Input):
                         "한 계좌의 wrapper와 소유자는 모든 셀에서 같아야 합니다."
                     )
                 groups[c.account_id] = (c.wrapper, c.person)
+        if self.engine_version >= 6:
+            payout_caps = {}
+            for c in self.cells:
+                if c.wrapper in ("pension", "irp", "dc") and c.annual_withdrawal_cap_krw is not None:
+                    prior = payout_caps.setdefault(c.account_id, c.annual_withdrawal_cap_krw)
+                    if prior != c.annual_withdrawal_cap_krw:
+                        raise ValueError("한 연금 계좌의 연간 수령 목표액은 같아야 합니다.")
         for c in self.cells:
             if set(c.exposures) - keys or (
                 c.exposures and sum(c.exposures.values()) != 10000

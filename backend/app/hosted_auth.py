@@ -20,6 +20,7 @@ router = APIRouter(prefix="/api/v1/auth")
 passwords = BoundedPasswords()
 dummy_password_hash = passwords.hash(secrets.token_urlsafe(32))
 session_duration = timedelta(hours=8)
+OWNER_HEADER = "x-wealthlens-owner"
 
 
 class Input(BaseModel):
@@ -151,7 +152,13 @@ def current_owner(request: Request, cfg: Config) -> UUID:
                 "SELECT owner_id FROM wealthlens.sessions WHERE digest = %s AND expires_at > now()", (key,)
             ).fetchone()
         if row:
-            return row["owner_id"]
+            owner = row["owner_id"]
+            expected = request.headers.getlist(OWNER_HEADER)
+            # A fresh tab can discover its session, but any request from an
+            # already-bound tab (including session checks) must match exactly.
+            bootstrap = request.method == "GET" and request.scope["path"] == "/api/v1/auth/session" and not expected
+            if bootstrap or expected == [str(owner)]:
+                return owner
     raise HTTPException(401, "로그인이 필요합니다.")
 
 
@@ -208,7 +215,7 @@ def activate(data: Redeem, request: Request, response: Response, cfg: Config):
         if not account:
             raise HTTPException(400, "사용할 수 없는 초대 코드입니다.")
         open_session(db, account["id"], request, response, cfg)
-    return {"email": code["email"]}
+    return {"email": code["email"], "owner_id": account["id"]}
 
 
 @router.post("/login")
@@ -249,7 +256,7 @@ def login(data: Login, request: Request, response: Response, cfg: Config):
         # Keep the same network -> pair lock order as limit() under concurrent login.
         refund_attempt(db, charged[0])
         db.execute("DELETE FROM wealthlens.auth_limits WHERE key = %s", (digest(f"pair:login:{network}:{email}"),))
-    return {"email": email}
+    return {"email": email, "owner_id": account["id"]}
 
 
 def invalidate_pending_credentials(db, owner: UUID, email: str):
@@ -276,7 +283,7 @@ def reset(data: Redeem, request: Request, response: Response, cfg: Config):
         invalidate_pending_credentials(db, account["id"], code["email"])
         db.execute("DELETE FROM wealthlens.sessions WHERE owner_id = %s", (account["id"],))
         open_session(db, account["id"], request, response, cfg)
-    return {"email": code["email"]}
+    return {"email": code["email"], "owner_id": account["id"]}
 
 
 @router.get("/session")
@@ -293,11 +300,11 @@ def session(request: Request, owner: Owner, cfg: Config):
 
 
 @router.post("/logout", status_code=204)
-def logout(request: Request, response: Response, cfg: Config):
+def logout(request: Request, response: Response, owner: Owner, cfg: Config):
     key = session_key(request, cfg)
     if key is not None:
         with cfg.connect() as db:
-            db.execute("DELETE FROM wealthlens.sessions WHERE digest = %s", (key,))
+            db.execute("DELETE FROM wealthlens.sessions WHERE digest = %s AND owner_id = %s", (key, owner))
     response.delete_cookie(cfg.session_cookie, path="/", httponly=True, secure=cfg.secure_cookie, samesite="lax")
 
 

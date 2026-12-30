@@ -2,7 +2,7 @@ import {systemText} from './systemText'
 import { t as tr, localeTag } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage } from './hostedApi'
-import { sessionExpired, useHostedStatus } from './hostedState'
+import { notifySessionChanged, sessionExpired, useHostedStatus } from './hostedState'
 
 type Session = { id: string, created_at: string, expires_at: string, current: boolean }
 export default function HostedSessions({ active }: { active: boolean }) {
@@ -22,7 +22,7 @@ export default function HostedSessions({ active }: { active: boolean }) {
   useEffect(() => { if (active) void read(); else { setPassword(''); setNextPassword('') } }, [active])
   async function revoke(session: Session) {
     setBusy(true); setError('')
-    try { await api('/auth/sessions/' + session.id, 'DELETE'); if (session.current) sessionExpired(); else await read() }
+    try { await api('/auth/sessions/' + session.id, 'DELETE'); if (session.current) { notifySessionChanged(); sessionExpired() } else await read() }
     catch (reason) { setError(errorMessage(reason)) }
     finally { setBusy(false) }
   }

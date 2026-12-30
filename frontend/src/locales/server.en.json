@@ -1,4 +1,7 @@
 {
+  "연금 연간 수령 목표는 규칙 기반 자동 인출의 계좌별·달력연도별 세전 상한이며 법정 한도가 아닙니다. 기준일 이전 수령액은 포함하지 않습니다. 직접 인출 사건/사용자 순서/비례 방식은 별도 가정입니다. 연금의 지출 가능 자산 잔액에는 연간 인출 한도가 차감되지 않습니다.": "The pension annual payout target is a gross cap per account and calendar year for rules-based automatic withdrawals, not a statutory limit. Payouts before the valuation date are not included. Explicit withdrawal events, user-defined order and proportional withdrawals are separate assumptions. Spendable pension asset balances do not deduct annual payout caps.",
+  "예적금 평가일 이후 납입·만기가 지났거나 초회 납입이 평가액에 미반영되었습니다. 실제 납입·수령 내역과 평가액을 확인해 장부를 갱신하세요. (자산 ID: {0})": "A deposit payment or maturity passed after valuation, or the opening payment is not reflected in the valuation. Verify actual payments and proceeds and update the ledger valuation. (Asset ID: {0})",
+  "한 연금 계좌의 연간 수령 목표액은 같아야 합니다.": "The annual payout target must match across cells of a pension account.",
   "이 시드의 부족액 큰/종료 잔액 낮은 표본 경로이며 실제 최악이나 역사 재생이 아닙니다.": "Sample paths with large shortfalls/low ending balances for this seed, not actual worst cases or historical replays.",
   "이 저장 리비전의 월말 스냅샷은 이미 있습니다. 장부 정정 후 새 리비전을 저장하세요.": "A month-end snapshot already exists for this revision. Correct the ledger and save a new revision.",
   "이체 통화가 다릅니다. 자동 환전하지 않습니다.": "Transfer currencies differ. No automatic FX conversion.",

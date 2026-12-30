@@ -1023,7 +1023,9 @@ class TaxBook:
             balance, free + np.maximum(0, params["private_income_threshold_krw"] - used)
         )
         already = entry["pension_gross"].get(c.account_id, np.zeros(self.p))
-        if c.annual_withdrawal_cap_krw is not None:
+        # Engine6 handles the user-entered target separately in the waterfall.
+        # Retain engine4/5 behavior for historical replay.
+        if self.plan.engine_version < 6 and c.annual_withdrawal_cap_krw is not None:
             available = np.minimum(
                 available, np.maximum(0, c.annual_withdrawal_cap_krw - already)
             )
