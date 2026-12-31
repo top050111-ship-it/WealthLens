@@ -16,7 +16,7 @@ type Estimate = {
   eligible_credit_base_krw?: number, estimated_credit_krw?: number | null, income_required?: boolean,
   excess?: Record<string, number>, limit_exceeded?: boolean,
 }
-type Catalog = { status: string, synthetic?: boolean, verified_review?: boolean, preview_only?: boolean, years: number[], rejected_count: number, rules: { kind: string, year: number, version: string, effective_from?: string, effective_to?: string }[], future_verified_years: number[], warnings?: { activation_date: string, reason: string }[] }
+type Catalog = { status: string, synthetic?: boolean, verified_review?: boolean, preview_only?: boolean, years: number[], rejected_count: number, rules: { kind: string, year: number, version: string, effective_from?: string, effective_to?: string }[], future_verified_years: number[], expiry_warnings?: { kind: string, effective_to: string, days_remaining: number, successor_from?: string | null }[], warnings?: { activation_date: string, reason: string }[] }
 type Account = { id: string, name: string, type: string, opened: string, isa_variant: string | null }
 const inputs = localized({
   isa: [['paid_current_krw', '올해 납입액'], ['lifetime_paid_krw', '전체 납입액'], ['eligible_carry_krw', '확인한 이월 한도'], ['eligible_net_gain_krw', '과세 대상 손익 통산액']],
@@ -32,7 +32,7 @@ const verifiedPreviewDrafts = {
 }
 const syntheticWarning = '합성 세제 규칙 · 임의의 테스트 숫자이며 실제 법령·세율이 아닙니다. 실제 재무정보는 입력하지 마세요.'
 const won = (amount: number) => (language()==='en'?currency(amount):amount.toLocaleString(localeTag()) + tr("원"))
-const reasons: Record<string, string> = localized({ missing_catalog: '관리자가 세제 규칙 카탈로그를 아직 설정하지 않았습니다.', no_valid_rules: '사용할 수 있는 유효 규칙이 없습니다.', year_unavailable: '입력한 연도·유형의 규칙이 없습니다.', future_verification: '확인일이 미래인 규칙은 아직 사용할 수 없습니다.', income_threshold_missing: '종합소득 판정 기준이 규칙에 없어 관리자 확인이 필요합니다.', ordinary_scope_unconfirmed: '일반 규칙 적용 범위를 확인하지 않았습니다. 특례 또는 확인되지 않은 입력은 계산하지 않습니다.', isa_leap_term_unavailable: '윤년 개설일의 의무기간은 금융기관의 확인이 필요합니다.' })
+const reasons: Record<string, string> = localized({ missing_catalog: '관리자가 세제 규칙 카탈로그를 아직 설정하지 않았습니다.', no_valid_rules: '사용할 수 있는 유효 규칙이 없습니다.', year_unavailable: '입력한 날짜에 사용할 규칙이 없습니다. 유효기간 밖 날짜는 계산하지 않습니다.', future_verification: '확인일이 미래인 규칙은 아직 사용할 수 없습니다.', income_threshold_missing: '종합소득 판정 기준이 규칙에 없어 관리자 확인이 필요합니다.', ordinary_scope_unconfirmed: '일반 규칙 적용 범위를 확인하지 않았습니다. 특례 또는 확인되지 않은 입력은 계산하지 않습니다.', isa_leap_term_unavailable: '윤년 개설일의 의무기간은 금융기관의 확인이 필요합니다.' })
 const excessNames: Record<string, string> = localized({ annual_contribution_krw: '연간 납입', lifetime_contribution_krw: '전체 납입', contribution_krw: '납입 한도', pension_credit_krw: '연금저축 공제', combined_credit_krw: '합산 공제' })
 
 export default function HostedTax({ active = true }: { active?: boolean }) {
@@ -101,10 +101,15 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
     {catalogError && <p role="alert" className="error">{tr("규칙 조회 실패 · ")}{systemText(catalogError)}</p>}
     <button className="outlined" disabled={busy} onClick={load}>{tr("세제 규칙 다시 조회")}</button>
     {dirty && <button type="button" className="outlined" disabled={busy} onClick={clearTemporaryInputs}>{tr("세제 임시 입력·결과 지우기")}</button>}
-    {catalog && <p role="status">{catalog.status === 'missing_catalog' ? reasons.missing_catalog : tr("사용 가능한 연도: {0}", [...new Set(catalog.rules.filter(rule => rule.kind === kind).map(rule => rule.year))].join(', ') || tr("없음"))}
+    {catalog && <p role="status">{catalog.status === 'missing_catalog' ? reasons.missing_catalog : tr("평가 가능한 연도: {0}", [...new Set(catalog.rules.filter(rule => rule.kind === kind).map(rule => rule.year))].join(', ') || tr("없음"))}
       {catalog.future_verified_years.length > 0 && tr(" · 확인일이 미래인 연도: {0}", catalog.future_verified_years.join(', '))}
       {catalog.rejected_count > 0 && tr(" · 무효·중복 규칙 {0}개 격리 (관리자 확인 필요)", catalog.rejected_count)}</p>}
     {catalog?.warnings?.length ? <p role="alert">{tr("미래 확인일 규칙 충돌 ")}{catalog.warnings.length}{tr("건 · 활성화 시 관련 규칙 격리 예정: ")}{[...new Set(catalog.warnings.map(row => row.activation_date))].join(', ')}{tr(" · 관리자 확인이 필요합니다.")}</p> : null}
+    {catalog?.expiry_warnings?.filter(row => row.kind === kind).map(row => <p key={row.kind + row.effective_to} role="alert">{row.successor_from
+      ? tr("세제 규칙 공백 · {0}까지만 평가할 수 있고 다음 규칙은 {1}부터입니다. 그 사이 날짜는 계산하지 않습니다.", row.effective_to, row.successor_from)
+      : row.days_remaining >= 0
+        ? tr("세제 규칙 만료 예정 · {0}까지만 평가할 수 있습니다. 이후 날짜는 사용할 규칙이 없어 계산하지 않습니다.", row.effective_to)
+        : tr("세제 규칙 만료 · {0} 이후 날짜는 사용할 규칙이 없어 계산하지 않습니다.", row.effective_to)}</p>)}
     <ul aria-label={tr("세제 규칙 적용 기간")}>{catalog?.rules.filter(rule => rule.kind === kind && rule.effective_from && rule.effective_to).map(rule => <li key={[rule.kind, rule.version, rule.effective_from, rule.effective_to].join(':')}>{rule.year} · {rule.effective_from} ~ {rule.effective_to} · v{rule.version}</li>)}</ul>
     <section className="panel hosted-panel">
       {catalog?.synthetic || result?.synthetic
@@ -143,14 +148,14 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
           {catalog?.verified_review && <label><input type="checkbox" checked={scope[kind]} onChange={event => {
             setScope(previous => ({ ...previous, [kind]: event.target.checked })); setDirty(true); setResult(undefined)
           }} />{kind === 'isa'
-            ? tr("일반 ISA(조특법 제91조의18)입니다. 금융기관이 확인한 최초 계약일·유형·이월 한도·세법상 순손익을 입력했으며 특례·총한도 차감 대상이 아닙니다.")
-            : tr("거주자의 일반 개인 납입입니다. 이연 퇴직금·회사 부담금·계좌 이전·ISA 전환·추가납입 특례를 포함하지 않습니다.")}</label>}
+            ? tr("일반 ISA(조특법 제91조의18)입니다. 금융기관이 확인한 최초 계약일·유형·이월 한도·세법상 순손익을 입력했으며 생산적금융 ISA·청년 특례 등 특례와 총한도 차감 대상이 아닙니다.")
+            : tr("거주자의 일반 개인 납입입니다. 청년 퇴직연금 특례·이연 퇴직금·회사 부담금·계좌 이전·ISA 전환·추가납입 특례를 포함하지 않습니다.")}</label>}
           <button className="primary" disabled={busy}>{tr("세제 예상액 계산")}</button>
         </fieldset>
       </form>
       {error && <p role="alert" className="error">{systemText(error)}</p>}
       {result?.status === 'needs_rule' && <p role="status"><span>{result.reason === 'ordinary_scope_unconfirmed' || result.reason === 'isa_leap_term_unavailable'
-        ? tr("입력 범위 확인 필요") : result.year + tr(result.synthetic ? "년에 사용할 합성 규칙이 없습니다." : "년에 사용할 검증된 규칙이 없습니다.")}</span>{result.reason && ' · ' + (reasons[result.reason] ?? tr("관리자 확인이 필요합니다."))}</p>}
+        ? tr("입력 범위 확인 필요") : result.year + tr(result.synthetic ? "년 입력 날짜에 사용할 합성 규칙이 없습니다." : "년 입력 날짜에 사용할 검증된 규칙이 없습니다.")}</span>{result.reason && ' · ' + (reasons[result.reason] ?? tr("관리자 확인이 필요합니다."))}</p>}
       {result?.rule && <div role="status">
         {typeof result.remaining_contribution_krw === 'number' ? <p>{tr("남은 납입액 ")}{won(result.remaining_contribution_krw)}</p> : <p>{tr("전체 납입 여력 · 공제 제외 납입액 확인 필요")}</p>}
         {result.contribution_total_known !== undefined && <p>{tr("공제 제외 납입액 · ")}{typeof result.non_credit_pension_paid_krw === 'number' ? won(result.non_credit_pension_paid_krw) : tr("미확인")}</p>}
@@ -168,7 +173,7 @@ export default function HostedTax({ active = true }: { active?: boolean }) {
         {result.rule.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{tr(source.label)}</a></li>)}
       </ul>}
       <p>{tr("추정치이며 실제 세액·공제액을 보장하지 않습니다. 세무 자문이 아닙니다. 의무기간 미충족 해지 시 추징이 발생할 수 있습니다.")}</p>
-      <p>{tr("제외 범위: 거래 이력 기반 자동 납입 계산, ISA 연금 전환, 청년도약·청약·일반계좌, 금융소득종합과세, 수령·해지의 전체 과세 계산.")}</p>
+      <p>{tr("제외 범위: 거래 이력 기반 자동 납입 계산, ISA 연금 전환, 생산적금융 ISA·청년 특례, 청년도약·청약·일반계좌, 금융소득종합과세, 수령·해지의 전체 과세 계산.")}</p>
     </section>
   </main>
 }

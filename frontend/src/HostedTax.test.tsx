@@ -10,7 +10,7 @@ test('B14 partial-year rules show one available year and separate effective peri
     { kind: 'isa', year: 2024, version: 'b', effective_from: '2024-07-01', effective_to: '2024-12-31' }]
   vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('/tax/rules') ? { ...catalog, years: [2024], rules } : { revision: null, summary: null, workspace: null }))
   const user = userEvent.setup(); render(<HostedTax />)
-  await screen.findByText('사용 가능한 연도: 2024')
+  await screen.findByText('평가 가능한 연도: 2024')
   expect(screen.getByText(/2024-01-01 ~ 2024-06-30/)).toBeTruthy()
   await user.click(screen.getByRole('button', { name: '연금저축·IRP·DC' }))
   expect((screen.getByLabelText('종합소득금액 (원)') as HTMLInputElement).disabled).toBe(true)
@@ -33,7 +33,7 @@ test.each(['needs_rule', 'estimated'] as const)('renders %s with disclaimer and 
   const user = await setup(status)
   expect((screen.getByLabelText('확인한 ISA 가입 유형') as HTMLSelectElement).value).toBe('reduced')
   await user.click(screen.getByRole('button', { name: '세제 예상액 계산' }))
-  if (status === 'needs_rule') await screen.findByText('2026년에 사용할 검증된 규칙이 없습니다.')
+  if (status === 'needs_rule') await screen.findByText('2026년 입력 날짜에 사용할 검증된 규칙이 없습니다.')
   else { await screen.findByText('예상 세액 30원'); expect(screen.getByText('한도 초과 · 연간 납입 100원')).toBeTruthy() }
   expect(screen.getByText(/세무 자문이 아닙니다/)).toBeTruthy()
   fireEvent.change(screen.getByLabelText('올해 납입액 (원)'), { target: { value: '100' } })
@@ -137,4 +137,17 @@ test('reviewed preview uses fake inputs, explicit scope confirmation and officia
   fireEvent.change(screen.getByLabelText('올해 납입액 (원)'), { target: { value: '100' } })
   expect(confirmed.checked).toBe(false)
   expect(screen.queryByText('예상 세액 297,000원')).toBeNull()
+})
+
+test('expiry warning shows only for the selected kind and distinguishes expired rules', async () => {
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('/tax/rules')
+    ? { ...catalog, expiry_warnings: [
+        { kind: 'isa', effective_to: '2027-12-31', days_remaining: 14 },
+        { kind: 'pension', effective_to: '2026-12-31', days_remaining: -1 }] }
+    : { revision: null, summary: null, workspace: null }))
+  const user = userEvent.setup(); render(<HostedTax />)
+  expect(await screen.findByText(/세제 규칙 만료 예정 · 2027-12-31까지만/)).toBeTruthy()
+  expect(screen.queryByText(/세제 규칙 만료 ·/)).toBeNull()
+  await user.click(screen.getByRole('button', { name: '연금저축·IRP·DC' }))
+  expect(await screen.findByText(/세제 규칙 만료 · 2026-12-31 이후/)).toBeTruthy()
 })

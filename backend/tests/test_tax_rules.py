@@ -228,9 +228,13 @@ def test_verified_korean_tax_rules_scope_dates_source_and_isolation(monkeypatch)
         assert client.post(assess, json={**isa, "opened": "2024-02-29"}).json()["reason"] == "isa_leap_term_unavailable"
         assert client.post(assess, json={**isa, "standard_scope_confirmed": False}).json()["reason"] == "ordinary_scope_unconfirmed"
         assert client.post(assess, json={**isa, "standard_scope_confirmed": "true"}).status_code == 422
-        for as_of in ("2026-12-02", "2027-01-01", "2025-12-22"):
+        for as_of in ("2026-12-02", "2025-12-22"):
             result = client.post(assess, json={**isa, "as_of": as_of}).json()
             assert result["status"] == "needs_rule" and result["reason"] == "year_unavailable"
+        # The 2027 rule exists but its verification date (2026-12-31) is still
+        # in the future on the mocked review date, so it must not activate yet.
+        result = client.post(assess, json={**isa, "as_of": "2027-01-01"}).json()
+        assert result["status"] == "needs_rule" and result["reason"] == "future_verification"
 
         pension = {
             "kind": "pension", "as_of": "2026-12-22", "income_basis": "employment", "employment_income_krw": 55_000_000,
@@ -242,8 +246,166 @@ def test_verified_korean_tax_rules_scope_dates_source_and_isolation(monkeypatch)
         assert len(result["rule"]["sources"]) == 4
         assert client.post(assess, json={**pension, "employment_income_krw": 55_000_001}).json()["estimated_credit_krw"] == 1_188_000
         assert client.post(assess, json={**pension, "employment_income_krw": None}).json()["estimated_credit_krw"] is None
-        assert client.post(assess, json={**pension, "as_of": "2027-01-01"}).json()["status"] == "needs_rule"
+        assert client.post(assess, json={**pension, "as_of": "2027-01-01"}).json()["reason"] == "future_verification"
 
     assert tax_rules.read_catalog()["status"] == "missing_catalog" and tax_rules.read_rules() == []
     monkeypatch.setenv("WEALTHLENS_TAX_CATALOG", str(tax_rules.VERIFIED_REVIEW_FILE))
     assert tax_rules.read_catalog()["status"] == "no_valid_rules" and tax_rules.read_rules() == []
+
+
+def _verified_client(monkeypatch, today):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import tax_rules
+    from app.hosted_auth import config, current_owner
+
+    class ReviewDate(date):
+        @classmethod
+        def today(cls):
+            return today
+
+    monkeypatch.setattr(tax_rules, "date", ReviewDate)
+    monkeypatch.delenv("WEALTHLENS_TAX_CATALOG", raising=False)
+    monkeypatch.setenv("WEALTHLENS_VERIFIED_TAX_REVIEW", "1")
+    app = FastAPI()
+    app.include_router(tax_rules.router)
+    app.dependency_overrides.update({current_owner: lambda: None, config: lambda: None})
+    return TestClient(app)
+
+
+ISA_2027 = {
+    "kind": "isa", "as_of": "2027-01-01", "opened": "2023-01-01", "variant": "standard",
+    "paid_current_krw": 0, "lifetime_paid_krw": 20_000_000, "eligible_carry_krw": 20_000_000,
+    "eligible_net_gain_krw": 5_000_000, "standard_scope_confirmed": True,
+}
+PENSION_2027 = {
+    "kind": "pension", "as_of": "2027-01-01", "income_basis": "employment",
+    "employment_income_krw": 55_000_000, "pension_paid_krw": 6_000_000,
+    "other_eligible_pension_paid_krw": 3_000_000, "non_credit_pension_paid_krw": 0,
+    "standard_scope_confirmed": True,
+}
+
+
+def test_verified_2027_rules_boundary_dates(monkeypatch):
+    with _verified_client(monkeypatch, date(2026, 12, 31)) as client:
+        rules = client.get("/api/v1/tax/rules").json()
+        assert rules["years"] == [2026, 2027]
+        assert {(rule["effective_from"], rule["effective_to"]) for rule in rules["rules"]} == {
+            ("2026-12-03", "2026-12-31"), ("2027-01-01", "2027-12-31"),
+        }
+        # A verified 2027 successor exists, so the 2026 expiry must not warn.
+        assert rules["expiry_warnings"] == []
+        assess = "/api/v1/tax/evaluate"
+        last_2026 = client.post(assess, json={**ISA_2027, "as_of": "2026-12-31"}).json()
+        assert last_2026["status"] == "estimated" and last_2026["rule"]["version"] == "kr-2026-12.1"
+        first_2027 = client.post(assess, json=ISA_2027).json()
+        assert first_2027["status"] == "estimated" and first_2027["rule"]["version"] == "kr-2027-01.1"
+        assert first_2027["rule"]["verified_at"] == "2026-12-31"
+        assert first_2027["estimated_tax_krw"] == 297_000
+        pension = client.post(assess, json=PENSION_2027).json()
+        assert pension["status"] == "estimated" and pension["rule"]["version"] == "kr-2027-01.1"
+        assert pension["estimated_credit_krw"] == 1_485_000
+        for payload in ({**ISA_2027, "as_of": "2028-01-01"}, {**PENSION_2027, "as_of": "2028-01-01"},
+                        {**ISA_2027, "as_of": "2026-12-02"}):
+            result = client.post(assess, json=payload).json()
+            assert result["status"] == "needs_rule" and result["reason"] == "year_unavailable"
+
+
+@pytest.mark.parametrize("opened,as_of,prior_paid,carry,accepted", [
+    # P2 reproduction: opened 2025-12-01, one elapsed year cannot carry 80M.
+    ("2025-12-01", "2026-12-22", 0, 80_000_000, False),
+    ("2025-12-01", "2026-12-22", 0, 20_000_000, True),
+    ("2026-01-01", "2026-12-22", 0, 1, False),          # opening year: no carry
+    ("2024-01-01", "2026-12-22", 0, 40_000_000, True),  # two elapsed years
+    ("2024-01-01", "2026-12-22", 0, 40_000_001, False),
+    ("2024-01-01", "2026-12-22", 10_000_000, 30_000_000, True),   # prior payments consume carry
+    ("2024-01-01", "2026-12-22", 10_000_000, 30_000_001, False),
+    ("2022-01-01", "2026-12-22", 0, 80_000_000, True),  # four elapsed years reach the lifetime cap
+    ("2020-01-01", "2027-06-01", 0, 80_000_000, True),  # beyond four years stays capped at 80M
+    ("2020-01-01", "2027-06-01", 0, 80_000_001, False),
+])
+def test_verified_isa_carry_is_capped_by_elapsed_years(monkeypatch, opened, as_of, prior_paid, carry, accepted):
+    with _verified_client(monkeypatch, date(2026, 12, 31)) as client:
+        payload = {**ISA_2027, "as_of": as_of, "opened": opened,
+                   "paid_current_krw": 0, "lifetime_paid_krw": prior_paid,
+                   "eligible_carry_krw": carry}
+        response = client.post("/api/v1/tax/evaluate", json=payload)
+        if accepted:
+            assert response.status_code == 200 and response.json()["status"] == "estimated"
+        else:
+            assert response.status_code == 422
+
+
+def test_expiry_warnings_fourteen_days_and_expired():
+    from app.tax_rules import expiry_warnings
+
+    rule = synthetic_isa(effective_from=date(2026, 1, 1), effective_to=date(2026, 12, 31),
+                         year=2026, verified_at=date(2026, 1, 1))
+    assert expiry_warnings([rule], date(2026, 12, 16)) == []
+    assert expiry_warnings([rule], date(2026, 12, 17)) == [
+        {"kind": "isa", "effective_to": "2026-12-31", "days_remaining": 14, "successor_from": None}]
+    assert expiry_warnings([rule], date(2026, 12, 31))[0]["days_remaining"] == 0
+    assert expiry_warnings([rule], date(2027, 1, 15))[0]["days_remaining"] == -15
+    successor = synthetic_isa(id="synthetic-next", year=2027, effective_from=date(2027, 1, 1),
+                              effective_to=date(2027, 12, 31), verified_at=date(2026, 12, 31))
+    assert expiry_warnings([rule, successor], date(2026, 12, 31)) == []
+    # A successor verified only in the future does not suppress the warning.
+    unverified = synthetic_isa(id="synthetic-next", year=2027, effective_from=date(2027, 1, 1),
+                               effective_to=date(2027, 12, 31), verified_at=date(2027, 6, 1))
+    assert expiry_warnings([rule, unverified], date(2026, 12, 31))[0]["days_remaining"] == 0
+
+
+def test_verified_catalog_snapshot_and_2027_values_match_2026(monkeypatch):
+    import json
+
+    from app import tax_rules
+
+    records = json.loads(tax_rules.VERIFIED_REVIEW_FILE.read_text())
+    assert {(r["kind"], r["year"], r["id"], r["version"], r["effective_from"], r["effective_to"], r["verified_at"])
+            for r in records} == {
+        ("isa", 2026, "kr-ordinary-isa-2026", "kr-2026-12.1", "2026-12-03", "2026-12-31", "2026-12-22"),
+        ("pension", 2026, "kr-ordinary-pension-2026", "kr-2026-12.1", "2026-12-03", "2026-12-31", "2026-12-22"),
+        ("isa", 2027, "kr-ordinary-isa-2027", "kr-2027-01.1", "2027-01-01", "2027-12-31", "2026-12-31"),
+        ("pension", 2027, "kr-ordinary-pension-2027", "kr-2027-01.1", "2027-01-01", "2027-12-31", "2026-12-31"),
+    }
+    by_kind_year = {(r["kind"], r["year"]): r for r in records}
+    amount_fields = {
+        "isa": ["annual_limit_krw", "lifetime_limit_krw", "term_years", "standard_exempt_krw",
+                "reduced_exempt_krw", "excess_tax_bps"],
+        "pension": ["contribution_limit_krw", "pension_credit_ceiling_krw", "combined_credit_ceiling_krw",
+                    "lower_income_threshold_krw", "lower_comprehensive_income_threshold_krw",
+                    "lower_income_credit_bps", "regular_credit_bps"],
+    }
+    for kind, fields in amount_fields.items():
+        assert {field: by_kind_year[(kind, 2027)][field] for field in fields} == \
+               {field: by_kind_year[(kind, 2026)][field] for field in fields}
+    # Reserved verified-review IDs, including the 2027 pair, never leak into
+    # the integrated catalog even if the file is misconfigured as its source.
+    monkeypatch.setenv("WEALTHLENS_TAX_CATALOG", str(tax_rules.VERIFIED_REVIEW_FILE))
+    catalog = tax_rules.read_catalog()
+    assert catalog["status"] == "no_valid_rules" and catalog["rules"] == [] and catalog["rejected"] == 4
+
+
+def test_expiry_warnings_gap_and_short_successor():
+    from app.tax_rules import expiry_warnings
+
+    rule = synthetic_isa(effective_from=date(2026, 1, 1), effective_to=date(2026, 12, 31),
+                         year=2026, verified_at=date(2026, 1, 1))
+    gap_successor = synthetic_isa(id="synthetic-gap", year=2027, effective_from=date(2027, 2, 1),
+                                  effective_to=date(2027, 12, 31), verified_at=date(2026, 12, 31))
+    # Inside the gap the warning must not go silent, and names the successor.
+    warning = expiry_warnings([rule, gap_successor], date(2027, 1, 15))
+    assert warning == [{"kind": "isa", "effective_to": "2026-12-31",
+                        "days_remaining": -15, "successor_from": "2027-02-01"}]
+    # Before the gap, the warning also names the successor start.
+    warning = expiry_warnings([rule, gap_successor], date(2026, 12, 31))
+    assert warning[0]["successor_from"] == "2027-02-01" and warning[0]["days_remaining"] == 0
+    # A one-day successor extends coverage by one day only; the warning
+    # still fires 14 days before the chained coverage actually ends.
+    short = synthetic_isa(id="synthetic-short", year=2027, effective_from=date(2027, 1, 1),
+                          effective_to=date(2027, 1, 1), verified_at=date(2026, 12, 1))
+    assert expiry_warnings([rule, short], date(2026, 12, 17)) == []
+    warning = expiry_warnings([rule, short], date(2026, 12, 18))
+    assert warning == [{"kind": "isa", "effective_to": "2027-01-01",
+                        "days_remaining": 14, "successor_from": None}]
