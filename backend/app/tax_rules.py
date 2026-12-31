@@ -192,8 +192,9 @@ def read_rules():
     return read_catalog()["rules"]
 
 
-VERIFIED_REVIEW_FILE = Path(__file__).with_name("data") / "verified-kr-tax-review-2026.json"
-VERIFIED_REVIEW_IDS = {"kr-ordinary-isa-2026", "kr-ordinary-pension-2026"}
+VERIFIED_REVIEW_FILE = Path(__file__).with_name("data") / "verified-kr-tax-review.json"
+VERIFIED_REVIEW_IDS = {"kr-ordinary-isa-2026", "kr-ordinary-pension-2026",
+                       "kr-ordinary-isa-2027", "kr-ordinary-pension-2027"}
 VERIFIED_REVIEW_SOURCES = {
     "isa": [
         {"label": "조세특례제한법 제91조의18", "url": "https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1021859593"},
@@ -281,12 +282,13 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
     if isinstance(request, IsaAssessment) and isinstance(rule, IsaRule):
         elapsed_years = request.as_of.year - request.opened.year
         prior_paid = request.lifetime_paid_krw - request.paid_current_krw
+        # Carry cannot exceed the annual limits of the elapsed calendar years
+        # that were not already paid in prior years, nor the lifetime headroom
+        # beyond one annual limit (a sanity bound, not the remaining lifetime
+        # capacity). The institution-confirmed carry input is
+        # still required; this only rejects amounts that cannot exist yet.
         maximum_carry = max(0, min(rule.lifetime_limit_krw - rule.annual_limit_krw,
                                   elapsed_years * rule.annual_limit_krw - prior_paid))
-        if verified_review:
-            # Use the institution-verified carry, not an assumed anniversary/calendar-year method.
-            maximum_carry = max(0, min(rule.lifetime_limit_krw - rule.annual_limit_krw,
-                                      rule.lifetime_limit_krw - rule.annual_limit_krw - prior_paid)) if elapsed_years else 0
         if request.eligible_carry_krw > maximum_carry:
             raise HTTPException(422, f"eligible_carry_krw: 확인한 이월 한도는 {maximum_carry:,}원 이하여야 합니다.")
         annual = rule.annual_limit_krw + request.eligible_carry_krw - request.paid_current_krw
@@ -332,12 +334,61 @@ def evaluate(request: IsaAssessment | PensionAssessment, rules, catalog_status=N
     raise ValueError("Tax rule and request types differ")
 
 
+def expiry_warnings(rules, today):
+    """Warn 14 days before continuous coverage ends, and during any gap.
+
+    Coverage is chained across contiguous rules in the same scope, so a
+    one-day successor does not silence the warning and a gap between rules
+    still warns. Only rules whose verification date has arrived count as
+    successors. ``days_remaining`` is negative once coverage has ended;
+    ``successor_from`` names the next verified rule after a gap, if any.
+    """
+    scopes = {}
+    for rule in rules:
+        if rule.verified_at > today:
+            continue
+        scope = (rule.kind,
+                 getattr(rule, "wrapper_type", None), getattr(rule, "asset_class", None),
+                 getattr(rule, "policy", None))
+        scopes.setdefault(scope, []).append(rule)
+    warnings = []
+    for (kind, *_), scoped in sorted(scopes.items(), key=lambda item: str(item[0])):
+        scoped.sort(key=lambda rule: rule.effective_from)
+        covering = [rule for rule in scoped if rule.effective_from <= today <= rule.effective_to]
+        if covering:
+            expiry = max(rule.effective_to for rule in covering)
+            extended = True
+            while extended:
+                extended = False
+                for rule in scoped:
+                    if rule.effective_from > today and (rule.effective_from - expiry).days <= 1 \
+                            and rule.effective_to > expiry:
+                        expiry = rule.effective_to
+                        extended = True
+            if (expiry - today).days <= 14:
+                successor = min((rule.effective_from for rule in scoped
+                                 if (rule.effective_from - expiry).days > 1), default=None)
+                warnings.append({"kind": kind, "effective_to": expiry.isoformat(),
+                                 "days_remaining": (expiry - today).days,
+                                 "successor_from": successor.isoformat() if successor else None})
+        else:
+            past = [rule for rule in scoped if rule.effective_to < today]
+            if past:
+                expiry = max(rule.effective_to for rule in past)
+                successor = min((rule.effective_from for rule in scoped
+                                 if rule.effective_from > today), default=None)
+                warnings.append({"kind": kind, "effective_to": expiry.isoformat(),
+                                 "days_remaining": (expiry - today).days,
+                                 "successor_from": successor.isoformat() if successor else None})
+    return warnings
+
+
 @router.get("/rules")
 def available_rules(_owner: Owner):
     catalog, synthetic = tax_review_catalog()
     active = [rule for rule in catalog["rules"] if rule.verified_at <= date.today()]
     return {"status": catalog["status"], "synthetic": synthetic, "years": sorted({rule.year for rule in active}), "rejected_count": catalog["rejected"],
-            "warnings": catalog["warnings"],
+            "warnings": catalog["warnings"], "expiry_warnings": expiry_warnings(catalog["rules"], date.today()),
             "rules": [{"kind": rule.kind, "year": rule.year, "version": rule.version,
                        "effective_from": rule.effective_from.isoformat(), "effective_to": rule.effective_to.isoformat()} for rule in active],
             "future_verified_years": sorted({rule.year for rule in catalog["rules"] if rule.verified_at > date.today()}),
